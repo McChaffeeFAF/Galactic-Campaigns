@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db } from '../gamedata.js';
 
 const STORE = 'swr-keys';
@@ -68,6 +69,13 @@ export const ACTIONS = [
   { id: 'SHOOTER_RELOAD', page: 5, extra: { col: 1, row: 15 }, label: 'Battlefront: Reload', keys: ['KeyR'] },
   { id: 'SHOOTER_CONTROLS', page: 5, extra: { col: 1, row: 16 }, label: 'Battlefront: Show Controls', keys: ['KeyI'] },
   { id: 'ORBITAL_MAP', page: 5, extra: { col: 1, row: 18 }, label: 'Planetary: Map', keys: ['KeyM'] },
+  // Galactic War fork: auto command in a war battle (war/autocommand.js, decision 160); U is free in RTS and Battlefront
+  { id: 'WAR_AUTO_COMMAND', page: 5, extra: { col: 1, row: 19 }, label: 'Auto command', keys: ['KeyU'] },
+  // Galactic War fork: the officer's active skills (war/skillbar.js); at most two trees reach one
+  { id: 'WAR_SKILL_1', page: 5, extra: { col: 0, row: 20 }, label: 'Officer ability 1', keys: ['KeyJ'] },
+  { id: 'WAR_SKILL_2', page: 5, extra: { col: 1, row: 20 }, label: 'Officer ability 2', keys: ['Shift+KeyJ'] },
+  // Galactic War fork: the war's missions, in a battle (war/battlenews.js)
+  { id: 'WAR_MISSIONS', page: 5, extra: { col: 0, row: 21 }, label: 'War missions', keys: ['F4'] },
   { id: 'ORBITAL_SWITCH', page: 5, extra: { col: 0, row: 18 }, label: 'RTS: Switch Space / Land', keys: ['KeyO'] },
   // galactic map: step the selection through the player's own planets
   { id: 'NEXT_PLANET', page: 5, extra: { col: 0, row: 17 }, label: 'Next Own Planet', keys: ['Period'] },

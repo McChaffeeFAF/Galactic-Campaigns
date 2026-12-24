@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { panelSide, offerPanel } from './panelside.js';
 import { simRandom } from './simrandom.js';
 import { db } from '../gamedata.js';
@@ -120,7 +121,8 @@ function reduceGround(game, actor, planet) {
   return true;
 }
 
-function refundUpgrade(game, planet, old) {
+// Galactic War fork: exported for the Galaxy Gun (war/ai/galaxygun.js)
+export function refundUpgrade(game, planet, old) {
   const next = db.type(old.str('Next_Level_Base').trim()),
     list = planet.production?.space;
   if (!next || !list) return;

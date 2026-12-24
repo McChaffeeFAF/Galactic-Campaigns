@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { landTickets, spaceTickets, ticketPosition } from './battlefronttickets.js';
 import { skySettings } from './skysettings.js';
 import { expansion } from '../edition.js';
@@ -21,6 +22,7 @@ import { enterFullscreen, exitFullscreen, fullscreen, fullscreenCapture, setFull
 import { rawMouseInput, setRawMouseInput } from '../rawmouse.js';
 import { hardwareMouse, setHardwareMouse } from '../softcursor.js';
 import { EXTRA_FX_NAME, EXTRA_FX_TIP, extraFxOn, setExtraFx } from './extrafx.js';
+import { FX_TIP, fxChoice, fxLabel, nextFxChoice, setFxChoice } from './war/fxlevel.js'; // Galactic War fork
 import { windowSizes, pickWindowSize } from '../windowsize.js';
 import {
   ACTIONS,
@@ -1343,7 +1345,8 @@ export class Menus {
     );
     if (!dlg) return;
     if (gap) dlg.setText('IDC_SHADOW_RANGE', 'Shadow Distance');
-    const was = { ...gfx };
+    const was = { ...gfx },
+      wasFx = fxChoice(); // Galactic War fork
     const apply = () => {
       storeGfx();
       if (window.applyGraphics) window.applyGraphics(window.game && window.game.renderer);
@@ -1386,6 +1389,14 @@ export class Menus {
       if (box) box.checked = extraFxOn();
     });
     if (cine) cine.title = EXTRA_FX_TIP;
+    // Galactic War fork: how much of its own battle graphics is drawn, a click for the next level (war/fxlevel.js)
+    const battleFx = extra('IDC_WAR_BATTLE_FX', fxLabel(), detect ? Math.round((heat.x + detect.x) / 2) : null, below, () => {
+      nextFxChoice();
+      dlg.setText('IDC_WAR_BATTLE_FX', fxLabel());
+      const list = document.getElementById('optWarFx');
+      if (list) list.value = fxChoice();
+    });
+    if (battleFx) battleFx.title = FX_TIP;
     const show = () => {
       for (const id in checks)
         dlg.check(id, gfx[checks[id]], on => {
@@ -1395,6 +1406,7 @@ export class Menus {
       flare?.classList.toggle('on', !!gfx.flare);
       soft?.classList.toggle('on', gfx.soft !== false);
       cine?.classList.toggle('on', extraFxOn());
+      battleFx?.classList.toggle('on', fxChoice() !== 'off'); // Galactic War fork
       dlg.slider('IDC_PARTICLE_DETAIL_SLIDER', gfx.particle, v => {
         gfx.particle = Math.round(v * 20) / 20;
         apply();
@@ -1423,6 +1435,7 @@ export class Menus {
     dlg.on('IDC_APPLY', () => {});
     dlg.on('IDC_CANCEL', () => {
       Object.assign(gfx, was);
+      setFxChoice(wasFx); // Galactic War fork
       apply();
       this.pop();
     });

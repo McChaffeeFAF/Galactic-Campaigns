@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
 import { fontFamily } from '../fonts.js';
 import { db } from '../gamedata.js';
@@ -47,7 +48,7 @@ export function setComponentText(
   el,
   c,
   value,
-  { scale = 1, align = componentTextAlign(c), bottom = false, secondary = false, tint = null, height: textHeight = null } = {}
+  { scale = 1, align = componentTextAlign(c), bottom = false, secondary = false, tint = null, height: textHeight = null, room = 0 } = {}
 ) {
   value = String(value ?? '');
   const fallbackPoint = Math.trunc(db.constants?.num('Text_Button_Default_Font_Size', 7) ?? 7);
@@ -71,7 +72,7 @@ export function setComponentText(
   const height = textHeight ? Math.round(textHeight) : uiTextHeight(),
     pr = textPixelRatio(),
     rasterHeight = Math.round(height * pr),
-    key = JSON.stringify([value, face, point, height, pr, scale, textScale, maxWidth, outline, emboss, color, align, bottom, languageRevision]);
+    key = JSON.stringify([value, face, point, height, pr, scale, textScale, maxWidth, room, outline, emboss, color, align, bottom, languageRevision]);
   if (el._componentText?.key === key) return el._componentText;
   const state = { key, value, point, font: null };
   el._componentText = state;
@@ -120,6 +121,9 @@ export function setComponentText(
         return;
       }
       if (ownFace && maxWidth && (font.measure(value) / scale / pr) * textScale > maxWidth && pt > 6) continue;
+      // Galactic War fork: a caller that knows the room before a neighbouring icon passes it as `room`, and wider text
+      // steps down in point size like Max_Text_Width does, instead of running under the icon
+      if (room > 0 && (font.measure(value) / scale / pr) * textScale > room && pt > 6) continue;
       state.point = pt;
       state.font = font;
       paintNativeText(el, value, font, {

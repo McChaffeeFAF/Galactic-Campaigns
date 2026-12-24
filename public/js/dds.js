@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { diag } from './diag.js';
 import * as THREE from '../vendor/three/build/three.module.js';
 import { fetchBinary } from './vfs.js';
@@ -5,6 +6,7 @@ import { gfx } from './gfx.js';
 import { decodeDXT, decodeRGTC } from './ddsdecode.js';
 import { buildMips, mipsFit } from './ddsmips.js';
 import { decodePNG, isPNG } from './png.js';
+import { hullFile, hullPicture } from './game/war/hulltone.js'; // Galactic War fork
 
 const FOURCC = s => s.charCodeAt(0) | (s.charCodeAt(1) << 8) | (s.charCodeAt(2) << 16) | (s.charCodeAt(3) << 24);
 const DXT1 = FOURCC('DXT1'),
@@ -389,11 +391,12 @@ export function loadTexture(name, { repeat = true } = {}) {
 }
 
 function picture(name, repeat) {
-  return fetchBinary('Data/Art/Textures/' + fileOf(name), { keep: false }).then(async buf => {
+  // Galactic War fork: some ships' hulls are repainted as they load (war/hulltone.js)
+  return fetchBinary('Data/Art/Textures/' + fileOf(hullFile(name)), { keep: false }).then(async buf => {
     if (!buf) return missingTexture();
     let real;
     try {
-      const parsed = buf ? await wholeBlocks(detail(await parseAnyTexture(buf))) : null;
+      const parsed = buf ? await wholeBlocks(detail(await hullPicture(name, await parseAnyTexture(buf)))) : null;
       const file = parsed ? await fullChain(parsed) : null;
       if (file && file !== parsed) keepChain(name, repeat, file.mipmaps);
       real = file ? diag.task('texture ' + name, () => makeTexture(file, repeat)) : null;

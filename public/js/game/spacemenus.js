@@ -1,5 +1,9 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { spaceTickets, ticketPosition } from './battlefronttickets.js';
 import { iconUrl } from '../icons.js';
+import { warNoShipsText } from './war/battlefront.js'; // Galactic War fork
+import { warHeroFace } from './war/commanderbattle.js'; // Galactic War fork
+import { tipForEntity, tipLine } from './war/commanderhover.js'; // Galactic War fork: decision 168
 
 const FONT = 'Bahnschrift, "DIN Alternate", Rajdhani, "Segoe UI", system-ui, sans-serif';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -195,7 +199,9 @@ export function refreshDeploy(ss, all) {
   if (sig === ss.listSig) return;
   ss.listSig = sig;
   if (!all.length) {
-    ss.listEl.innerHTML = '<div class="ss-empty">None of your ships is ready.<br>More launch from your station and arrive by hyperspace - one will be ready soon.</div>';
+    // Galactic War fork: with the commander's fleet gone the player watches the battle (war/battlefront.js)
+    const war = warNoShipsText(ss.game);
+    ss.listEl.innerHTML = `<div class="ss-empty">${war || 'None of your ships is ready.<br>More launch from your station and arrive by hyperspace - one will be ready soon.'}</div>`;
     ss.infoEl.innerHTML = '';
     ss.launchBtn.disabled = true;
     return;
@@ -207,10 +213,10 @@ export function refreshDeploy(ss, all) {
     html += `<div class="ss-label">${esc(label)}</div><div class="ss-ships">`;
     for (const [e, i] of list) {
       const L = leadOf(e),
-        icon = iconUrl(e.type.str('Icon_Name')) || iconUrl(L.type.str('Icon_Name')),
+        icon = warHeroFace(ss.world, e) || iconUrl(e.type.str('Icon_Name')) || iconUrl(L.type.str('Icon_Name')), // Galactic War fork: the commander's portrait
         hp = ss.healthOf(e),
         n = e.isSeat ? `${e.hardpoints.length} guns` : e.isHangar ? `${e.ready} craft ready` : e.isSquad ? (e.fighters.length > 1 ? `${e.fighters.length} craft` : `${ss.typeCount.get(e.type) || 1} ready`) : 'Captain';
-      html += `<div class="ss-ship${e === ss.pick ? ' on' : ''}" data-i="${i}">${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div class="ss-nm">${esc(e.name)}</div><div class="ss-tg">${esc(n)}</div><div class="ss-hb"><i style="width:${Math.round(hp * 100)}%;background:${hp < 0.3 ? FOE : '#eef3f8'}"></i></div></div>`;
+      html += `<div class="ss-ship${e === ss.pick ? ' on' : ''}" data-i="${i}">${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div class="ss-nm">${esc(e.warHero && e.unitName ? e.unitName + ' · ' + e.name : e.name)}</div><div class="ss-tg">${esc(n)}</div><div class="ss-hb"><i style="width:${Math.round(hp * 100)}%;background:${hp < 0.3 ? FOE : '#eef3f8'}"></i></div></div>`;
     }
     html += '</div>';
   }
@@ -234,7 +240,7 @@ export function refreshDeploy(ss, all) {
     return;
   }
   const L = leadOf(e),
-    icon = iconUrl(e.type.str('Icon_Name')) || iconUrl(L.type.str('Icon_Name')),
+    icon = warHeroFace(ss.world, e) || iconUrl(e.type.str('Icon_Name')) || iconUrl(L.type.str('Icon_Name')), // Galactic War fork
     mine = statsOf(e),
     top = { hull: 1, shield: 1, guns: 1, speed: 1 };
   for (const c of all) {
@@ -243,7 +249,7 @@ export function refreshDeploy(ss, all) {
   }
   const bar = (label, v) => `<span>${label}</span><div class="ss-sb"><i style="width:${Math.round(clamp(v, 0.04, 1) * 100)}%"></i></div>`;
   const cls = ss.groupOf(e).toLowerCase();
-  ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${esc(e.name)}</div><div class="ss-irole">${L.isFighter ? 'Pilot' : 'Captain'} · ${esc(cls)}</div><div class="ss-stats">${bar('Hull', mine.hull / top.hull)}${bar('Shields', mine.shield / top.shield)}${bar('Firepower', mine.guns / top.guns)}${bar('Speed', mine.speed / top.speed)}</div></div>`;
+  ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${esc(e.name)}</div><div class="ss-irole">${esc(tipForEntity(ss.world?.warCommander, e)?.rank || (L.isFighter ? 'Pilot' : 'Captain'))} · ${esc(cls)}</div><div class="ss-stats">${bar('Hull', mine.hull / top.hull)}${bar('Shields', mine.shield / top.shield)}${bar('Firepower', mine.guns / top.guns)}${bar('Speed', mine.speed / top.speed)}</div>${e.unitDescription ? `<div class="ss-tip" style="white-space:pre-line">${esc(e.unitDescription)}</div>` : ''}</div>`; // Galactic War fork: the commander's own text (decision 152)
 }
 
 export function drawMap(ss, cv = ss.mapEl, controls) {

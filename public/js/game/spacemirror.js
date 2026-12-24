@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { db } from '../gamedata.js';
 import { buildListFor, Player, Team } from './sim.js';
@@ -715,6 +716,7 @@ export class SpaceMirror {
       if (!H[o + 2] && hp.alive) this.hardpointLost(u, hp);
       hp.target = H[o + 3] >= 0 ? this.byW.get(H[o + 3]) || null : null;
       if (hp.maxHealth) hp.health = H[o + 4] * hp.maxHealth;
+      if (w.warHardpoints) w.warHardpoints.show(u, hp); // Galactic War fork: crippled parts (war/hardpoints.js)
       const pivot = hp.turretPivot;
       if (pivot) {
         pivot.yaw = H[o + 5];

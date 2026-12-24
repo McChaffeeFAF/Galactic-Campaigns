@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db } from '../gamedata.js';
 import { flightPosition } from './spaceflight.js';
 
@@ -913,7 +914,8 @@ export function recheckForces(world) {
     if (!k || F.staggerEnd > world.time + 1e-6) continue;
     const T = posOf(F.target);
     if (!T || T.dead || F.target.dead) continue;
-    if (!F.target.isSquad && (!F.hp || !F.hp.alive)) {
+    if (!F.target.isSquad && (!F.hp || !F.hp.alive || F.hp.crippled)) {
+      // Galactic War fork: re-pick once the part is crippled (war/hardpoints.js)
       const a = F.ships[0],
         h = world.pickHardpoint ? world.pickHardpoint(F.target, a.x, a.y, a) : null;
       if (h) {

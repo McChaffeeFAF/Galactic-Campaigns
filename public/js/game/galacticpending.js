@@ -1,3 +1,5 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
+import { showBattlePlan, hideBattlePlan } from './war/battleplan.js'; // Galactic War fork
 import { allied as routeAllied } from './humanroute.js';
 import { db } from '../gamedata.js';
 import { setComponentText } from './componenttext.js';
@@ -328,6 +330,7 @@ export class PendingBattle {
     }
     ui.place(this.name, [0, Math.max(768, (1024 * innerHeight) / innerWidth) / 2]);
     this.paint();
+    showBattlePlan(game, request); // Galactic War fork: the officer's Battle Plan (war/battleplan.js)
     ui.play(this.name);
     return true;
   }
@@ -454,6 +457,7 @@ export class PendingBattle {
     const game = this.game,
       request = this.request;
     this.generation++;
+    hideBattlePlan(); // Galactic War fork
     if (request) {
       for (const n of SHELLS) game.scriptUI?.visibility(n, false);
       game.radar?.flash(request.p, false);

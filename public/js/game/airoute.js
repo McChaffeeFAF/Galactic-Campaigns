@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db } from '../gamedata.js';
 import { relation, enemy, hidden } from './galacticrelation.js';
 import { controllerOf } from './galacticbribe.js';
@@ -53,7 +54,8 @@ export function aiRoute(galaxy, fleet, status) {
     target = status > 1,
     benefit = benefits(mover);
   return (planet, isTarget, from) => {
-    if (planet.background || planet.destroyed || planet.restricted) return null;
+    // Galactic War fork: a destroyed planet is an asteroid field fleets pass through (decision 116, war/warsetup.js)
+    if (planet.background || (planet.destroyed && !galaxy.warAsteroidFields) || planet.restricted) return null;
     if (!known(galaxy, planet) || (from && !known(galaxy, from))) return null;
     if (target && isTarget) return 0;
     const corrupt = benefit && corrupted(planet),
@@ -83,7 +85,8 @@ export function reachList(galaxy, mover, target, status) {
   let orbit = null;
   const hostile = p => hostilePlace(galaxy, p, mover, (orbit ||= orbitIndex(galaxy)));
   const usable = p => {
-    if (p.background || p.destroyed || p.restricted || !known(galaxy, p)) return false;
+    // Galactic War fork: asteroid fields pass (decision 116)
+    if (p.background || (p.destroyed && !galaxy.warAsteroidFields) || p.restricted || !known(galaxy, p)) return false;
     const corrupt = benefit && corrupted(p);
     if (!(ally(mover, p) || corrupt || any)) return cross && !hostile(p);
     return pass || corrupt || !hostile(p);

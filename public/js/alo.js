@@ -1,5 +1,7 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { diag } from './diag.js';
 import { ChunkReader, fetchBinary, fetchPart } from './vfs.js';
+import { hullModel } from './game/war/hulltone.js'; // Galactic War fork
 
 const PARAM_INT = 0x10102,
   PARAM_FLOAT = 0x10103,
@@ -219,11 +221,12 @@ function fetchModelBytes(name) {
   );
 }
 
+// Galactic War fork: some ships' textures are marked for repainting (war/hulltone.js)
 export function loadALO(name) {
   const key = modelStem(name);
   let p = models.get(key);
   if (!p) {
-    p = fetchModelBytes(name).then(buf => (buf ? diag.task('model ' + name, () => parseALO(buf)) : null));
+    p = fetchModelBytes(name).then(buf => (buf ? diag.task('model ' + name, () => hullModel(name, parseALO(buf))) : null));
     models.set(key, p);
   }
   return p;

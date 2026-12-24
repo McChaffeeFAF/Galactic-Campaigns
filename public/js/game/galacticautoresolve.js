@@ -1,3 +1,6 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
+import { loneKiller } from './war/heroshipdata.js'; // Galactic War fork
+import { withReserves } from './war/autopower.js'; // Galactic War fork
 import { GalacticRandom } from './galacticrandom.js';
 import { db } from '../gamedata.js';
 import { forceKind } from './galaxy.js';
@@ -125,7 +128,8 @@ export function autoCombatant(type, owner, { record = null, station = false, tra
     parts = [];
   if (transport && resolved !== type && forceKind(resolved) !== 'company') transport = false;
   if (!transport) parts.push(resolved);
-  const spawns = !transport && tech >= 0 ? startingSpawns(resolved, tech).filter(s => s.count > 0) : [];
+  let spawns = !transport && tech >= 0 ? startingSpawns(resolved, tech).filter(s => s.count > 0) : [];
+  if (space && !station && !transport && tech >= 0) spawns = withReserves(resolved, tech, spawns, db); // Galactic War fork: decision 276
   return {
     spawns,
     spawnPower: spawns.reduce((total, spawn) => total + f(strategicPower(spawn.type) * spawn.count), 0),
@@ -137,13 +141,14 @@ export function autoCombatant(type, owner, { record = null, station = false, tra
     transport,
     hero: namedHero(type),
     parts,
-    power: strategicPower(resolved)
+    power: strategicPower(resolved),
+    tech // Galactic War fork: a station beaten down a level keeps its squadrons (war/multiside.js)
   };
 }
 export function specialCombatant(u) {
   const type = u.original,
     children = [...type.list('Company_Units'), ...type.list('Squadron_Units')].map(n => db.type(n)).filter(Boolean);
-  return { super: matches(children[0] || type, 'SUPER'), killer: children.some(t => t.bool('Is_Super_Weapon_Killer')) };
+  return { super: matches(children[0] || type, 'SUPER'), killer: children.some(t => t.bool('Is_Super_Weapon_Killer')) || loneKiller(type) }; // Galactic War fork: a war's heroes fly as lone ships (war/heroshipdata.js)
 }
 export function landBomber(g, planet, owner) {
   const tech = g.players.find(p => key(p.faction) === key(owner))?.tech || 0;
@@ -213,8 +218,8 @@ function buckets(roster, contrast, aggregateOnly) {
     out[0].power += power;
   };
   for (const u of roster) {
-    for (const type of u.parts) add(type, strategicPower(type));
-    for (const s of u.spawns || []) add(s.type, f(strategicPower(s.type) * s.count));
+    for (const type of u.parts) add(type, strategicPower(type) * (u.warDrain ?? 1)); // Galactic War fork: a Dark Reaper's drain (war/reaper.js)
+    for (const s of u.spawns || []) add(s.type, f(strategicPower(s.type) * s.count) * (u.warDrain ?? 1));
   }
   return out;
 }
@@ -226,13 +231,23 @@ function firstStrike(combatant) {
   return combatant.parts.find(type => strategicPower(type) > 0);
 }
 
+// Galactic War fork: every strike of a combatant, [type, how many]. The game gives a ship with fighters aboard its first squadron's
+// strike and nothing for its own guns; in the war it strikes with both (`wholeStrike`, DESIGN.md §6 decision 263).
+function strikes(combatant, whole) {
+  if (!whole) {
+    const type = firstStrike(combatant);
+    return type ? [[type, 1]] : [];
+  }
+  return [...combatant.parts.map(type => [type, 1]), ...(combatant.spawns || []).map(s => [s.type, s.count])].filter(([type, n]) => n > 0 && strategicPower(type) > 0);
+}
+
 function terrainFactor(type, terrain) {
   if (!terrain) return 1;
   const member = db.type(type.list('Company_Units')[0]) || type;
   return terrain.get(key(member.str('MovementClass').trim())) ?? 1;
 }
 
-export function subtractForces(roster, initial, contrast, attackOnly = [], scale = 1, { terrain, space = true } = {}) {
+export function subtractForces(roster, initial, contrast, attackOnly = [], scale = 1, { terrain, space = true, wholeStrike = false } = {}) {
   const out = initial.map(r => ({ ...r }));
   const bonuses = new Map();
   for (const u of roster) {
@@ -244,10 +259,8 @@ export function subtractForces(roster, initial, contrast, attackOnly = [], scale
         for (let i = 0; i < 32; i++) if (categories & (1n << BigInt(i))) bonuses.set(i, Math.max(bonuses.get(i) || 0, bonus));
       }
   }
-  for (const combatant of attackOnly.concat(roster)) {
-    const type = firstStrike(combatant);
-    if (!type) continue;
-    const original = f(strategicPower(type) * scale),
+  for (const [combatant, type, count] of attackOnly.concat(roster).flatMap(c => strikes(c, wholeStrike).map(s => [c, ...s]))) {
+    const original = f(strategicPower(type) * count * scale * (combatant.warDrain ?? 1)), // Galactic War fork: war/reaper.js
       effectiveness = terrainFactor(type, terrain);
     if (!(original > 0)) continue;
     let factor = 0;
@@ -336,17 +349,18 @@ function casualties(roster, budget, won, playable, settings, drawIndex, enemyKil
       }
       continue;
     }
-    if (unit.spawnPower) budget = Math.max(0, budget - unit.spawnPower);
+    const left = unit.warDrain ?? 1; // Galactic War fork: the budget is in what a drained ship counts for (war/reaper.js), so its cost is too
+    if (unit.spawnPower) budget = Math.max(0, budget - unit.spawnPower * left);
     if (unit.station) {
-      const type = won ? downgrade(unit.original, budget, settings.allowance) : null;
+      const type = won ? downgrade(unit.original, budget / left, settings.allowance) : null;
       if (type) {
         alive.add(unit);
         stations.set(unit, type);
-        budget = Math.max(0, budget - strategicPower(type));
+        budget = Math.max(0, budget - strategicPower(type) * left);
       }
-    } else if (budget > f(unit.power * settings.allowance)) {
+    } else if (budget > f(unit.power * left * settings.allowance)) {
       alive.add(unit);
-      budget = Math.max(0, budget - unit.power);
+      budget = Math.max(0, budget - unit.power * left);
     }
   }
   if (won && !alive.size && smallest) {
@@ -360,7 +374,7 @@ function casualties(roster, budget, won, playable, settings, drawIndex, enemyKil
 function overrunPower(roster) {
   let total = 0;
   for (const unit of roster) {
-    for (const type of unit.parts) total = f(total + strategicPower(type));
+    for (const type of unit.parts) total = f(total + strategicPower(type) * (unit.warDrain ?? 1)); // Galactic War fork: war/reaper.js
   }
   return total;
 }
@@ -398,14 +412,16 @@ export function resolveAutoBattle(
     scale = 1,
     terrain = null,
     aggregateOnly = false,
-    humanBattle = false
+    humanBattle = false,
+    wholeStrike = false, // Galactic War fork: ships with fighters aboard strike with their guns too
+    killerHits = null // Galactic War fork: whether a superweapon's killer finds its chance (war/killerchance.js)
   } = {}
 ) {
   const settings = {
     allowance: f(constants.num('AutoResolveAttritionAllowanceFactor', 0.333333)),
     transportLosses: f(constants.num('AutoResolveTransportLosses', 0.333333))
   };
-  const conditions = { terrain, space },
+  const conditions = { terrain, space, wholeStrike },
     rosters = [attacker, defender],
     initial = rosters.map(roster => buckets(roster, contrast, aggregateOnly)),
     support = !space && bombardment ? [{ parts: [bombardment] }] : [],
@@ -417,6 +433,7 @@ export function resolveAutoBattle(
     special = rosters.map(roster => roster.map(specialCombatant)),
     supers = special.map(side => side.some(unit => unit.super)),
     killers = special.map(side => side.some(unit => unit.killer));
+  if (killerHits) for (const s of [0, 1]) if (supers[s] && killers[1 - s] && !killerHits()) killers[1 - s] = false; // Galactic War fork: decision 236
   if (space && initial.every(rows => rows[0].power <= 0) && !supers.some(Boolean)) {
     return {
       winner: attacker.length > defender.length ? 0 : 1,
@@ -433,6 +450,8 @@ export function resolveAutoBattle(
   const firstSide = space && defender.length && defender.every(unit => unit.station) ? 0 : 1,
     overrun = overrunSide(attacker, defender, contrast, constants);
   let winner = overrun >= 0 ? 1 - overrun : battleWinner(remaining, playable, humanBattle, firstSide);
+  // Galactic War fork: two fleets that destroy each other in full are won by the stronger, not always the defender (decision 276)
+  if (wholeStrike && overrun < 0 && remaining.every(r => !positiveTotal(r))) winner = initial[0][0].power > initial[1][0].power ? 0 : 1;
   if (supers[1] && !killers[0]) winner = 1;
   else if (supers[0] && !killers[1]) winner = 0;
 

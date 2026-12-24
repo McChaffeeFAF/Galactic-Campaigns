@@ -1,3 +1,5 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
+import { raidHome } from './war/officerraids.js'; // Galactic War fork
 import { orderMove, retreatFleet } from './fleets.js';
 import { enteredOrbit } from './galaxy.js';
 import { db } from '../gamedata.js';
@@ -6,7 +8,11 @@ const key = s => String(s || '').toUpperCase();
 export function retreatOrbit(galaxy, planetIndex, owner) {
   const destination = retreatDestination(galaxy, galaxy.planets[planetIndex], owner);
   for (const fleet of galaxy.fleets)
-    if (fleet.planet === planetIndex && !fleet.leg && key(fleet.owner) === key(owner)) retreatFleet(galaxy, fleet, destination.index);
+    if (fleet.planet === planetIndex && !fleet.leg && key(fleet.owner) === key(owner)) {
+      const home = raidHome(galaxy, fleet); // Galactic War fork: a beaten raid goes back the way it came
+      delete fleet.warRaid;
+      retreatFleet(galaxy, fleet, (home || destination).index);
+    }
 }
 
 export function retreatGround(game, planet, owner, forced = false) {
@@ -49,7 +55,7 @@ export function retreatDestination(g, from, owner, land = false, forced = false)
       best = Infinity;
     for (const q of g.planets) {
       if (q.destroyed || q.background || !q.owner || (q === from && (!land || i === 3)) || !tiers[i](q)) continue;
-      const d = q.pos.reduce((n, v, j) => n + (v - from.pos[j]) ** 2, 0);
+      const d = q.pos.reduce((n, v, j) => n + (v - from.pos[j]) ** 2, q.index === g.warSealed ? 1e12 : 0); // Galactic War fork: into a sealed world only when there is no other
       if (d < best) {
         best = d;
         dest = q;

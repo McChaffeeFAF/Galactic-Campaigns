@@ -9,3 +9,7 @@ dist-app/
 dist-release/
 
 tools/baselines/
+
+# Galactic War: saves and logs hold mod data and never go in the repo
+Galactic War Data/
+war-data/

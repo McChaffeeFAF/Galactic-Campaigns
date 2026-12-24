@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { fastForwardToggle } from './galacticspeed.js';
 import { db, loadFileList } from '../gamedata.js';
 import { fetchText, fetchBinary } from '../vfs.js';
@@ -10,7 +11,7 @@ import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, warmIcons, iconAdditiveUr
 import { fontPixels } from '../fontpolicy.js';
 import { fontFamily } from '../fonts.js';
 import { snapPictures } from './pixelsnap.js';
-import { groupedCredits, setComponentText } from './componenttext.js';
+import { componentTextAlign, groupedCredits, setComponentText } from './componenttext.js';
 import { buildCost, isUpgradeType, companySpaceUnits, spacePop } from './sim.js';
 import { encyclopediaAbilityIcons } from './nativeabilityicons.js';
 import { encyclopediaHeader, encyclopediaLines, classColumns } from './encyclopedialayout.js';
@@ -23,6 +24,10 @@ import { SuperLaserSwitch } from './superlaserswitch.js';
 import { withKey, keysOf, keyName, onBindingsChange, tacticalKeys } from './keybinds.js';
 import { TooltipGate } from './tooltipgate.js';
 import { loadBarSkins, textureKey, decodeSkinIcons } from './barskins.js';
+import { isWarHero, warHeroFace } from './war/commanderbattle.js'; // Galactic War fork
+import { isWarBattle } from './war/battlemap.js'; // Galactic War fork
+import { isSuperweapon } from './war/ai/megaships.js'; // Galactic War fork
+import { tipForEntity, tipKey, tipLine } from './war/commanderhover.js'; // Galactic War fork: decision 168
 
 const BAR_H = 330,
   BAR_W = 1080;
@@ -99,7 +104,9 @@ const ABILITY_ICONS = {
   ENERGY_WEAPON: 'i_sa_fire_energy_weapon',
   INVULNERABILITY: 'i_sa_evasive_maneuvers',
   MISSILE_SHIELD: 'i_sa_missile_jammer',
-  CONCENTRATE_FIRE: 'i_sa_all_ships_concentrate_fire'
+  CONCENTRATE_FIRE: 'i_sa_all_ships_concentrate_fire',
+  DEVOUR: 'i_sa_drain_life', // Galactic War fork: Darth Nihilus (war/devour.js)
+  MASS_SHADOW: 'i_sa_weaken_enemy' // Galactic War fork (war/shadowwell.js)
 };
 const abilityIcon = (kind, override) =>
   (override && iconUrl(override)) ||
@@ -1010,8 +1017,28 @@ export class CommandBar {
     return t;
   }
 
-  setReadout(t, name, value) {
-    setComponentText(t, this.comp(name), value, { scale: this.scale, height: this.scale * 768, bottom: true, tint: this.textTint });
+  setReadout(t, name, value, room = 0) {
+    setComponentText(t, this.comp(name), value, {
+      scale: this.scale,
+      height: this.scale * 768,
+      bottom: true,
+      tint: this.textTint,
+      room
+    });
+  }
+
+  // Galactic War fork: the width a readout may take before `stop` (a neighbouring icon's left edge, in screen-layout
+  // pixels), given where its anchor sits and how it is justified, so a three-digit value shrinks instead of overlapping
+  readoutRoom(name, stop, gap = 2) {
+    const m = this.shell.get(name.toUpperCase()),
+      c = this.comp(name),
+      r = this.rect(name);
+    if (!m || !r || !(stop > 0)) return 0;
+    const off = (c?.val('Text_Offset') || '').split(/[\s,]+/).map(Number),
+      x = m.origin.x + (off[0] || 0),
+      align = componentTextAlign(c);
+    const room = align === 'left' ? stop - x : align === 'right' ? x - r.x : 2 * Math.min(stop - x, x - r.x);
+    return Math.max(0, room - gap);
   }
 
   fit(t, text, room = () => t.clientWidth - (parseFloat(t.style.paddingLeft) || 0)) {
@@ -1313,6 +1340,8 @@ export class CommandBar {
     const pr = this.rect('Text_Planetary_Pop');
     if (pr)
       this.tPopIcon.style.cssText = `left:${pr.x + pr.w - 27}px;bottom:${pr.y + pr.h / 2 - 6.5}px;width:16px;height:13px;background-image:${css(this.tex('Text_Planetary_Pop', 'Icon_Texture_Name'))}`;
+    // Galactic War fork: the icon's left edge limits the pop readout (see readoutRoom)
+    if (pr) this.popTextRoom = this.readoutRoom('Text_Planetary_Pop', pr.x + pr.w - 27);
     if (this.textTint) this.tPopIcon.style.filter = 'grayscale(1) brightness(1.7)';
     requestAnimationFrame(() => snapPictures(this.tPopIcon));
 
@@ -1644,8 +1673,9 @@ export class CommandBar {
     };
   }
 
-  showInfo(type, { builder = null, pinned = false, flagship = false, unitName = '' } = {}) {
-    const key = type.name + '|' + (builder ? builder.id : '') + (flagship ? '|flagship' : '') + (unitName ? '|' + unitName : '');
+  showInfo(type, { builder = null, pinned = false, flagship = false, unitName = '', description = '', commander = null } = {}) {
+    const key =
+      type.name + '|' + (builder ? builder.id : '') + (flagship ? '|flagship' : '') + (unitName ? '|' + unitName : '') + (description ? '|d:' + description : '') + tipKey(commander); // Galactic War fork: a hero's own text, avatar and rank
     this.infoPinned = pinned;
     const box = this.info;
     if (this.infoKey === key) {
@@ -1667,7 +1697,9 @@ export class CommandBar {
     const craft = db.type(type.list('Squadron_Units')[0]);
     const name = (craft && db.t(craft.str('Text_ID'))) || db.t(src('Text_ID').str('Text_ID')) || type.name.replace(/_/g, ' ');
     const cls = db.t(src('Encyclopedia_Unit_Class').str('Encyclopedia_Unit_Class'));
-    const text = src('Encyclopedia_Text')
+    const text =
+      description ||
+      src('Encyclopedia_Text')
       .list('Encyclopedia_Text')
       .map(id => db.text.get(id.toUpperCase()))
       .filter(s => s !== undefined)
@@ -1698,11 +1730,13 @@ export class CommandBar {
       portrait: iconNameFor(type),
       population: pop,
       heading: flagship ? name + ' - ' + db.t('TEXT_FLAGSHIP') : name,
-      subtitle: unitName ? `"${unitName}"` : cls,
+      subtitle: commander ? tipLine(commander) : unitName ? `"${unitName}"` : cls,
       cost: builder ? cost : undefined,
       abilities,
       text
     });
+    // Galactic War fork: the commander's avatar in place of the ship portrait (decision 168)
+    if (commander) Object.assign(q('.eicon').style, { backgroundImage: css(commander.face), backgroundSize: 'cover', backgroundPosition: 'center', borderRadius: '50%' });
     const fill = (sel, label, list) => {
       const d = q(sel);
       d.style.display = list.length ? '' : 'none';
@@ -1932,11 +1966,11 @@ export class CommandBar {
       shown = (h && this.ui.hoverMember) || h;
     if (shown !== this.hoverUnit) {
       this.hoverUnit = shown;
-      const options = shown ? { flagship: !!h.flagship, unitName: shown.unitName || '' } : null;
+      const options = shown ? { flagship: !!h.flagship, unitName: shown.unitName || '', description: shown.unitDescription || '', commander: tipForEntity(this.world?.warCommander, shown) } : null; // Galactic War fork: decision 168
       this.hoverTip = shown
         ? {
             id: shown,
-            key: shown.type.name + (options.flagship ? '|flagship' : '') + '|' + options.unitName,
+            key: shown.type.name + (options.flagship ? '|flagship' : '') + '|' + options.unitName + '|' + options.description + tipKey(options.commander),
             show: () => this.showInfo(shown.type, options)
           }
         : null;
@@ -2056,7 +2090,8 @@ export class CommandBar {
       (p.techLevel ?? (lv ? +lv[1] : 1)) + (game.setup?.campaign ? p.faction?.num('Displayed_Tech_Level_Adjustment', 0) || 0 : 0);
     this.setReadout(this.tPlanet, 'Text_Planet_tactical', battlePlanetName(game));
     this.setReadout(this.tTech, 'Text_Tactical_Tech', this.techReadoutShown() ? `${db.t('TEXT_TECH') || 'Tech:'} ${shown}` : '');
-    this.setReadout(this.tPop, 'Text_Planetary_Pop', `${p.pop}/${p.popCap}`);
+    // Galactic War fork: stop before the population icon (placed in the HUD setup) rather than run under it
+    this.setReadout(this.tPop, 'Text_Planetary_Pop', `${p.pop}/${p.popCap}`, this.popTextRoom);
     this.bPause.classList.toggle('sel', game.paused);
     this.bFast.classList.toggle('sel', game.speed > 1);
     const reinforcing = game.reinforcementsEnabled?.[String(p.factionName || '').toUpperCase()] !== false;
@@ -2098,7 +2133,9 @@ export class CommandBar {
         s.el.classList.toggle('on', !!it);
         s.el.classList.toggle('build', !!(it && it.build));
         const ic = s.el.querySelector('.ic');
-        ic.style.backgroundImage = type ? css(iconUrl(iconNameFor(type))) : 'none';
+        const face = it?.unit && !it.group ? warHeroFace(this.world, it.unit) : null; // Galactic War fork: the commander's portrait (decision 168)
+        ic.style.backgroundImage = face ? css(face) : type ? css(iconUrl(iconNameFor(type))) : 'none';
+        ic.style.backgroundSize = face ? 'cover' : '';
         let tint = s.el.querySelector('.tint');
         if (it && it.held) {
           if (!tint) {
@@ -2400,14 +2437,18 @@ export class CommandBar {
     const w = this.world,
       p = this.player;
     const isHero = t => t.list('CategoryMask').some(c => /^(SPACE|LAND)HERO$/i.test(c));
+    const atWar = isWarBattle(this.game.setup); // Galactic War fork: a superweapon has a place in the row too (decision 259)
     const mine = [],
       theirs = [],
       allies = [];
     const add = (e, type, owner = type) => {
-      if (e.dead || e.hyper || e.player.id < 0 || !(isHero(type) || owner.bool('Is_Named_Hero'))) return;
-      if (e.player === p) mine.push({ e, type });
-      else if (e.player.team === p.team) allies.push({ e, type });
-      else theirs.push({ e, type });
+      // Galactic War fork: the commander's flagship is a hero by its entity, not its type (war/commanderbattle.js)
+      const war = isWarHero(e);
+      if (e.dead || e.hyper || e.player.id < 0 || !(war || isHero(type) || owner.bool('Is_Named_Hero') || (atWar && isSuperweapon(type)))) return;
+      const h = war ? { e, type, face: warHeroFace(w, e) } : { e, type };
+      if (e.player === p) (war ? mine.unshift(h) : mine.push(h));
+      else if (e.player.team === p.team) allies.push(h);
+      else theirs.push(h);
     };
     for (const u of w.units) if (!u.squad) add(u, u.heroType || u.type);
     // A named hero squadron (Rogue Squadron) is flagged on the squadron type, not on its fighters' CategoryMask.
@@ -2530,7 +2571,7 @@ export class CommandBar {
     const bar = this.heroBars[side],
       shell = this.heroShells[side],
       good = side === 'good';
-    const sig = list.map(h => h.e.id).join();
+    const sig = list.map(h => h.e.id + (h.face ? ':' + h.face.length + h.face.slice(-24) : '')).join(); // Galactic War fork: a portrait change redraws
     if (sig !== bar.sig) {
       bar.sig = sig;
       bar.el.replaceChildren();
@@ -2581,9 +2622,9 @@ export class CommandBar {
         d.innerHTML = '<i class="ring"></i><i class="face"></i><i class="over"></i><i class="hp"><b></b></i>';
         const [ring, face, over, hp] = d.children;
         const inset = ((1 - scale) / 2) * 100,
-          faceUrl = iconUrl(iconNameFor(h.type)),
+          faceUrl = h.face || iconUrl(iconNameFor(h.type)), // Galactic War fork: the commander's portrait (war/avatar.js)
           ringUrl = this.tex(id, 'Blank_Texture_Name');
-        face.style.cssText = `inset:${inset}%;background-image:${css(faceUrl)}`;
+        face.style.cssText = `inset:${inset}%;background-image:${css(faceUrl)}${h.face ? ';border-radius:50%' : ''}`;
         ring.style.backgroundImage = css(ringUrl);
         over.style.backgroundImage = css(this.tex(id, 'Mouse_Over_Texture_Name'));
         for (const layer of [ring, face, over]) layer._heroUrl = layer.style.backgroundImage.match(/^url\("?(.*?)"?\)$/)?.[1] || '';
@@ -2591,6 +2632,8 @@ export class CommandBar {
         // slot, not the portrait at Scale of a slot-sized ring: the stock 52px ring and 48px portrait give a slightly
         // smaller ring and a portrait that nearly fills it.
         Promise.all([textureSize(ringUrl), textureSize(faceUrl)]).then(([r, f]) => {
+          // Galactic War fork: an uploaded portrait of any size fills the ring as a stock 48px one does a 52px ring
+          if (h.face && r?.w) f = { w: (r.w * 48) / 52, h: (r.h * 48) / 52 };
           if (!r?.w || !f?.w) return;
           const ringW = Math.min(m.rect.w, r.w * scale),
             ringH = Math.min(m.rect.h, r.h * scale),
@@ -2658,7 +2701,8 @@ export class CommandBar {
     const sig =
       (this.reinforceOpen ? 'o' : 'c') + rows + [...counts].map(([t, n]) => t.name + n + (full(t) ? 'x' : '')).join();
     if (sig === this.reinSig) {
-      if (this.reinPop) this.reinPop.textContent = `${p.pop}/${p.popCap}`;
+      // Galactic War fork: three-digit caps shrink to the box instead of spilling out of it
+      if (this.reinPop) this.fit(this.reinPop, `${p.pop}/${p.popCap}`, () => 50);
       return;
     }
     this.reinSig = sig;
@@ -2698,8 +2742,8 @@ export class CommandBar {
     pop.style.justifyContent = 'flex-start';
     pop.style.fontSize = 6 * PT + 'px';
     pop.style.color = '#fff';
-    pop.textContent = `${p.pop}/${p.popCap}`;
     this.reinPop = pop;
+    this.fit(pop, `${p.pop}/${p.popCap}`, () => 50); // Galactic War fork: shrink to the 50-pixel box
     let i = 0;
     for (const [t, n] of counts) {
       if (i >= grid.cols * grid.rows) break;

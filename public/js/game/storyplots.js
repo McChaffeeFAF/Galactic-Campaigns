@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { scriptWholeNumber } from './scriptnumber.js';
 import { STORY_PARAM } from './storyenums.js';
 import { parseXML } from '../xml.js';
@@ -434,7 +435,8 @@ export class StoryPlots {
       this.firingSubject = was;
     }
     const dialog = this.dialogFor(e, this.sideContext);
-    if (dialog.dialog) {
+    // Galactic War fork: a tech level is announced by the side's leader, not in the story window (war/eras.js)
+    if (dialog.dialog && !(e.type === 'STORY_TECH_LEVEL' && this.game?.galaxy?.warSandbox)) {
       const request = {
         id: ++this.storyGoalId,
         name: dialog.dialog,

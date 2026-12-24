@@ -1,7 +1,10 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { matchesSnapshot } from './matchdata.js';
 import { db } from '../gamedata.js';
 import { buildListFor, spaceHealthMultiplier } from './sim.js';
 import { useAbility, refreshMods } from './abilities.js';
+import { saveShot, loadShot } from './war/shotsave.js'; // Galactic War fork
+import { applyWarCommander, officerState } from './war/commanderbattle.js'; // Galactic War fork
 import { BUILD } from '../build.js';
 import { expansion } from '../edition.js';
 import { contentNow } from '../content.js';
@@ -87,12 +90,14 @@ function spaceCampaign(game, ref) {
   return {
     setup: campaignSetup(game),
     destroyedBy: game.tacticalCampaign?.destroyedBy || null,
+    officer: officerState(game.world), // Galactic War fork: the commander's skills (war/commanderbattle.js)
     book: {
       entity: [...book.entity].map(([gid, e]) => [gid, (!e.dead && ref(e)) || gone(e)]),
       waiting: book.waiting.map(u => ({
         gid: u.gid,
         type: u.type.name,
         team: u.team,
+        ...(u.pid !== undefined ? { pid: u.pid } : {}), // Galactic War fork: which reserve of a war side (war/battlecontrol.js)
         ...(u.companyType ? { companyType: u.companyType.name || u.companyType } : {})
       })),
       absent: book.absent.slice(),
@@ -117,6 +122,8 @@ export function restoreSpaceCampaign(game, save, refs) {
   book.orbital = new Map((c.book.orbital || []).map(([gid, r]) => [gid, r && get(r)]));
   book.called = new Map(c.book.called.map(([team, list]) => [+team, list.map(get)]));
   if (game.tacticalCampaign && c.destroyedBy) game.tacticalCampaign.destroyedBy = c.destroyedBy;
+  book.officer = c.officer || null; // Galactic War fork: read by applyWarCommander, here or on the battle thread
+  if (game.world.warCommander) applyWarCommander(game.world, game.setup.campaign, book);
 }
 
 function spaceSnapshot(game, name) {
@@ -154,7 +161,8 @@ function spaceSnapshot(game, name) {
         kind: a.def.kind,
         active: !!a.active,
         cooldown: r1(Math.max(0, a.cooldown || 0)),
-        ...(a.def.autofire ? { auto: !!a.auto } : {})
+        ...(a.def.autofire ? { auto: !!a.auto } : {}),
+        ...saveShot(a, ref) // Galactic War fork: a Mass Shadow or Devour under way (war/shotsave.js)
       }))
       .filter(a => a.active || a.cooldown > 0 || a.auto !== undefined);
   const queues = u =>
@@ -703,6 +711,7 @@ export function restore(game, save) {
           const s = f.abilities.find(x => x.def.kind === a.kind);
           if (s) s.auto = a.auto;
         }
+      if (loadShot(lead, st, a, get)) continue; // Galactic War fork
       if (a.active && st.def.toggle && st.def.target === 'none') useAbility(w, e, a.kind, true);
       else
         for (const f of e.isSquad ? e.fighters : [e]) {

@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db } from '../gamedata.js';
 import { carriedCompany, canLand, planetAllowsCompany, landedOnSurface } from './invasion.js';
 import { intelligence } from './galacticfog.js';
@@ -33,7 +34,8 @@ export function layoutMarkerGroups(markers) {
 }
 
 export const canViewBaseLayout = (g, p, viewer) =>
-  !!p && surfaceReachable(p) && (p.owner === viewer || !!intelligence(g, p)?.groundContents);
+  !!p && !g.warNoGround && surfaceReachable(p) && // Galactic War fork: no ground bases in the war
+  (p.owner === viewer || !!intelligence(g, p)?.groundContents);
 
 export function assignBaseLayout(p, markers, persist = false) {
   const groups = layoutMarkerGroups(markers);

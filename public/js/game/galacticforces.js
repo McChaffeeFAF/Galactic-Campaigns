@@ -1,6 +1,8 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db } from '../gamedata.js';
 import { forceKind } from './galaxy.js';
 import { shipOwner } from './galacticowner.js';
+import { ratingsKnown, warRating } from './war/autopower.js'; // Galactic War fork
 const KEYS = new Map(),
   key = x => {
     if (typeof x !== 'string') return String(x || '').toUpperCase();
@@ -14,8 +16,9 @@ const KEYS = new Map(),
   spawnCache = new WeakMap(),
   categoryCache = new WeakMap(),
   relationCache = new WeakMap(),
-  relationMemo = new Map(),
-  powerCache = new WeakMap();
+  relationMemo = new Map();
+let powerCache = new WeakMap(),
+  powersFor = 0; // Galactic War fork: the powers kept are for this many of the war's own ratings
 function members(type) {
   const company = type.list('Company_Units'),
     squadron = type.list('Squadron_Units');
@@ -33,13 +36,18 @@ export function strategicCategories(type, seen = new Set()) {
   return cats;
 }
 export function strategicPower(type, seen = new Set()) {
+  if (powersFor !== ratingsKnown()) {
+    // Galactic War fork: the war's ratings came after some were worked out (war/autopower.js, decision 276)
+    powerCache = new WeakMap();
+    powersFor = ratingsKnown();
+  }
   if (powerCache.has(type)) return powerCache.get(type);
   if (seen.has(type)) return 0;
   seen.add(type);
   const units = members(type),
     power = units.length
       ? units.reduce((n, t) => Math.fround(n + strategicPower(t, seen)), 0)
-      : Math.max(0, Math.fround(type.num('AI_Combat_Power', 0)));
+      : Math.max(0, Math.fround(warRating(type) ?? type.num('AI_Combat_Power', 0))); // Galactic War fork: warRating
   seen.delete(type);
   powerCache.set(type, power);
   return power;

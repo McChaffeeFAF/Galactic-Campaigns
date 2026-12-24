@@ -1,7 +1,10 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import * as THREE from 'three';
 import { instanceable, alphaInstanceable, skinBatchable } from '../model.js';
 import { CollectJobs } from './collectjobs.js';
 import { mergeableGeometry, mergeGeometries, mergeKey } from './landinstances.js';
+import { dimTint } from './war/emptyhull.js'; // Galactic War fork
+import { jumpTint } from './war/hyperjump.js'; // Galactic War fork
 
 const ROW = 24 * 4;
 
@@ -465,7 +468,10 @@ export class Instances {
         tg = 0,
         tb = 0,
         ta = 0;
-      if (u.hyper) ta = Math.max(0, Math.min(1, u.hyper.dark ?? 1));
+      const jump = u.hyper || u.warLeaving > 0 ? jumpTint(u) : null; // Galactic War fork (war/hyperjump.js)
+      if (jump) [tr, tg, tb, ta] = jump;
+      else if (u.hyper) ta = Math.max(0, Math.min(1, u.hyper.dark ?? 1));
+      else if (u.warDim?.now > 0) [tr, tg, tb, ta] = dimTint(u); // Galactic War fork: a crew being devoured (war/emptyhull.js)
       else if (u.haze && u.haze.color.w !== 0) {
         const c = u.haze.color;
         tr = c.x;

@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 const icons = {
   DEFEND: 'defend_mode',
   DEPLOY: 'deploy',
@@ -54,6 +55,8 @@ const icons = {
   SABER_THROW: 'saber_throw',
   FORCE_CLOAK: 'force_cloak',
   SUPER_LASER: 'fire_energy_weapon',
+  DEVOUR: 'drain_life', // Galactic War fork: Darth Nihilus (war/devour.js)
+  MASS_SHADOW: 'weaken_enemy', // Galactic War fork (war/shadowwell.js)
   LASER_DEFENSE: 'laser_defense',
   FORCE_CONFUSE: 'force_confuse',
   LEECH_SHIELDS: 'leech_shields',

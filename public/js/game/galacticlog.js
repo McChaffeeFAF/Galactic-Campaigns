@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
 import { loadTextureCanvas } from '../dds.js';
@@ -278,7 +279,8 @@ export class GalacticLog {
     const record = this.queue.shift();
     this.add(record.text, record.color, record.planet);
     const sound = record.sfx || (!record.urgent && db.faction(g.me)?.advisorSound);
-    if (sound) g.audio?.play(sound);
+    // Galactic War fork: a war game mutes other planets' messages (war/sounds.js)
+    if (sound) g.eventSound ? g.eventSound(sound, { planet: record.planet }) : g.audio?.play(sound);
     this.hold = record.text.length * db.constants.num('Advisor_Hint_Duration', 0.1);
     if (this.hold > 0 && this.help) {
       this.helpAlpha = 0;

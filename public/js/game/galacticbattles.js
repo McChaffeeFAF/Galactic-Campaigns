@@ -1,13 +1,22 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { retreatOrbit } from './fleetretreat.js';
 import { db } from '../gamedata.js';
+import { killerHits } from './war/killerchance.js'; // Galactic War fork
 import { GalacticRandom } from './galacticrandom.js';
 import { autoCombatant, resolveAutoBattle, overrunSide, landBomber } from './galacticautoresolve.js';
+import { isWarGalaxy } from './war/wargalaxy.js'; // Galactic War fork
 import { carriedCompany, canLand, invasionForces, applyInvasionResult } from './invasion.js';
 import { enteredOrbit } from './galaxy.js';
 import { enemy, hidden, conflictAt } from './galacticrelation.js';
 import { groundLevel } from './galacticproduction.js';
 import { galacticBounty } from './galacticbounty.js';
 import { shipOwner } from './galacticowner.js';
+import { warMultiSpace } from './war/multiside.js'; // Galactic War fork
+import { centerpointBattle } from './war/centerpoint.js'; // Galactic War fork
+import { reapRosters } from './war/reaper.js'; // Galactic War fork
+
+// Galactic War fork: in the sandbox a battle is the player's only where their commander's fleet is (war/commander.js)
+const humanAt = (game, p, faction) => (game.commander ? game.commander.fightsAt(p, faction) : game.isHuman(faction));
 
 const key = x => String(x || '').toUpperCase();
 export const battleHostile = (owner, other) => enemy(owner, other);
@@ -106,12 +115,15 @@ export class GalacticBattles {
     this.game.ai.plans.conflict?.(planet, [attacker, defender], space, true);
     this.game.story?.scoringCall('Reset_Tactical_Stats');
     const context = space ? this.game.story?.battleContext(planet, [attacker, defender]) : null,
-      sides = [this.roster(p, attacker, space, records), this.roster(p, defender, space)],
-      result = resolveAutoBattle(...sides, this.game.ai.plans.autoContrast, {
+      sides = [this.roster(p, attacker, space, records), this.roster(p, defender, space)];
+    if (space && this.game.ai?.reap) reapRosters(this.game.ai, sides); // Galactic War fork: the Dark Reaper's drain
+    const result = resolveAutoBattle(...sides, this.game.ai.plans.autoContrast, {
         space,
         humanBattle: this.game.isHuman(attacker) || this.game.isHuman(defender),
         terrain: this.game.ai.plans.terrainEffectiveness?.get(key(planet.type.str('Terrain').trim())),
         galacticRandom: this.galacticRandom,
+        wholeStrike: isWarGalaxy(this.game.galaxy), // Galactic War fork: decision 263
+        killerHits: space ? killerHits(this.game, p, this.galacticRandom) : null, // Galactic War fork: decision 236
         bombardment: space ? null : landBomber(this.game.galaxy, p, attacker)
       });
     planet[space ? 'lastSpaceConflict' : 'lastGroundConflict'] = this.game.galaxy.time;
@@ -143,6 +155,9 @@ export class GalacticBattles {
     retreatOrbit(this.game.galaxy, planetIndex, owner);
   }
   space(p, attacker, defender) {
+    // Galactic War fork: a war battle is fought by every faction at the planet (war/multiside.js, decision 128)
+    const multi = warMultiSpace(this, p, attacker, defender);
+    if (multi !== undefined) return multi;
     const g = this.game.galaxy,
       planet = g.planets[p],
       { sides, result, row, context } = this.resolve(p, attacker, defender, true);
@@ -182,6 +197,7 @@ export class GalacticBattles {
     this.retreat(p, result.winner === 0 ? defender : attacker);
     this.changed();
     this.finish(planet, sides, result, row, context);
+    centerpointBattle(this.game, p); // Galactic War fork (war/centerpoint.js)
     return row;
   }
   invade(p, attacker, defender, records, human = false) {
@@ -310,7 +326,7 @@ export class GalacticBattles {
     const mine = g.fleets.find(f => f.planet === p && !f.leg && f.owner === owner && f.units.length),
       enemyOwner = conflictAt(g, p, owner, mine) ? defenderOf(g, planet, owner) : null;
     if (!enemyOwner) return undefined;
-    if ([owner, enemyOwner].some(f => this.game.isHuman(f))) {
+    if ([owner, enemyOwner].some(f => humanAt(this.game, p, f))) { // Galactic War fork
       this.engage(p, owner, enemyOwner);
       return this.game.ai.plans.block({ k: 'idle' });
     }
@@ -359,7 +375,7 @@ export class GalacticBattles {
           }
         }
         if (!pair) break;
-        if (pair.some(f => game.isHuman(f))) {
+        if (pair.some(f => humanAt(game, p, f))) { // Galactic War fork
           if (!this.engage(p, ...pair)) {
             this.dirty.add(p);
             if (preferred) this.attackers.set(p, [preferred, ...owners]);

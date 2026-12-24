@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 export const MOD = Object.freeze({
   DEFENSE: 0,
   DAMAGE: 1,
@@ -182,7 +183,8 @@ function allSourceDefs(type) {
       exTypes: new Set(words(node.val('Excluded_Unit_Types'))),
       exCats: words(node.val('Excluded_Unit_Categories')),
       faction: node.val('Specific_Faction').trim().toUpperCase(),
-      self,
+      // Galactic War fork: a hero's own guns (war/herocraft.js), without turning on the type's other bonuses for itself
+      self: self || node.attrs.WarSelf === 'yes',
       unique
     };
     if (modes & SPACE) all[SPACE].push(def);

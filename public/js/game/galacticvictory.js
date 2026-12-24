@@ -1,4 +1,6 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db } from '../gamedata.js';
+import { battleGid, battleUnits } from './battleunits.js';
 import { isHumanFaction } from './galaxy.js';
 import { scheduleHeroRespawn, stepHeroRespawns } from './galacticherorespawn.js';
 const key = x => String(x || '').toUpperCase();
@@ -155,7 +157,8 @@ export class GalacticVictory {
     const actual = [type.name, ...type.list('Company_Units')];
     this.deadLeaders = this.deadLeaders.filter(u => key(u.owner) !== key(owner) || !actual.some(n => key(n) === key(u.type)));
   }
-  tacticalDeaths(r) {
+  // Galactic War fork: units by the id they fought under (battleunits.js), as fleets may have moved in the lists since then
+  tacticalDeaths(r, gids = battleUnits(this.game.galaxy, r.unitIds)) {
     const g = this.game.galaxy,
       p = g.planets[r.planet];
     if (!p || !r.sides) return;
@@ -166,7 +169,8 @@ export class GalacticVictory {
     for (const [fi, f] of g.fleets.entries())
       if (f.planet === r.planet && !f.leg && r.sides.includes(f.owner))
         for (const [ui, u] of f.units.entries()) {
-          const id = fi + ':' + ui;
+          const id = battleGid(gids, u, fi + ':' + ui);
+          if (id === undefined) continue; // came later, and never fought
           if ((r.mode !== 'land' || participants.has(id)) && !alive.has(id)) killed(u, f.owner);
         }
     if (r.mode === 'land')
@@ -174,10 +178,13 @@ export class GalacticVictory {
         ['g', p.garrison],
         ['s', p.groundStructures]
       ])
-        for (const [i, u] of rows.entries()) if (!alive.has(prefix + ':' + i)) killed(u, u.owner);
+        for (const [i, u] of rows.entries()) {
+          const id = battleGid(gids, u, prefix + ':' + i);
+          if (id !== undefined && !alive.has(id)) killed(u, u.owner);
+        }
     if (r.superweaponDestroyed) this.declareCondition(3, winner, 5);
   }
-  superweaponBattle(r) {
+  superweaponBattle(r, gids = battleUnits(this.game.galaxy, r.unitIds)) {
     const g = this.game.galaxy,
       winner = r.sides?.[r.winner === 'attacker' ? 0 : 1],
       loser = r.sides?.[r.winner === 'attacker' ? 1 : 0];
@@ -193,13 +200,13 @@ export class GalacticVictory {
           f.planet === r.planet &&
           !f.leg &&
           key(f.owner) === key(winner) &&
-          f.units.some((u, ui) => alive.has(fi + ':' + ui) && isKiller(u))
+          f.units.some((u, ui) => alive.has(battleGid(gids, u, fi + ':' + ui)) && isKiller(u))
       );
     for (const weapon of r.superweapons || []) {
       if (!alive.has(weapon.gid)) continue;
       if (key(weapon.owner) !== key(winner) && killer) {
         const [fi, ui] = weapon.gid.split(':').map(Number),
-          record = g.fleets[fi]?.units[ui];
+          record = gids ? [...gids].find(([, id]) => id === weapon.gid)?.[0] : g.fleets[fi]?.units[ui];
         if (record) {
           // the story hears of it (STORY_DESTROY Death_Star ends the Rebel campaign) before the record is gone
           this.game.story?.combatDeath(record, g.planets[r.planet], weapon.owner, winner, false);

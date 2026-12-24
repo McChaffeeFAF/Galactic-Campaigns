@@ -1,3 +1,6 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
+import { officerDeath, officerBattle } from './war/officergalaxy.js'; // Galactic War fork
+import { warSoundAllowed } from './war/sounds.js'; // Galactic War fork
 import { scriptControls } from './campaignview.js';
 import { GalacticRandom } from './galacticrandom.js';
 import { simRandom } from './simrandom.js';
@@ -2385,6 +2388,9 @@ export class GalacticStoryHost extends StoryPlots {
   combatDeath(record, planet, owner, killer, paid = true) {
     if (!record || record.dead) return;
     if (paid) galacticBounty(this.game, record, planet, owner, killer);
+    // Galactic War fork: the war's own kill rewards (war/bounty.js)
+    if (paid) this.game.galaxy?.onCombatDeath?.(record, planet, owner, killer);
+    officerDeath(this.game.galaxy, record, planet, owner); // and what the officer's skills pay (war/officergalaxy.js)
     const wrapper = this.object(record, planet, owner),
       object = wrapper.__object;
     object.finalBlowOwner = killer || this.neutralOwner();
@@ -2415,6 +2421,8 @@ export class GalacticStoryHost extends StoryPlots {
   }
   battleFinished(planet, owners, sides, winner, space) {
     battleStory(this, planet, owners, sides, winner, space);
+    if (space) officerBattle(this.game.galaxy, planet, owners, winner); // Galactic War fork (war/officergalaxy.js)
+    if (space) this.game.ai?.battleFought?.(owners, winner); // Galactic War fork: battles won count toward an era (war/ai/goals.js)
   }
   stationChanged(planet, oldType, newType, killer) {
     if (oldType === newType) return;
@@ -2569,7 +2577,8 @@ export class GalacticStoryHost extends StoryPlots {
         if (player) {
           const level = Math.trunc(+p[1] || 0);
           player.maxTech = Math.max(player.maxTech, level);
-          raiseTech(game, player.faction, level);
+          // Galactic War fork: tech comes from research only (war/economy.js)
+          if (!game.galaxy.warResearchOnlyTech) raiseTech(game, player.faction, level);
         }
         break;
       }
@@ -2620,7 +2629,7 @@ export class GalacticStoryHost extends StoryPlots {
           };
           this.present(() => game.showScreenText?.(text), 'screen', [text]);
         }
-        if (q[7]) this.present(() => game.audio?.speech?.replace(q[7]), 'speech', [q[7]]);
+        if (q[7] && warSoundAllowed(game, { story: true })) this.present(() => game.audio?.speech?.replace(q[7]), 'speech', [q[7]]); // Galactic War fork: story speech is muted in a war
         if (q[8]) this.present(() => game.movies?.play(q[8], !!parseInt(q[9])), 'movie', [q[8], !!parseInt(q[9])]);
         break;
       }
@@ -2628,7 +2637,7 @@ export class GalacticStoryHost extends StoryPlots {
         if (p[0]) {
           const speech = p[0];
           this.speechQueued(speech);
-          this.present(() => game.audio?.speech?.replace(speech), 'speech', [speech]);
+          if (warSoundAllowed(game, { story: true })) this.present(() => game.audio?.speech?.replace(speech), 'speech', [speech]); // Galactic War fork
         }
         break;
       case 'COMMANDBAR_MOVIE':
@@ -2900,6 +2909,8 @@ export class GalacticStoryHost extends StoryPlots {
       }
       inst.thread = vm.thread(inst.env, 'main');
       inst.rate = Math.max(1 / 30, +vm.read(inst.env, 'ServiceRate') || 0.2);
+      // Galactic War fork: a war galaxy slows Remake's orbital bookkeeping scripts (war/scripts.js)
+      this.game.galaxy?.warObjectScript?.(inst, this.serviceTime ?? 0);
       inst.state = 'run';
       inst.initialized = true;
     } catch (error) {

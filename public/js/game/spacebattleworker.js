@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import '../detmath.js';
 import './workeroverlay.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
@@ -6,7 +7,7 @@ import { useEdition } from '../edition.js';
 import { setTacticalRules } from './tacticalrules.js';
 import { loadSuperLaserAnimations } from './tacticalsuperweapon.js';
 import { applyMapAI, loadMap } from '../ted.js';
-import { World, Player, Team, Unit, Squad, modelsForType, resetEntityIds } from './sim.js';
+import { World, Player, Team, Unit, Squad, modelsForType, resetEntityIds, sizeClass } from './sim.js'; // Galactic War fork: sizeClass
 import { seedSim, simRandomState, simRandomDraws } from './simrandom.js';
 import { unitDetail } from './desyncreport.js';
 import { TacticalMarker } from './tacticalobjects.js';
@@ -31,6 +32,10 @@ import { loadSpaceBrain } from './spacebrain.js';
 import { placeSpecialWeapons, specialWeaponSource } from './superweapon.js';
 import { InstantRules } from './instantrules.js';
 import { campaignBattle } from './spacecampaignworker.js';
+import { warBattleMap } from './war/battlemap.js'; // Galactic War fork
+import { warBattleAI } from './war/battleai.js'; // Galactic War fork
+import { warHardpointsFor } from './war/hardpoints.js'; // Galactic War fork
+import { warCraftSpeedFor } from './war/craftspeed.js'; // Galactic War fork
 
 keepPositionsOnly();
 
@@ -146,7 +151,8 @@ async function setUp(m, events) {
   lap('data');
   const map = m.map
     ? { ...m.map, objects: m.map.objects.map(o => ({ ...o, type: db.type(o.type) })).filter(o => o.type) }
-    : await loadMap(m.mapFile);
+    : // Galactic War fork: a war battle's map is spread out as on the page (war/battlemap.js); a dynamic map above is the page's copy
+      warBattleMap(await loadMap(m.mapFile), m.setup);
   lap('map');
   const names = new Set(),
     seen = new Set();
@@ -184,6 +190,8 @@ async function setUp(m, events) {
   w.modelOpts = { headless: true };
   w.artReady = () => true;
   w.onEvent = () => {};
+  w.warHardpoints = warHardpointsFor(m.setup); // Galactic War fork: the hardpoint rework (war/hardpoints.js)
+  w.warCraft = warCraftSpeedFor(m.setup, sizeClass); // Galactic War fork: craft speed (war/craftspeed.js)
   w.fog = !!m.fog;
   w.cheats = !!m.cheats;
   w.autofire = m.autofire;
@@ -374,6 +382,7 @@ async function minds(w, m, map, events, thing, refs) {
     ? w.players.filter(p => p.id >= 0 && !p.human && !p.team.mapSide).map(p => new SkirmishAI(w, p, p.difficulty))
     : []);
   w.goals = has('oldai') ? null : new SpaceGoals(w, () => ais);
+  const warAI = m.ai ? warBattleAI(w, m.setup) : null; // Galactic War fork: the war battle AI (war/battleai.js)
   const freeStore = (ai, fs) => {
     if (scripts && fs && fs.space && !has('nofreestore'))
       scripts.freeStore(ai.player, fs.space, () => ai.mine().filter(e => !e.aiPlan), ai);
@@ -417,6 +426,7 @@ async function minds(w, m, map, events, thing, refs) {
   let turn = 0;
   const think = phaseMs => {
     const aiFrom = performance.now();
+    if (!w.aiSuspended) warAI?.step(); // Galactic War fork
     if (ais.length && !w.aiSuspended) {
       const G = w.goals,
         first = (turn = (turn + 1) % ais.length);

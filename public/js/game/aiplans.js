@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db, isCategoryList } from '../gamedata.js';
 import { buildCost, isUpgradeType } from './sim.js';
 import { fetchText } from '../vfs.js';
@@ -77,7 +78,7 @@ export function weakestHardpoint(t, kind) {
   let best = null,
     m = Infinity;
   for (const h of (t && t.hardpoints) || []) {
-    if (h.kind !== HP_KINDS[kind] || !(h.alive || !h.destroyable)) continue;
+    if (h.kind !== HP_KINDS[kind] || !(h.alive || !h.destroyable) || h.crippled) continue; // Galactic War fork: not crippled
     const hp = (h.route || h).health,
       f = h.maxHealth > 0 ? Math.max(0, Math.min(1, hp / h.maxHealth)) : 0;
     if (f < m) {
@@ -1605,7 +1606,8 @@ export class Plans {
         if (r.mode === 'g' ? foe : !foe) return (r.done = true);
       }
     }
-    if (r.cur && (gone(t) || (r.cur.destroyable && !r.cur.alive))) {
+    if (r.cur && (gone(t) || (r.cur.destroyable && !r.cur.alive) || r.cur.crippled)) {
+      // Galactic War fork: a crippled part is done (war/hardpoints.js)
       if (!r.rep) return (r.done = true);
       this.aimTarget(r);
       if (r.done) return true;

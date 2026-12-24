@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 // Validate wire orders before queuing them. Ownership, prices and other live game rules
 // are checked when the order runs, after the preceding orders have changed the world.
 const switches = new Set(['unlimited', 'build', 'population']);
@@ -155,7 +156,8 @@ function strategicOrder(command) {
   if (command.c === 'ui') return text(command.name);
   if (command.c === 'build') return text(command.type) && Number.isSafeInteger(command.p);
   if (command.c === 'move' || command.c === 'embark')
-    return command.path == null || (Array.isArray(command.path) && command.path.every(Number.isSafeInteger));
+    // Galactic War fork: `pass`, the way past enemy worlds (war/bypass.js)
+    return [command.path, command.pass].every(path => path == null || (Array.isArray(path) && path.every(Number.isSafeInteger)));
   if (command.c === 'popcaps') return optionalIndex(command.land) && optionalIndex(command.space);
   if (command.c === 'battleModes')
     return record(command.modes) && ['land', 'space', 'orbital', 'rts'].every(key => optionalFlag(command.modes[key])) && optionalNumber(command.craftScale);

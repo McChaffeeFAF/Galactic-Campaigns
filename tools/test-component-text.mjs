@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import assert from 'node:assert/strict';
 import { parseXML } from '../public/js/xml.js';
 import { setComponentText } from '../public/js/game/componenttext.js';
@@ -113,6 +114,17 @@ const floor = component('<Font_Name>Arial</Font_Name><Font_Point_Size>10</Font_P
 setComponentText(el, floor, 'AAA', { scale: 2 });
 await settle(el);
 assert.equal(el._componentText.point, 6, 'Native fit stops at point6 even when the text still overflows');
+// Galactic War fork: a caller-supplied room shrinks wide text the way Max_Text_Width does, and leaves fitting text alone
+const roomy = component('<Font_Name>Arial</Font_Name><Font_Point_Size>10</Font_Point_Size><Left_Justified>True</Left_Justified>');
+setComponentText(el, roomy, 'AAA', { scale: 2 });
+await settle(el);
+assert.equal(el._componentText.point, 10, 'Without a room the authored size is kept');
+setComponentText(el, roomy, 'AAA', { scale: 2, room: 12 });
+await settle(el);
+assert.equal(el._componentText.point, 9, 'A room narrower than the text steps the point size down');
+setComponentText(el, roomy, 'AAA', { scale: 2, room: 1000 });
+await settle(el);
+assert.equal(el._componentText.point, 10, 'A room the text fits in changes nothing');
 const scaled = component(
   '<Type>Text</Type><Font_Name>Arial</Font_Name><Font_Point_Size>9</Font_Point_Size><Scale>0.25</Scale><Left_Justified>True</Left_Justified><Text_Emboss>True</Text_Emboss>'
 );

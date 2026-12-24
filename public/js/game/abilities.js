@@ -1,11 +1,16 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db, particleFile } from '../gamedata.js';
 import { abilityLocked } from './blackmarket.js';
 import { powerSwitchedOff } from './battlepowers.js';
 import { swapped } from './weaponswap.js';
 import { simRandom } from './simrandom.js';
 import { MOD } from './combatmods.js';
+import { heroGuard } from './war/herocraft.js'; // Galactic War fork
 import { abilityText } from './abilitytext.js';
 import { getALA, animName } from '../ala.js';
+import { isLeaderShip, DEVOUR, MASS_SHADOW } from './war/heroshipdata.js'; // Galactic War fork
+import { devourable, devourStep } from './war/devour.js'; // Galactic War fork
+import { shadowBlocked, shadowStep } from './war/shadowwell.js'; // Galactic War fork
 
 // A squadron starts or stops an ability on every fighter in the same step; the activation sound is one per command, not one
 // per fighter. Events whose Max_Instances allows it (mod GUI events such as GUI_Toggle_S_Foils_On) otherwise stacked a copy per
@@ -40,6 +45,8 @@ const LABELS = {
   BARRAGE: 'Barrage area',
   LUCKY_SHOT: 'Lucky shot',
   SUPER_LASER: 'Superlaser',
+  DEVOUR: 'Devour', // Galactic War fork
+  MASS_SHADOW: 'Mass Shadow', // Galactic War fork
   DEPLOY_SQUAD: 'Deploy squadron'
 };
 
@@ -55,7 +62,9 @@ const TARGET = {
   LEECH_SHIELDS: 'unit',
   TRACTOR_BEAM: 'unit',
   LUCKY_SHOT: 'unit',
-  SUPER_LASER: 'unit'
+  SUPER_LASER: 'unit',
+  DEVOUR: 'unit', // Galactic War fork
+  MASS_SHADOW: 'point' // Galactic War fork
 };
 const SELF = new Set([
   'CLUSTER_BOMB',
@@ -193,7 +202,8 @@ export function parseAbilities(type) {
       }
       const target = TARGET[kind] || 'none',
         blast = blastOf(ab, kind, target);
-      if (!mods.size && target === 'none' && !SELF.has(kind) && !blast) continue;
+      // Galactic War fork: ROCKET_ATTACK has no modifiers; the guns that fire only in that mode wait for it (decision 193)
+      if (!mods.size && target === 'none' && !SELF.has(kind) && !blast && kind !== 'ROCKET_ATTACK') continue;
       const spec = namedSpec(type, ab.val('GUI_Activated_Ability_Name'));
       const sn = (k, d = 0) => (spec ? spec.num(k, d) : d);
       let duration = ab.num('Expiration_Seconds', 0);
@@ -210,7 +220,9 @@ export function parseAbilities(type) {
       else if (kind === 'LUCKY_SHOT' || kind === 'DEPLOY_SQUAD') duration = 0;
       else if (kind === 'SUPER_LASER') duration = sn('Fire_Frame', 60) / 30 + (duration || 2);
       const shot = kind === 'LUCKY_SHOT' ? db.type(ab.val('Projectile_Types_Override')) : null;
-      const { label, description } = abilityText(ab, kind, LABELS[kind] || kind.toLowerCase().replace(/_/g, ' '));
+      const ours = kind === DEVOUR.kind ? DEVOUR : kind === MASS_SHADOW.kind ? MASS_SHADOW : null; // Galactic War fork
+      const { label, description } = ours ? { label: LABELS[kind], description: ours.about } // Galactic War fork
+        : abilityText(ab, kind, LABELS[kind] || kind.toLowerCase().replace(/_/g, ' '));
       out.push({
         kind,
         mods,
@@ -229,7 +241,7 @@ export function parseAbilities(type) {
         gui: ab.val('GUI_Activated_Ability_Name').trim(),
         recharge: ab.num('Recharge_Seconds', 0),
         byDefault: /^(yes|true|1)$/i.test(ab.val('Active_By_Default').trim()),
-        toggle: TOGGLE.has(kind) || (mods.size > 0 && duration === 0 && target === 'none' && !SELF.has(kind) && !blast),
+        toggle: TOGGLE.has(kind) || (kind === 'ROCKET_ATTACK' && duration === 0 && !blast) || (mods.size > 0 && duration === 0 && target === 'none' && !SELF.has(kind) && !blast),
         range:
           sn('Activation_Max_Range', 0) ||
           ab.num('Effective_Radius', 0) ||
@@ -349,6 +361,7 @@ export function refreshMods(u) {
     m.weaponDelay *= s.weaponDelay ?? 1;
     m.shieldRegen *= s.shieldRegen ?? 1;
   }
+  if (u.warHpSpeed !== undefined) m.speed *= u.warHpSpeed; // Galactic War fork: engines and hull (war/hardpoints.js)
   u.cloaked = u.abilities.some(st => st.active && st.def.kind === 'STEALTH');
 }
 
@@ -366,6 +379,8 @@ const members = e => (e.isSquad ? e.fighters : [e]);
 const posOf = e => (e.isSquad ? e.fighters[0] || e : e);
 
 function validTarget(def, target) {
+  // Galactic War fork: no superlaser fires on a faction leader's ship (decision 60)
+  if (def.kind === 'SUPER_LASER' && isLeaderShip(target.type.name)) return false;
   const spec = def.spec;
   if (!spec) return true;
   const cats = spec
@@ -413,6 +428,7 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
       if (!t || t.dead || t.x === undefined || !t.type) return 'Select an enemy target';
       if (!hostile(lead, t)) return 'Select an enemy target';
       if (!validTarget(def, t)) return 'Cannot be used on that target';
+      if (kind === DEVOUR.kind && !devourable(world, t)) return 'Cannot be used on that target'; // Galactic War fork
       if (def.range && !inRange(e.isSquad ? lead : e, t, def.range)) {
         if (!approach || !(e.isSquad || lead.isMobile)) return 'Out of range';
         e.setOrder({ kind: 'attack', target: target.squad || target, reach: def.range * 0.85 + (lead.hitRadius || 0) });
@@ -424,13 +440,15 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
       if (!target || target.x === undefined) return 'Select a location';
       const range = kind === 'BARRAGE' ? lead.maxRange * 1.15 : def.range;
       if (range && kind !== 'FOW_REVEAL_PING' && Math.hypot(target.x - e.x, target.y - e.y) > range) return 'Out of range';
+      const why = kind === MASS_SHADOW.kind && shadowBlocked(lead, target); // Galactic War fork
+      if (why) return why;
       target = { x: target.x, y: target.y };
     }
   }
   let any = false;
   for (const u of members(e)) {
     const st = u.abilities.find(s => s.def.kind === kind);
-    if (on && st && st.active && kind === 'SUPER_LASER') continue;
+    if (on && st && st.active && (kind === 'SUPER_LASER' || kind === DEVOUR.kind || kind === MASS_SHADOW.kind)) continue; // Galactic War fork: nor our own
     if (on && st && st.active && !def.toggle && def.duration > 0 && def.target !== 'none' && target) {
       retarget(u, st, target);
       any = true;
@@ -487,6 +505,9 @@ function start(world, u, st, target) {
   }
 
   if (kind === 'SWAP_WEAPONS') swapWeapon(u);
+  // Galactic War fork: a timed volley finds its own guns loaded (they only recharge while the mode is on)
+  if (kind === 'ROCKET_ATTACK' && !def.toggle)
+    for (const hp of u.hardpoints || []) if (hp.isWeapon && !(hp.modes & 1)) hp.cooldown = hp.pulsesLeft = 0;
   switch (kind) {
     case 'CLUSTER_BOMB': {
       const bomb = db.type(def.spec?.val('Bomb_Type') || 'Proj_Cluster_Bomb');
@@ -654,6 +675,7 @@ export function tickAbilities(world, u, dt) {
       if (world.time >= s.until || (s.source && s.source.dead)) {
         u.statuses.splice(i, 1);
         changed = true;
+        if (s.kind === 'DEVOURED') world.fx.unitDim?.(u, 0); // Galactic War fork: it got away (war/devour.js)
         continue;
       }
       if (s.shieldDps && u.shield > 0) u.shield = Math.max(0, u.shield - s.shieldDps * dt);
@@ -742,7 +764,8 @@ export function tickAbilities(world, u, dt) {
           ended(world, u, st);
           continue;
         }
-        world.damage(tgt, (def.spec ? def.spec.num('Damage_Per_Frame', 50) : 50) * 30 * dt, {
+        // Galactic War fork: small-ship heroes shrug off a beam as they do a shot (war/herocraft.js)
+        world.damage(tgt, (def.spec ? def.spec.num('Damage_Per_Frame', 50) : 50) * 30 * dt * heroGuard(tgt.type, u.type), {
           damageType: 'Damage_Default',
           hp: d.hp,
           attacker: u.player,
@@ -755,6 +778,20 @@ export function tickAbilities(world, u, dt) {
         break;
       case 'SUPER_LASER':
         if (superLaserStep(world, u, st, tgt, dt)) continue;
+        break;
+      // Galactic War fork: Darth Nihilus (war/devour.js, decision 253)
+      case DEVOUR.kind:
+        if (devourStep(world, u, st, tgt, dt)) {
+          ended(world, u, st);
+          continue;
+        }
+        break;
+      // Galactic War fork: the Mass Shadow Generator (war/shadowwell.js, decision 254)
+      case MASS_SHADOW.kind:
+        if (shadowStep(world, u, st, dt)) {
+          ended(world, u, st);
+          continue;
+        }
         break;
       case 'LEECH_SHIELDS': {
         if (!tgt || tgt.dead || !inRange(u, tgt, def.range * 1.1)) {
@@ -841,7 +878,7 @@ export function tickAbilities(world, u, dt) {
         break;
     }
     if (!st.active) continue;
-    if (def.duration > 0 && !def.passive && def.kind !== 'SUPER_LASER' && (st.timer -= dt) <= 0) {
+    if (def.duration > 0 && !def.passive && def.kind !== 'SUPER_LASER' && def.kind !== DEVOUR.kind && def.kind !== MASS_SHADOW.kind && (st.timer -= dt) <= 0) {
       if (def.kind === 'SELF_DESTRUCT') {
         const proj = db.type(def.node.val('Spawned_Object_Type'));
         const { x, y, z } = u;
@@ -891,7 +928,7 @@ function superLaserStep(world, unit, abilityState, target, dt) {
     ended(world, unit, abilityState);
     return true;
   }
-  world.damage(target, (spec ? spec.num('Damage_Per_Frame', 500) : 500) * 30 * dt, {
+  world.damage(target, (spec ? spec.num('Damage_Per_Frame', 500) : 500) * 30 * dt * heroGuard(target.type, unit.type), {
     damageType: 'Damage_Default',
     attacker: unit.player,
     x: target.x,

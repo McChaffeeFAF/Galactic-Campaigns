@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { slotFor, activateSlot, isHero } from './abilityslots.js';
 import { db } from '../gamedata.js';
 import { iconCanvasRect, iconUrl } from '../icons.js';
@@ -15,18 +16,57 @@ import { canSell, sellPrice } from './galacticsell.js';
 import { allied } from './humanroute.js';
 import { Pointers } from './pointers.js';
 import { surfaceReachable } from './galacticpolitics.js';
+import { commanderFace } from './war/avatar.js'; // Galactic War fork: the commander's portrait (decision 130)
 
 const nameOf = type => type && (db.t(type.str('Text_ID')) || type.name);
 
+// Galactic War fork: the planet view's panes for a sandbox commander (war/commander.js)
+function commanderContents(g, p, v, viewer, here, nids, base) {
+  const mine = here.filter(f => f.units.some(u => nids.includes(u.nid)));
+  const allies = here.filter(f => !mine.includes(f) && allied(f.owner, viewer));
+  const hostile = here.filter(
+    f => !mine.includes(f) && !allied(f.owner, viewer) && v?.fleetOverlay && !f.units.every(u => strategicStealth(u, f.owner))
+  );
+  const pane = (list, foreign) => {
+    if (!list.length) return undefined;
+    const all = list.flatMap(f => f.units);
+    let units = all;
+    if (foreign && !v?.fleetContents) {
+      const strongest = all.reduce((best, u) => (!best || u.type.num('AI_Combat_Power', 0) > best.type.num('AI_Combat_Power', 0) ? u : best), null);
+      units = v?.fleetCount
+        ? all.map(u => (u === strongest || unitVisible(g, u, viewer, p, { owner: list.find(f => f.units.includes(u))?.owner }) ? u : null))
+        : [strongest];
+    }
+    return { fleet: list[0], fleets: list, units, foreign };
+  };
+  const fleets = [pane(mine, false), pane(allies, false), pane(hostile, true)];
+  return {
+    ...base,
+    known: !!v?.groundCount,
+    fleets,
+    own: [mine[0] || null, null, null],
+    capacity: base.open ? Math.max(0, planetMaxGroundSlots(p)) : 0,
+    station: p?.station && v?.spaceLevel ? p.station : null,
+    orbital: v?.spaceLevel
+      ? p.orbitalStructures.filter(
+          u => !u.dead && u.type.behaviors().has('SELECTABLE') && u.type.str('Icon_Name') && unitVisible(g, u, viewer, p, { structure: true })
+        )
+      : []
+  };
+}
+
 export function overviewContents(g, p) {
   const v = p && intelligence(g, p),
-    open = !!p && surfaceReachable(p),
+    open = !!p && !g.warNoGround && surfaceReachable(p), // Galactic War fork: the war has no ground forces or bases
     viewer = g.visibility?.viewer;
   const ground = open && v?.groundCount ? p.garrison.filter(u => allied(u.owner, p.owner)).map(u => (unitVisible(g, u, viewer, p, { ground: true }) ? u : null)) : [];
   const structures = open && v?.groundLevel ? p.groundStructures.map(u => (unitVisible(g, u, viewer, p, { ground: true, structure: true }) ? u : null)) : [];
   const here = p ? g.fleets.filter(f => f.planet === p.index && !f.leg && f.units.length) : [];
   const fleets = [],
     own = [0, 1, 2].map(() => null);
+  // Galactic War fork: with a sandbox commander, Fleet 1 is the commander's, 2 the friendly and 3 the hostile fleets
+  const commanded = g.warSandbox?.commander?.nids;
+  if (commanded) return commanderContents(g, p, v, viewer, here, commanded, { open, ground, structures });
   for (const f of here.filter(f => f.owner === viewer)) {
     let slot = f.slot ?? 0;
     if (own[slot]) slot = [0, 1, 2].find(i => !own[i]);
@@ -504,6 +544,7 @@ export class PlanetOverview extends NativePanel {
     const type = record && (record.carries || record.type),
       on = !!type && strategicStealth({ type }, record.owner);
     (slot.grab ||= new Pointers(slot.el)).set(slot.source ? 'POINTER_CAN_GRAB' : null);
+    this.heroFace(slot, record); // Galactic War fork: the commander's portrait on their flagship (war/avatar.js)
     if (!on) {
       if (slot.badgeEl) slot.badgeEl.hidden = true;
       return;
@@ -522,6 +563,26 @@ export class PlanetOverview extends NativePanel {
     const [left, top] = slot.img._baseOffset || [slot.img.offsetLeft, slot.img.offsetTop];
     slot.badgeEl.style.left = left + 'px';
     slot.badgeEl.style.top = top + 'px';
+  }
+
+  // Galactic War fork: a round portrait at the bottom right of the commander's flagship's slot (decision 130)
+  heroFace(slot, record) {
+    const C = this.game.commander,
+      face = C?.isFlagship(record) ? commanderFace(C.state) : null;
+    if (!face) {
+      if (slot.heroEl) slot.heroEl.hidden = true;
+      return;
+    }
+    if (!slot.heroEl) {
+      slot.heroEl = document.createElement('img');
+      slot.heroEl.alt = '';
+      slot.heroEl.style.cssText =
+        'position:absolute;right:1px;bottom:1px;width:18px;height:18px;object-fit:cover;border-radius:50%;border:1px solid #ffd27a;pointer-events:none;z-index:2';
+      slot.el.appendChild(slot.heroEl);
+    }
+    if (slot.heroEl.getAttribute('src') !== face) slot.heroEl.src = face;
+    slot.heroEl.title = C.name;
+    slot.heroEl.hidden = false;
   }
 
   movePad(source, target) {
@@ -595,16 +656,17 @@ export class PlanetOverview extends NativePanel {
       this.infoButton.disabled = !canOpenPlanetInfo(game, game.galaxy.planets[game.selected]);
       if (this.infoLabel) this.infoLabel.hidden = this.infoButton.hidden;
     }
+    const noBase = !!p.destroyed || !!game.galaxy.warNoGround; // Galactic War fork: the war has no ground bases
     if (this.baseButton) {
-      this.baseButton.hidden = !!p.destroyed;
+      this.baseButton.hidden = noBase;
       this.baseButton.disabled = false;
     }
-    if (this.baseLabel) this.baseLabel.hidden = !!p.destroyed;
+    if (this.baseLabel) this.baseLabel.hidden = noBase;
     if (this.baseLabel2) {
-      this.baseLabel2.hidden = !!p.destroyed;
-      this.setText(this.baseLabel2, p.destroyed || state.known ? '' : db.t('TEXT_UNKNOWN'));
+      this.baseLabel2.hidden = noBase;
+      this.setText(this.baseLabel2, noBase || state.known ? '' : db.t('TEXT_UNKNOWN'));
     }
-    const terrain = p.destroyed ? 8 : Math.max(0, p.type.num('Zoomed_Terrain_Index', 0));
+    const terrain = game.galaxy.warNoGround ? -1 : p.destroyed ? 8 : Math.max(0, p.type.num('Zoomed_Terrain_Index', 0));
     this.paint(terrain, state.known);
     const units = stableSlots(state.ground, this.ground.length, this.indices);
     this.ground.forEach((s, i) => {

@@ -1,6 +1,9 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db } from '../gamedata.js';
 import { strategicStealth, VIS } from './galacticfog.js';
 import { fleetsTeleport } from './cheats.js';
+import { addBypassReach } from './war/bypass.js'; // Galactic War fork
+import { laneSealed } from './war/centerpoint.js'; // Galactic War fork
 
 const key = s =>
   String(s || '')
@@ -44,7 +47,7 @@ export function humanReach(galaxy, fleet) {
     queue = [fleet.planet];
   for (let i = 0; i < queue.length; i++)
     for (const edge of galaxy.links[queue[i]] || []) {
-      if (seen.has(edge.to)) continue;
+      if (seen.has(edge.to) || laneSealed(galaxy, queue[i], edge.to)) continue; // Galactic War fork: nor past a closed lane
       const planet = galaxy.planets[edge.to];
       if (route(planet, true) === null) continue;
       seen.add(edge.to);
@@ -52,5 +55,5 @@ export function humanReach(galaxy, fleet) {
       if (route(planet, false) !== null) queue.push(edge.to);
     }
   reach.add(fleet.planet);
-  return reach;
+  return addBypassReach(galaxy, fleet, reach); // Galactic War fork: past enemy worlds (decision 32)
 }

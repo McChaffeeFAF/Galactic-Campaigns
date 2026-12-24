@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { applyEraGlobals, unitGlobal } from './battleera.js';
 import { isFighterFlight } from './sim.js';
 import { hintedObjects, shipPassengers } from './tacticalobjects.js';
@@ -685,7 +686,8 @@ export class ScriptHost {
         const foe = w.players.find(x => !neutral(x) && !neutral(p) && x !== p && x.team !== p.team);
         return foe ? this.player(foe) : undefined;
       },
-      Retreat: () => !!w.retreat?.requestByScript(p.factionName),
+      // Galactic War fork: a script never retreats a war player's side; only the player does (war/battlecontrol.js)
+      Retreat: () => !(w.warControl && w.teams.indexOf(p.team) === w.warControl.team) && !!w.retreat?.requestByScript(p.factionName),
       Make_Ally: o => this.relate(p, o && o.__player, true),
       Make_Enemy: o => this.relate(p, o && o.__player, false),
       Disable_Bombing_Run: on => {

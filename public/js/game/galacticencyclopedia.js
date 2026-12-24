@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { encyclopediaHeader, encyclopediaLines, classColumns } from './encyclopedialayout.js';
 export { encyclopediaLines };
 import { db } from '../gamedata.js';
@@ -9,6 +10,7 @@ import { uiBoneTransforms } from './hud.js';
 import { dialogFontPixels, textPixelRatio, uiTextHeight } from './dialogtext.js';
 import { encyclopediaAbilityIcons } from './nativeabilityicons.js';
 import { Pointers } from './pointers.js';
+import { tipLine } from './war/commanderhover.js'; // Galactic War fork: decision 168
 
 const yes = s => /^(yes|true|1)$/i.test(s || '');
 const pair = (c, k, fallback) =>
@@ -117,7 +119,8 @@ export class GalacticEncyclopedia {
       }
     );
   }
-  async showType(type, droid = true, cost) {
+  // Galactic War fork: description is the commander's own text for their flagship (decision 152), drawn in place of the type's
+  async showType(type, droid = true, cost, description = '', commander = null) {
     // A type with no name text and no description has nothing to show (mods hide helper objects this way, such as the
     // Thrawns Revenge popup activator), so no popup instead of one titled with the internal type name.
     if (!type.str('Text_ID').trim() && !type.list('Encyclopedia_Text').some(id => id.trim())) {
@@ -125,8 +128,11 @@ export class GalacticEncyclopedia {
       return;
     }
     this.type = type;
+    this.description = description;
+    this.commander = commander; // Galactic War fork: the commander's avatar, rank and name in place of the ship portrait (decision 168)
     const generation = ++this.generation,
       abilities = encyclopediaAbilityIcons(type);
+    const face = commander ? await this.commanderPicture(commander.face, type) : null;
     await this.warm([
       ...this.frameNames('ENCYCLOPEDIA_BACK'),
       'e_topbar.tga',
@@ -148,7 +154,7 @@ export class GalacticEncyclopedia {
       slots = this.headerSlots(pop, !!portrait),
       items = [this.image(slots.bar, width / 2 - padding)];
     if (pop) items.push(...this.population(pop));
-    items.push(this.image(portrait, slots.icon - padding, slots.iconY, { exclude: true }));
+    items.push(this.image(face || portrait, slots.icon - padding, slots.iconY, { exclude: true }));
     items.push(
       ...this.text(db.t(type.str('Text_ID')) || type.name, 'ENCYCLOPEDIA_HEADER_TEXT', {
         x: this.headerX(slots.name),
@@ -161,7 +167,7 @@ export class GalacticEncyclopedia {
         ...this.text('$ ' + Math.round(cost), 'ENCYCLOPEDIA_COST_TEXT', { x: this.headerX(C.num('Encyclopedia_Cost_Offset', 250)) })
       );
     items.push(
-      ...this.text(db.t(type.str('Encyclopedia_Unit_Class')), 'ENCYCLOPEDIA_TEXT', {
+      ...this.text(commander ? tipLine(commander) : db.t(type.str('Encyclopedia_Unit_Class')), 'ENCYCLOPEDIA_TEXT', {
         x: this.headerX(slots.name),
         y: slots.classY,
         columns: classColumns(abilities.length),
@@ -179,7 +185,8 @@ export class GalacticEncyclopedia {
       }
     }
     items.push(this.image('e_line.tga', width / 2 - padding, 0, { end: true }));
-    for (const id of [...type.list('Encyclopedia_Text'), ...type.list('Hero_Ability')]) items.push(...this.text(db.t(id)));
+    if (description) for (const line of description.split(String.fromCharCode(10))) items.push(...this.text(line || ' '));
+    for (const id of [...(description ? [] : type.list('Encyclopedia_Text')), ...type.list('Hero_Ability')]) items.push(...this.text(db.t(id)));
     const groups = [type.list('Encyclopedia_Good_Against'), type.list('Encyclopedia_Vulnerable_To')];
     if (groups.some(g => g.length)) {
       items.push(this.image('e_line2.tga', Math.trunc(width / 2 - padding) - padding, 0, { end: true }));
@@ -212,6 +219,29 @@ export class GalacticEncyclopedia {
     }
     this.show(items, droid);
     this.root.setAttribute('aria-label', db.t(type.str('Text_ID')) || type.name);
+  }
+  // Galactic War fork: the commander's avatar as a picture the panel holds itself, the size of the ship icon it replaces (decision 168)
+  async commanderPicture(url, type) {
+    const size = iconCanvasRect(type.str('Icon_Name'))?.h || 32,
+      name = 'COMMANDER|FACE|' + url.length + '|' + url.slice(-40);
+    if (this.images.has(name.toUpperCase())) return name;
+    const img = new Image();
+    img.src = url;
+    try {
+      await img.decode();
+    } catch {
+      return null;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d'),
+      k = Math.max(size / img.naturalWidth, size / img.naturalHeight);
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(img, (size - img.naturalWidth * k) / 2, (size - img.naturalHeight * k) / 2, img.naturalWidth * k, img.naturalHeight * k);
+    this.images.set(name.toUpperCase(), { w: size, h: size, url: canvas.toDataURL(), canvas });
+    return name;
   }
   async showItem(item) {
     const generation = ++this.generation,
@@ -505,7 +535,7 @@ export class GalacticEncyclopedia {
   async refreshLanguage() {
     if (!this.linkedRoot.hidden || this.linkedBuilding) await this.paintLinked(++this.linkedGeneration);
     if (this.root.hidden) return;
-    if (this.type) await this.showType(this.type, this.droid);
+    if (this.type) await this.showType(this.type, this.droid, undefined, this.description, this.commander);
     else this.paint();
   }
   linked(text, x, y) {

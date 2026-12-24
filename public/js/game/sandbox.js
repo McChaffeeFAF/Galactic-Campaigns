@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 // The sandbox battle tools: a rail of buttons on the left edge, each opening a panel. Units, structures and props of
 // any faction are placed for any team with a click on the battlefield; teams can be played, given a computer
 // commander, held from engaging on their own or made invulnerable; selected units can be healed, removed, copied or
@@ -870,6 +871,7 @@ export class Sandbox {
   // A left click on a unit of a team you do not play selects it for the Selected units panel (heal, give, stats...).
   // Orders go only to the team you play, so to command it take it over in the Teams panel.
   clickSelect(event) {
+    if (this.game.ui?.armed) return; // Galactic War fork: the click is an armed order's or ability's target
     if (event.button !== 0 || this.armed || !(event.target instanceof HTMLCanvasElement)) return;
     const entity = this.world.entityAt(event.clientX, event.clientY),
       team = entity ? this.world.teamOfEntity(entity) : -1;

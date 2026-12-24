@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db } from '../gamedata.js';
 import { simRandom } from './simrandom.js';
 import { fontFamily } from '../fonts.js';
@@ -192,7 +193,7 @@ export class RetreatCoordinator {
       this.cancel(true);
       return;
     }
-    r.left -= dt;
+    r.left -= dt * (a.pace?.(r.player, this.list) ?? 1); // Galactic War fork: pace (war/officertactics.js)
     if (r.left > 0) {
       a.show?.(this.line());
       return;

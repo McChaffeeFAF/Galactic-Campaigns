@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 // first: the battle math must be the same on every computer (see detmath.js)
 import './detmath.js';
 import { ticketLimit } from './game/battlefronttickets.js';
@@ -32,7 +33,7 @@ import { loadIcons, iconUrl } from './icons.js';
 import { Audio } from './audio.js';
 import { Renderer, loadBlobMaterials } from './game/render.js';
 import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcameradata.js';
-import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType, isSquadronType, placeMapShip } from './game/sim.js';
+import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType, isSquadronType, placeMapShip, sizeClass } from './game/sim.js'; // Galactic War fork: sizeClass
 import { UnitPoses } from './game/unitposes.js';
 import { benchFleet } from './game/benchfleet.js';
 import { seedSim, simSeed } from './game/simrandom.js';
@@ -63,6 +64,18 @@ import { openInstantBattle } from './game/instantmenu.js';
 import { openSandbox, sandboxSetup } from './game/sandboxmenu.js';
 import { Sandbox, spaceSandboxWorld } from './game/sandbox.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
+import { warBattleMap } from './game/war/battlemap.js'; // Galactic War fork
+import { stationInSky } from './game/war/centerpointmap.js'; // Galactic War fork
+import { shroudInSky } from './game/war/shroudsky.js'; // Galactic War fork
+import { warScaleOf } from './game/war/entryareas.js'; // Galactic War fork
+import { warBattleAI } from './game/war/battleai.js'; // Galactic War fork
+import { warHardpointsFor } from './game/war/hardpoints.js'; // Galactic War fork
+import { WAR_MIN_AMBIENT, warRingSize } from './game/war/battlefront.js'; // Galactic War fork
+import { isWarBattle } from './game/war/battlemap.js'; // Galactic War fork
+import { startHullTone } from './game/war/hulltone.js'; // Galactic War fork
+import { warCraftSpeedFor } from './game/war/craftspeed.js'; // Galactic War fork
+import { installSkillBar } from './game/war/skillbar.js'; // Galactic War fork
+import { installBattleNews } from './game/war/battlenews.js'; // Galactic War fork
 import { showSummary } from './game/summary.js';
 import { showLoadScreen, endLoadScreen, activeLoadScreen, loadProgress, showLoadWait } from './game/loadscreen.js';
 import { LandGame } from './game/landgame.js';
@@ -129,6 +142,8 @@ import { Beacons, beaconType } from './game/beacons.js';
 import { SpectatorView } from './game/spectator.js';
 import { switchTarget } from './game/switchsides.js';
 import { restoreWindowSize } from './windowsize.js';
+import { FxGovernor, wireFxSelect } from './game/war/fxlevel.js'; // Galactic War fork
+import { WAR_TITLE } from './game/war/wargalaxy.js'; // Galactic War fork
 import { EXTRA_FX_TIP, extraFxSetting, setExtraFx } from './game/extrafx.js';
 import { guardNativeUI } from './nativeui.js';
 import { stepCutsceneSkip } from './game/cutsceneskip.js';
@@ -333,7 +348,12 @@ class Game {
     $('lobby').classList.add('hidden');
     if (!this.setup.attract) showSplash();
     progress('Loading map', 0);
-    const map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant, packed: this.setup.dynamicMap });
+    if (isWarBattle(this.setup)) startHullTone(); // Galactic War fork: two ships' hulls repainted (war/hulltone.js)
+    // Galactic War fork: a war battle's map is spread out to 4 times its area (war/battlemap.js, decision 123)
+    const map = warBattleMap(
+      await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant, packed: this.setup.dynamicMap }),
+      this.setup
+    );
     ensureMissionPlayers(this.setup, map);
     startEnvironment(map, this.setup);
     audio.useAudioMode('Space');
@@ -368,7 +388,8 @@ class Game {
         ...(cb.defender.orbital || []).map(o => o.type ?? o),
         ...(cb.planetWeapons || []),
         ...cb.attacker.units.map(u => u.type),
-        ...cb.defender.units.map(u => u.type)
+        ...cb.defender.units.map(u => u.type),
+        ...(cb.warSides || []).flatMap(s => s.units.map(u => u.type)) // Galactic War fork: the other sides (war/multiside.js)
       ]) {
         const t = db.type(n);
         if (t) modelsForType(t, factions, names, seen, later);
@@ -416,6 +437,8 @@ class Game {
     // side can field (a script spawn, a reserve, a station variant a script swaps in) loads when it first appears: a mod
     // like Thrawn's Revenge has close to 900 such types, most of them galactic conquest units no skirmish uses.
     for (const env of map.environments || []) for (const s of env.skydomes) names.add(s.str('Space_Model_Name'));
+    const station = stationInSky(this.setup); // Galactic War fork: Centerpoint Station over Corellia (war/centerpoint.js)
+    if (station) names.add(station.type.str('Space_Model_Name'));
     {
       const b = db.constants.str('WaypointFlagModelName').trim();
       if (b) names.add(b);
@@ -449,6 +472,7 @@ class Game {
           ' | ' +
           (v ? 'v' + v[1] : 'no version');
     }
+    if (isWarBattle(this.setup)) Object.assign(this.renderer, { ringSizeFor: warRingSize, minAmbient: WAR_MIN_AMBIENT }); // Galactic War fork: rings that clear the hull, a light floor (war/battlefront.js)
     this.renderer.setEnvironment(map.environment);
     progress('Preparing effects and shaders', 1);
     const warmFrom = performance.now();
@@ -508,6 +532,8 @@ class Game {
       battleEra: this.setup.battleEra,
       carrierFighters: this.setup.carrierFighters
     }));
+    world.warHardpoints = warHardpointsFor(this.setup); // Galactic War fork: the hardpoint rework (war/hardpoints.js)
+    world.warCraft = warCraftSpeedFor(this.setup, sizeClass); // Galactic War fork: craft speed (war/craftspeed.js)
     // in multiplayer the host's Fighter size counts for everyone: hits are worked out on the host
     if (spaceShooter) world.craftScale = Math.max(1, Math.min(4, +(this.setup.craftScale ?? spaceCfg.size) || 1));
     world.colorize = colorizes(this.setup);
@@ -552,6 +578,8 @@ class Game {
       );
       // a campaign battle's computer side plays the AI player type the campaign gives it
       if (!cfg.human && cfg.aiPlayerType) p.aiPlayerType = cfg.aiPlayerType;
+      // Galactic War fork: in Battlefront the war player's own AI plays the side's campaign AI type (war/battlecontrol.js)
+      else if (cfg.human && cfg.warAIType && spaceShooter) p.aiPlayerType = cfg.warAIType;
       // Space Battlefront multiplayer runs without lockstep: the page's player is the slot of its peer, when the lobby
       // gave the slots peers (a direct join plays the host's slot alongside the host)
       const sn = !this.setup.net && this.setup.shooterNet,
@@ -619,6 +647,7 @@ class Game {
       await loadBlackMarket();
       cbk.attacker.units = cbk.attacker.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
       cbk.defender.units = cbk.defender.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
+      for (const s of cbk.warSides || []) s.units = s.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type); // Galactic War fork
       if (spaceShooter) world.conquestFleet = new ConquestFleet(world);
       this.campaignBook = placeCampaignBattle(world, map, teams, cbk);
       // After placement a joining page takes its flights directly from the host.
@@ -653,6 +682,8 @@ class Game {
         for (const p of world.players) {
           const t = p.id >= 0 && cbk.treasury[String(p.factionName).toUpperCase()];
           if (!t) continue;
+          // Galactic War fork: a war side's treasury is its AI's, the faction's; the player brings none (war/battlecontrol.js)
+          if (cbk.warControl && Object.values(cbk.warControl.seats).includes(p.id)) continue;
           const cap = !cbk.skirmishRules && Number.isFinite(t.cap) ? t.cap : Infinity;
           if (!t.ai) {
             p.credits = t.credits;
@@ -691,6 +722,8 @@ class Game {
           ? await this.attractAIs(world)
           : world.players.filter(p => (!p.human || spaceShooter) && !p.team.mapSide).map(p => new SkirmishAI(world, p, p.difficulty));
     world.goals = this.workerMode || this.netClient || new URLSearchParams(location.search).has('oldai') ? null : new SpaceGoals(world, () => this.ais);
+    // Galactic War fork: a war battle's AI ships fight in groups (war/battleai.js, decisions 135 to 141)
+    if (!this.workerMode && !this.netClient && !this.setup.benchmark) warBattleAI(world, this.setup);
     this.freeStores = [];
     if (!new URLSearchParams(location.search).has('nofreestore'))
       for (const ai of this.ais) {
@@ -835,6 +868,8 @@ class Game {
     if (this.observer) this.spectatorView = new SpectatorView(this);
     this.reportView = this.spectatorView || (this.setup.benchmark || this.setup.attract ? null : new SpectatorView(this, 'space', { quiet: true }));
     if (spaceShooter && !this.observer) this.spaceShooter = new SpaceShooter(this);
+    installSkillBar(this); // Galactic War fork: the officer's active skills (war/skillbar.js)
+    installBattleNews(this); // Galactic War fork: news of the war, and its missions (war/battlenews.js)
     if (this.spaceShooter && this.setup.shooterNet) {
       this.spaceNet = new SpaceNet(this, this.setup.shooterNet);
       this.spaceShooter.net = this.spaceNet;
@@ -1339,10 +1374,14 @@ class Game {
     }
     for (const p of teams) {
       if (!p.station) continue;
-      if (!p.spawnPoints.length) p.spawnPoints.push({ x: p.station.x + 500, y: p.station.y, heading: 0 });
+      // Galactic War fork: the fallback spreads with a war battle's map (war/battlemap.js)
+      if (!p.spawnPoints.length) p.spawnPoints.push({ x: p.station.x + 500 * warScaleOf(map), y: p.station.y, heading: 0 });
       for (const sp of p.spawnPoints) sp.heading = Math.atan2(-sp.y, -sp.x);
     }
     w.specialWeaponSource = specialWeaponSource(map.objects);
+    const station = !again && stationInSky(this.setup); // Galactic War fork: scenery on this page only
+    if (station) this.placeScenery(station);
+    if (!again) this.renderer.watch(shroudInSky(this.setup)); // Galactic War fork: scenery too
     if (w.skirmish) placeSpecialWeapons(w, map.objects);
     if (w.skirmish)
       w.players.forEach((pl, k) => {
@@ -1451,6 +1490,7 @@ class Game {
     g.scale.setScalar(o.type.num('Scale_Factor', 1) * (o.scale || 1));
     this.renderer.scene.add(g);
     if (g.position.z < db.constants.num('SpaceFOWHeight', -80)) {
+      g.userData.behind = true; // Galactic War fork (war/hullshade.js)
       let layer = 0;
       g.traverse(m => {
         if (!m.isMesh || Array.isArray(m.material)) return;
@@ -1701,7 +1741,7 @@ class Game {
   superweaponCamera(unit, target) {
     if (!this.cine) return;
     // A Battlefront pilot, walker or gunner owns the camera; the shot could not run and would only hide the HUD.
-    if (/^(fly|dead|foot|gun)$/.test(this.spaceShooter?.state || '')) return;
+    if (/^(fly|dead|foot|gun|command)$/.test(this.spaceShooter?.state || '')) return; // Galactic War fork: 'command', Overlord needs its HUD
     this.cine.stop();
     this.cine.start();
     this.cine.sequence = superweaponShot(this, unit, target);
@@ -2104,6 +2144,7 @@ class Game {
     const ais = this.ais,
       n = ais.length,
       G = this.world.goals;
+    this.world.warBattleAI?.step(); // Galactic War fork: the war battle AI (war/battleai.js)
     if (!n) return;
     const first = (this.aiTurn = ((this.aiTurn || 0) + 1) % n);
     if (G) {
@@ -2641,6 +2682,7 @@ class Game {
     // fought but not drawn (see game/orbitlink.js)
     if (window.orbitalHidden) return diag.end();
     this.renderer.render(this.world, this.paused ? 0 : real * this.speed, g => this.spaceShooter?.overlay(g) || this.ui.drawOverlay(g));
+    if (!this.setup.benchmark && !this.setup.attract) (this.fxGovernor ||= new FxGovernor()).frame(diag.interval, performance.now() - now, frameCap()); // Galactic War fork
     diag.end();
   }
 }
@@ -3033,10 +3075,13 @@ async function boot() {
     }
     audio.unlock();
     if (params.get('mode') === 'galactic') {
+      if (params.has('war')) document.title = WAR_TITLE; // Galactic War fork
       new GalacticGame(
         {
           campaign: params.get('campaign') || 'Sandbox_Equal_Footing_Empire',
           faction: params.get('faction'),
+          // Galactic War fork: ?war[=pace] starts the local war sandbox (war/README.md)
+          ...(params.has('war') ? { war: { pace: params.get('war') || 'evening' } } : {}),
           ...(params.get('mission') ? { storyMission: params.get('mission') } : {}),
           ...(params.get('bonus') ? { storyBonus: params.get('bonus') } : {})
         },
@@ -3325,7 +3370,9 @@ async function boot() {
     const box = $('optDirectControl');
     let on = false;
     try {
-      on = localStorage.getItem('swr-direct') === '1';
+      const saved = localStorage.getItem('swr-direct');
+      // Galactic War fork: piloting a ship is on in war games unless the player turned it off
+      on = saved === '1' || (saved === null && new URLSearchParams(location.search).has('war'));
     } catch {}
     box.checked = on;
     window.directControl = on;
@@ -3384,6 +3431,7 @@ async function boot() {
     box.parentElement.title = EXTRA_FX_TIP;
     box.onchange = () => setExtraFx(box.checked);
   }
+  wireFxSelect($('optWarFx')); // Galactic War fork
   {
     const box = $('optShooterOverlord');
     let on = false;

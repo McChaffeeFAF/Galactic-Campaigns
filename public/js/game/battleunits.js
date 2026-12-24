@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 // A battle's roster names each galactic unit by where it stood when the battle began: 'fleet:unit' in the fleet list,
 // 'g:i', 's:i' and 'o:i' in the planet's garrison, ground structure and orbital structure lists. Those places move
 // before the result comes back: in multiplayer the other players go on merging and splitting fleets while the battle
@@ -16,6 +17,7 @@ export function rosterUnitIds(campaign) {
   add(campaign?.defender?.units);
   add(campaign?.defender?.structures);
   add(campaign?.defender?.orbital);
+  for (const s of campaign?.warSides || []) add(s.units); // Galactic War fork: the other sides (war/multiside.js)
   return ids;
 }
 

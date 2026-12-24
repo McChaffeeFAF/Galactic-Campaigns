@@ -1,10 +1,13 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db } from '../gamedata.js';
 import { orderMove, orderAttack, orderGuard, orderStop, orderPlaced } from './orders.js';
 import { Beacons, beaconType } from './beacons.js';
 import { playerSpecial } from './superweapon.js';
 import { spaceCheat } from './cheats.js';
+import { useOfficerSkill } from './war/commanderbattle.js'; // Galactic War fork
 
 export const ids = list => list.map(e => e.id);
+const MANUAL = new Set(['move', 'face', 'formmove', 'attack', 'guard', 'stop']); // Galactic War fork: orders that hand a ship back
 
 function finder(world) {
   let map = null;
@@ -33,6 +36,12 @@ export function execute(world, player, cmd) {
   const num = v => (Number.isFinite(+v) ? +v : 0);
   const clampX = x => Math.max(world.min.x, Math.min(world.max.x, num(x))),
     clampY = y => Math.max(world.min.y, Math.min(world.max.y, num(y)));
+  // Galactic War fork: auto command (war/battleai.js, decision 160): the toggle, and a manual order hands the ships
+  // it orders back to the commander first
+  const war = world.warBattleAI;
+  if (cmd.c === 'warAuto') return war ? war.setAuto(player, !!cmd.on) : { why: 'Not a war battle' };
+  if (cmd.c === 'warSkill') return useOfficerSkill(world, player, cmd.slot | 0, cmd); // the officer's active skills (war/commanderbattle.js)
+  if (war?.autoOn(player) && MANUAL.has(cmd.c)) war.handBack(player, cmd.c === 'formmove' ? (Array.isArray(cmd.p) ? cmd.p : []).map(([id]) => find(id)) : own());
   switch (cmd.c) {
     case 'cheat':
       return spaceCheat(world, player, cmd, own());

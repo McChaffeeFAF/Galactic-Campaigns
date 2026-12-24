@@ -1,8 +1,10 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db } from '../gamedata.js';
 import { planetIncome } from './galacticeconomy.js';
 import { spyMask } from './galacticspy.js';
 import { planetCreditValue } from './planetstats.js';
 import { abilityEnabled, overrideState } from './abilityoverride.js';
+import { officerSight } from './war/officersight.js'; // Galactic War fork
 
 export const VIS = Object.freeze({
   OWNER: 1,
@@ -217,7 +219,13 @@ export const displayOwner = (g, p) => {
 export const displayIncome = (g, p, orbit = null) =>
   intelligence(g, p)?.income
     ? planetIncome(g, p, p.owner, orbit)
-    : (p.destroyed ? p.type.num('Planet_Destroyed_Credit_Value', 0) : planetCreditValue(p));
+    : p.destroyed
+      ? p.type.num('Planet_Destroyed_Credit_Value', 0)
+      : // Galactic War fork: the estimate counts the holdings income that stands in for Remake's
+        // buildings (war/economy.js); without it most Remake worlds would read 0
+        p.warHoldings
+        ? Math.fround((planetCreditValue(p) + p.warHoldings) * (g.warIncomeMult ?? 1))
+        : planetCreditValue(p);
 export const connectionOwner = (g, p) => (intelligence(g, p)?.ownerKnown ? p.owner : intelligence(g, p)?.rememberedOwner);
 
 // Multiplayer keeps a fog history for every human faction, so a save loaded by another faction never shows
@@ -282,7 +290,8 @@ function advance(g, state, viewer, elapsedFrames) {
   const faction = db.faction(viewer),
     minLevel = faction?.num('Minimum_Visible_Base_Level', 1) ?? 1;
   const baseline = same(viewer, 'Rebel') || same(viewer, 'Underworld') ? 0x11 : 0;
-  const scouts = scouting(g, viewer);
+  const scouts = scouting(g, viewer),
+    officer = officerSight(g, viewer); // Galactic War fork: what the officer's skills show (war/officersight.js)
   const qualified = [],
     adjacent = neighbours(g),
     limit = 30 * db.constants.num('Planet_Reveal_Delay_Time', 0.5);
@@ -309,6 +318,10 @@ function advance(g, state, viewer, elapsedFrames) {
     let mask = (g.observer || friendly(targetController(p), viewer) ? VIS.ALL : baseline) | scouts.masks[p.index];
     for (const m of p.visibilityModifiers || []) if (same(m.owner, viewer) && (m.expires == null || m.expires > g.time)) mask |= m.mask;
     if (corrupted) mask |= VIS.ALL;
+    if (officer?.masks.has(p.index)) { // Galactic War fork
+      mask |= officer.masks.get(p.index);
+      v.discovered = true;
+    }
     if (v.mask & VIS.OWNER && !(mask & VIS.OWNER)) v.rememberedOwner = controller(p);
     v.mask = mask;
     const groundOwner = p.groundStructures[0]?.owner;
@@ -351,6 +364,8 @@ export function visibleTransit(g, f, viewer) {
   if (g.observer || same(f.owner, viewer)) return true;
   const hidden = f.units.length > 0 && f.units.every(strategicStealth);
   if (!hidden && same(g.planets[f.leg.b]?.owner, viewer)) return true;
+  const officer = officerSight(g, viewer); // Galactic War fork (war/officersight.js)
+  if (!hidden && (officer?.moving.has(f.leg.a) || officer?.moving.has(f.leg.b))) return true;
   if (!intelligence(g, g.planets[f.leg.a])?.discovered && !intelligence(g, g.planets[f.leg.b])?.discovered) return false;
   if (f.units.every(strategicStealth)) return false;
   const benefits = !!db.faction(viewer)?.bool('Benefits_From_Corruption'),

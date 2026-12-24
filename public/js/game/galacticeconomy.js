@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { simRandom } from './simrandom.js';
 import { db } from '../gamedata.js';
 import { stepGambling } from './planetabilities.js';
@@ -79,23 +80,31 @@ export function planetIncome(g, p, owner = p.owner, orbit = null, terms = null) 
         total += term('TEXT_ECONOMY_TRADE_ROUTES', base * Math.max(0, r.type.num('Credit_Gain_Factor', 0)));
     }
   const bonus = (type, by) => {
-    if (by !== owner) return;
+    if (by !== owner) return 0;
+    let sum = 0;
     for (const a of incomeBonuses(type)) {
       const mining = p.type.bool('Planet_Is_Mining_Colony') ? a.num('Additional_Multiplier_On_Mining_Colonies', 1) : 1;
-      total += term(
+      sum += term(
         type.str('Text_ID') || type.name,
         (base * a.num('Percentage_Income_Modifier', 0) + a.num('Absolute_Income_Modifier', 0)) * mining
       );
     }
+    total += sum;
+    return sum;
   };
-  for (const u of p.groundStructures) bonus(u.type, u.owner);
+  let ground = 0;
+  for (const u of p.groundStructures) ground += bonus(u.type, u.owner);
+  // Galactic War fork: holdings income in place of the ground buildings the war can't build,
+  // less what those still standing earn (war/economy.js)
+  if (p.warHoldings && !p.destroyed) total += term('TEXT_ECONOMY_WAR_HOLDINGS', Math.max(0, p.warHoldings - ground));
   for (const u of p.orbitalStructures) bonus(u.type, u.owner);
   for (const u of p.garrison) bonus(u.type, u.owner);
   // No term for the starbase: in galactic mode a starbase is the planet's base level, not an object with abilities,
   // so an income bonus ability on a starbase type adds nothing there.
   for (const f of orbit ? orbit.get(p.index) || [] : g.fleets)
     if (f.planet === p.index && !f.leg && f.owner === owner) for (const u of f.units) bonus(u.carries || u.type, f.owner);
-  return Math.fround(total);
+  // Galactic War fork: the war's income multiplier scales everything the planet earns (war/economy.js)
+  return Math.fround(total * (g.warIncomeMult ?? 1));
 }
 
 export function netIncome(g, p, owner = p.owner, orbit = null) {

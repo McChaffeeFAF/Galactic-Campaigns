@@ -1,3 +1,5 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
+import { sabotagePace } from './war/officerraids.js'; // Galactic War fork
 import { db } from '../gamedata.js';
 import { galacticPopulationLifted, UNLIMITED_POPULATION } from './cheats.js';
 import { techFactor } from './planetabilities.js';
@@ -7,12 +9,16 @@ import { adjustCredits } from './galacticeconomy.js';
 import { strategicStealth } from './galacticfog.js';
 import { planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
 import { viewedStructureNames } from './galacticviews.js';
+import { regularHull } from './war/eras.js'; // Galactic War fork
+import { laneHeads } from './war/lanes.js'; // Galactic War fork: players' own build lanes (decision 119)
+import { isWarGalaxy } from './war/wargalaxy.js'; // Galactic War fork
 
 const mobile = t => ['company', 'starship', 'squadron'].includes(forceKind(t));
 export const techAdvance = t => t.num('Build_Advances_Tech_Level', 0);
 export function setTechLevel(g, owner, level, { unlock = false } = {}) {
   const p = g.players.find(q => String(q.faction).toUpperCase() === String(owner).toUpperCase());
   if (!p) return null;
+  if (g.warEra) level = Math.min(level, g.warEra); // Galactic War fork: tech is the shared era's (war/ai/goals.js, decision 180)
   p.tech = Math.max(0, Math.min(p.maxTech, Math.trunc(level)));
   p.techUnlocked = unlock ? unlockBelowTech(p) : [];
   return p.tech;
@@ -398,7 +404,8 @@ function prerequisite(g, p, owner, type, strategic = false, snap = null, viewer 
   const stationLevel = p.station && (p.stationOwner || p.owner) === owner ? p.spaceLevel : 0;
   if (stationLevel < Math.max(forceKind(type) === 'orbital structure' ? 1 : 0, type.num('Required_Star_Base_Level', 0))) return 'Requires a starbase';
   const allowed = requirements(type, 'Required_Planets');
-  if (allowed.length && !allowed.includes(p.type.name.toUpperCase())) return 'Requires another production planet';
+  // Galactic War fork: a hull of the current era is on the regular roster, at any planet (war/eras.js, decision 181)
+  if (allowed.length && !allowed.includes(p.type.name.toUpperCase()) && !(isWarGalaxy(g) && regularHull(g, type.name))) return 'Requires another production planet';
   if (!hasStructures(g, p, owner, type, viewer)) return 'Requires a special structure';
   if (!hasOrbiting(g, p, owner, type)) return 'Requires an orbiting unit';
   // Structure slots hold for every builder: what stands on the planet plus what is queued there must fit.
@@ -461,6 +468,8 @@ export function aiTypeBlocked(g, owner, type, room = null, snap = null) {
   )
     return true;
   if (type.bool('Cinematic_Object_Only')) return true;
+  // Galactic War fork: the war is space only, nothing but research is built on the ground (war/economy.js)
+  if (g.warNoGround && kindOf(type) === 'ground' && !techAdvance(type)) return true;
   if (!info(type).affiliation.has(String(owner).toUpperCase())) return true;
   if (type.num('Build_Cost_Credits', 0) <= 0 || type.num('Build_Time_Seconds', -1) < 0) return true;
   if (type.num('Tech_Level', 0) > player.tech) return true;
@@ -484,6 +493,8 @@ export function aiProductionBlock(g, planet, owner, type, room = null, snap = nu
   const p = g.planets[planet],
     why = prerequisite(g, p, owner, type, true, snap);
   if (why) return why;
+  // Galactic War fork: the war is space only, nothing but research is built on the ground (war/economy.js)
+  if (g.warNoGround && kindOf(type) === 'ground' && !techAdvance(type)) return 'TEXT_PRODUCTION_UNAVAILABLE';
   if (
     aiUsesPopCap() &&
     type.num('Population_Value', 0) > Math.max(0, room ?? populationCap(g, owner) - populationUsed(g, owner))
@@ -552,6 +563,8 @@ export function productionBlock(g, planet, owner, type, context, viewer = undefi
   const p = g.planets[planet],
     why = prerequisite(g, p, owner, type, false, null, viewer);
   if (why) return why;
+  // Galactic War fork: the war is space only, nothing but research is built on the ground (war/economy.js)
+  if (g.warNoGround && kindOf(type) === 'ground' && !techAdvance(type)) return 'TEXT_PRODUCTION_UNAVAILABLE';
   const list = p.production[kindOf(type)];
   if (type.num('Population_Value', 0) > Math.max(0, populationCap(g, owner) - populationUsed(g, owner)))
     return 'TEXT_PRODUCTION_POP_CAP_REACHED';
@@ -629,32 +642,30 @@ export function stepProduction(g, seconds, ai = null, conflictAt = null) {
       }
     }
     let halted = false;
-    for (const list of Object.values(p.production)) {
-      const q = list[0];
-      if (!q) continue;
+    // Galactic War fork: the head of every lane in a list (war/lanes.js); upstream's lists have one, list[0]
+    heads: for (const list of Object.values(p.production)) for (const q of laneHeads(list)) {
       if (ORBITAL_PRODUCT.some(b => hasBehavior(q.type, b)) && starbaseOwner !== q.owner) {
-        list.shift();
+        list.splice(list.indexOf(q), 1);
         if (q.ai) ai?.failed(q);
         halted = true;
-        break;
+        break heads;
       }
       if (
         hasBehavior(q.type, 'DUMMY_STAR_BASE') &&
         !conflictAt?.(p.index) &&
 enemyInOrbit(g, p, q.owner)
       ) {
-        list.shift();
+        list.splice(list.indexOf(q), 1);
         if (q.ai) ai?.failed(q);
         (completed.interrupted ||= []).push({ planet: p, owner: q.owner, type: q.type });
         halted = true;
-        break;
+        break heads;
       }
     }
     if (halted) continue;
-    for (const list of Object.values(p.production)) {
-      const q = list[0];
-      if (!q) continue;
-      const next = g.cheatFlags && g.cheatFlags.instantBuild.has(q.owner) ? 0 : Math.max(0, q.left - seconds);
+    // Galactic War fork: every lane's head progresses at once (war/lanes.js)
+    for (const list of Object.values(p.production)) for (const q of laneHeads(list)) {
+      const next = g.cheatFlags && g.cheatFlags.instantBuild.has(q.owner) ? 0 : Math.max(0, q.left - seconds * sabotagePace(g, p, q.owner)); // Galactic War fork: Saboteurs (war/officerraids.js)
       if (q.payg) {
         const amount = q.total > 0 ? ((q.left - next) / q.total) * q.cost : q.cost - (q.paid || 0);
         if (amount > (playerOf(g, q.owner)?.credits ?? 0)) continue;
@@ -668,7 +679,7 @@ enemyInOrbit(g, p, q.owner)
       }
       q.left = next;
       if (q.left > 1e-7) continue;
-      list.shift();
+      list.splice(list.indexOf(q), 1); // Galactic War fork: the head of its lane, list[0] upstream
       const advance = techAdvance(q.type);
       if (forceKind(q.type) === 'station' && q.type.num('Base_Level', 0) < 2) {
         for (const u of p.orbitalStructures) u.dead = true;
@@ -685,9 +696,10 @@ enemyInOrbit(g, p, q.owner)
         type: q.type,
         owner: q.owner,
         record,
+        lane: q.lane, // Galactic War fork: whose lane finished it (war/sounds.js)
         ...(advance > 0 ? { tech: setTechLevel(g, q.owner, advance, { unlock: true }) } : {})
       });
-      if (q.ai) ai?.complete(q, record);
+      if (q.ai || q.lane !== undefined) ai?.complete(q, record); // Galactic War fork: a player's lane order too
     }
   }
   return completed;

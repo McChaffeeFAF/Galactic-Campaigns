@@ -1,10 +1,14 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db } from '../gamedata.js';
 import { isHumanFaction } from './galaxy.js';
 import { bribeRun, payBribes, hudQuote, passByBribe, canBribe } from './galacticbribe.js';
 import { humanRoute } from './humanroute.js';
 import { conflictAt } from './galacticrelation.js';
+import { laneSealed } from './war/centerpoint.js'; // Galactic War fork
 import { aiRoute, hopBlocked } from './airoute.js';
 import { fleetsTeleport } from './cheats.js';
+import { bypassAnew, bypassRoute, knownTo, passAlong, payToll } from './war/bypass.js'; // Galactic War fork
+import { isWarGalaxy } from './war/wargalaxy.js'; // Galactic War fork
 
 export const LOGIC_FPS = 30;
 
@@ -32,7 +36,8 @@ export function baseSpeed(fleet) {
     hyperspaceSpeed(fleet.units) *
     fleet.units.reduce((k, u) => Math.min(k, u.speedScale ?? 1), 1) *
     (f ? f.num('Hyperspace_Speed_Factor', 0.07) : 0.07) *
-    db.constants.num('Object_Max_Speed_Multiplier_Galactic', 5)
+    db.constants.num('Object_Max_Speed_Multiplier_Galactic', 5) *
+    (fleet.warHyper || 1) // Galactic War fork: the commander's tuned hyperdrive (war/commander.js)
   );
 }
 
@@ -126,6 +131,7 @@ export function findPath(galaxy, from, to, canEnter = null, penalty = null) {
     for (const l of galaxy.links[u]) {
       const v = l.to;
       if (state[v] === 2) continue;
+      if (laneSealed(galaxy, u, v)) continue; // Galactic War fork: closed by Centerpoint Station (war/centerpoint.js)
       if (canEnter && !canEnter(planets[v], v === to)) continue;
       const extra = penalty ? penalty(planets[v], v === to, planets[u]) : 0;
       if (extra === null) continue;
@@ -167,6 +173,8 @@ function piracyTariff(galaxy, fleet, from) {
 }
 
 export function pullIn(galaxy, p, arriving) {
+  // Galactic War fork: in the ongoing war every fleet flies its whole route and arrives in its own time (decision 175)
+  if (isWarGalaxy(galaxy)) return [];
   const planet = galaxy.planets[p],
     same = (a, b) => String(a || '').toUpperCase() === String(b || '').toUpperCase(),
     pulled = [];
@@ -185,7 +193,8 @@ export function pullIn(galaxy, p, arriving) {
 export function bribeQuote(galaxy, fleet, to, me, canEnter = null) {
   if (fleet.planet < 0 || fleet.planet === to || fleetsTeleport(galaxy, fleet.owner)) return 0;
   const path = findPath(galaxy, fleet.planet, to, canEnter, humanRoute(galaxy, fleet));
-  return path && path.length ? hudQuote(galaxy, fleet, path, me) : 0;
+  if (!path) return bypassRoute(galaxy, fleet, to, { known: knownTo(galaxy) })?.toll || 0; // Galactic War fork: the toll past enemy worlds
+  return path.length ? hudQuote(galaxy, fleet, path, me) : 0;
 }
 
 export function arrivalSlot(galaxy, fleet, p) {
@@ -212,7 +221,7 @@ function validPath(galaxy, from, to, path) {
   if (!Array.isArray(path) || !path.length || path.at(-1) !== to) return false;
   let at = from;
   for (const next of path) {
-    if (!Number.isInteger(next) || !(galaxy.links[at] || []).some(l => l.to === next)) return false;
+    if (!Number.isInteger(next) || laneSealed(galaxy, at, next) || !(galaxy.links[at] || []).some(l => l.to === next)) return false; // Galactic War fork: nor a closed lane
     at = next;
   }
   return true;
@@ -234,23 +243,39 @@ export function orderMove(galaxy, fleet, to, canEnter = null, slot = null, optio
   const ai = options.status !== undefined && !options.human;
   // the teleport cheat: a player's order goes straight there, past the hyperlanes and any blockade on the way
   const teleport = order && fleetsTeleport(galaxy, fleet.owner);
-  const path = teleport
+  // Galactic War fork: a route past enemy worlds that a player's order carries (options.pass, war/bypass.js)
+  const along = options.pass && validPath(galaxy, from, to, options.pass) ? passAlong(galaxy, fleet, to, options.pass) : null;
+  if (options.pass && !along) return false;
+  let path = teleport
     ? [to]
+    : along
+    ? null
     : validPath(galaxy, from, to, options.path)
     ? options.path.slice()
     : findPath(galaxy, from, to, canEnter, options.human ? humanRoute(galaxy, fleet) : ai ? aiRoute(galaxy, fleet, options.status) : null);
+  // Galactic War fork: no free way to one of its own worlds, so past the enemy's (decisions 32 and 235, war/bypass.js)
+  const pass = path || baseSpeed(fleet) <= 0 ? null : along || bypassRoute(galaxy, fleet, to, { known: options.human ? knownTo(galaxy) : null });
+  if (pass) {
+    if (!payToll(galaxy, fleet, pass)) {
+      options.denied && options.denied(pass);
+      return false;
+    }
+    path = pass.path;
+  }
   if (!path || !path.length || baseSpeed(fleet) <= 0) return false;
-  if (ai && hopBlocked(galaxy, fleet, path[0], to, options.status)) return false;
-  if (!options.free && !teleport) {
+  if (ai && !pass && hopBlocked(galaxy, fleet, path[0], to, options.status)) return false;
+  if (!options.free && !teleport && !pass) {
     const run = options.human ? bribeRun(galaxy, fleet, path, true) : { nodes: [], total: 0 };
     if (run.total > 0 && !payBribes(galaxy, fleet, run)) {
       options.denied && options.denied(run);
       return false;
     }
   }
-  fleet.aiStatus = ai ? options.status : undefined;
+  fleet.aiStatus = ai && !pass ? options.status : undefined;
   fleet.humanOrder = !!(options.human || options.free);
   fleet.playerOrder = order;
+  delete fleet.warRaid; // Galactic War fork: a raid ends with the next order
+  if (pass) fleet.warRaid = { past: path.slice(0, -1), home: from };
   fleet.path = path;
   fleet.dest = to;
   fleet.departSlot = fleet.slot ?? 0;
@@ -298,6 +323,17 @@ function startLeg(galaxy, fleet, a, b) {
   fleet.pos = fleet.leg.from.slice();
 }
 
+// Galactic War fork: the way home for a raid over an enemy's world `p` whose next lane was closed, past whatever it flew past on the
+// way out. When `p` itself is the closed world it turns round on the lane it came by. Null when there is none: it stops there.
+function raidBack(galaxy, f, p, cameFrom) {
+  const home = f.warRaid.from ?? f.warRaid.home;
+  if (!(home >= 0) || home === p) return null;
+  if (galaxy.warSealed !== p) return findPath(galaxy, p, home);
+  if (cameFrom === home) return [home];
+  const rest = findPath(galaxy, cameFrom, home);
+  return rest && [cameFrom, ...rest];
+}
+
 function legFrames(L) {
   const len = Math.hypot(L.to[0] - L.from[0], L.to[1] - L.from[1], L.to[2] - L.from[2]);
   return Math.max(1, Math.floor(len / L.speed - 2) + 1);
@@ -307,6 +343,8 @@ export function stepFleets(galaxy, frames, arrive) {
   for (const f of galaxy.fleets) {
     if (!f.leg) continue;
     let left = frames;
+    // Galactic War fork: a ship with no speed of its own once retreated and hung there for good (war/typeoverlay.js applyWarHyperspace)
+    if (isWarGalaxy(galaxy) && !(f.leg.speed > 0)) f.leg.speed = baseSpeed(f) * legFactor(galaxy, f.leg.a, f.leg.b, f.owner);
     while (f.leg && left > 0) {
       const L = f.leg;
       if (L.t === undefined) L.t = Math.hypot(f.pos[0] - L.from[0], f.pos[1] - L.from[1], f.pos[2] - L.from[2]) / L.speed;
@@ -324,7 +362,7 @@ export function stepFleets(galaxy, frames, arrive) {
       if (f.playerOrder && barred(galaxy, f, p)) {
         // A restricted planet only turns away a fleet that is headed for it. On the way to another planet the fleet
         // flies straight on, past anything in orbit there.
-        if (f.path.length) {
+        if (f.path.length && !laneSealed(galaxy, p, f.path[0])) { // Galactic War fork: unless the next lane was closed meanwhile
           startLeg(galaxy, f, p, f.path[0]);
           continue;
         }
@@ -334,8 +372,20 @@ export function stepFleets(galaxy, frames, arrive) {
         startLeg(galaxy, f, p, L.a);
         continue;
       }
+      if (f.path.length) bypassAnew(galaxy, f, p); // Galactic War fork: where it was going is no longer its side's
+      // Galactic War fork: the next lane was closed on the way (war/centerpoint.js): it stops here, or turns back from an enemy's world
+      const closed = f.path.length > 0 && laneSealed(galaxy, p, f.path[0]);
+      const back = closed && f.warRaid && blocks(galaxy, p, f.owner, f) ? raidBack(galaxy, f, p, L.a) : null;
+      if (back) {
+        delete f.destinationSlot;
+        f.path = back;
+        f.dest = back.at(-1);
+        f.warRaid.past = back.slice(0, -1);
+        startLeg(galaxy, f, p, back[0]);
+        continue;
+      }
       const stop =
-        !f.path.length || (blocks(galaxy, p, f.owner, f) && (!canBribe(f.owner) || (!f.humanOrder && !passByBribe(galaxy, f, p))));
+        closed || !f.path.length || (blocks(galaxy, p, f.owner, f) && !(f.warRaid && [].concat(f.warRaid.past).includes(p)) /* Galactic War fork: Raid, one world or a list (war/officerraids.js, war/ai/starhunt.js) */ && (!canBribe(f.owner) || (!f.humanOrder && !passByBribe(galaxy, f, p))));
       if (stop) {
         f.slot = (p === f.dest ? f.destinationSlot : undefined) ?? arrivalSlot(galaxy, f, p);
         delete f.destinationSlot;

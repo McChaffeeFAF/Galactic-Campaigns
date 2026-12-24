@@ -1,4 +1,7 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { fetchBinary } from './vfs.js';
+import { decodePNG } from './png.js'; // Galactic War fork
+import { WAR_ICONS, addIcons } from './game/war/warcards.js'; // Galactic War fork
 import { decodeTGA as decodePixels, loadTextureCanvas, textureRGBA } from './dds.js';
 
 const decodeTGA = buf => {
@@ -49,7 +52,31 @@ let atlas = null,
   pixels = null;
 const urls = new Map();
 
+// Galactic War fork: the fork's own unit cards, added at the foot of the sheet (war/warcards.js)
+async function loadWarIcons() {
+  if (!pixels) return;
+  const pictures = await Promise.all(
+    Object.keys(WAR_ICONS).map(async name => {
+      const file = await fetchBinary('Data/Art/Textures/' + name, { keep: false }).catch(() => null);
+      return [name, file && (await decodePNG(file).catch(() => null))];
+    })
+  );
+  const more = addIcons(pixels, pictures);
+  if (!more) return;
+  pixels = new ImageData(more.sheet.data, more.sheet.width, more.sheet.height);
+  atlas = document.createElement('canvas');
+  atlas.width = pixels.width;
+  atlas.height = pixels.height;
+  atlas.getContext('2d').putImageData(pixels, 0, 0);
+  for (const [name, rect] of more.rects) rects.set(name, rect);
+}
+
 export async function loadIcons() {
+  await loadSheet();
+  await loadWarIcons();
+}
+
+async function loadSheet() {
   const [mtd, tga] = await Promise.all([
     fetchBinary('Data/Art/Textures/MT_CommandBar.mtd', { keep: false }),
     fetchBinary('Data/Art/Textures/MT_CommandBar.tga', { keep: false })

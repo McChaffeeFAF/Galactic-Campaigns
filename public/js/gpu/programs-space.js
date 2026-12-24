@@ -1,5 +1,16 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { families, simple } from './programs.js';
 import './programs-galactic.js';
+import '../game/war/devourgpu.js'; // Galactic War fork: Darth Nihilus
+import '../game/war/shadowgpu.js'; // Galactic War fork: the Mass Shadow Generator
+import '../game/war/reapergpu.js'; // Galactic War fork: the Dark Reaper
+import '../game/war/vongshotsgpu.js'; // Galactic War fork: the Yuuzhan Vong's weapons
+import '../game/war/shipdeathgpu.js'; // Galactic War fork: how large ships die
+import '../game/war/hyperjumpgpu.js'; // Galactic War fork: hyperspace arrivals
+import '../game/war/shroudskygpu.js'; // Galactic War fork: the shroud
+import '../game/war/hdrgpu.js'; // Galactic War fork: high dynamic range
+import '../game/war/hullscarsgpu.js'; // Galactic War fork: battle damage
+import '../game/war/shieldripplesgpu.js'; // Galactic War fork: ripples on shields
 
 const f32 = (...xs) => {
   let v = Math.fround(xs[0]);

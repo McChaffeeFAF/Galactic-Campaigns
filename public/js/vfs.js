@@ -1,4 +1,6 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { openOverlay, openStep } from './mods.js';
+import { warArt } from './game/war/warart.js'; // Galactic War fork
 import { languageId } from './language.js';
 import { expansion } from './edition.js';
 import { isLua50Chunk, lua50ToSource } from './lua50.js';
@@ -44,6 +46,9 @@ const base = () => globalThis.SWR_BASE || '';
 const pageEdition = typeof window !== 'undefined' ? expansion() : null;
 const gameQuery = (prefix = '') => (pageEdition ?? expansion()) ? '' : prefix + 'game=eaw';
 function url(path, language) {
+  // Galactic War fork: the fork's own models and textures (war/warart.js)
+  const art = warArt(path);
+  if (art) return art;
   const q = [language === undefined ? '' : 'language=' + language, gameQuery()].filter(Boolean).join('&');
   return base() + 'asset/' + String(path).replace(/[\\/]+/g, '/').split('/').map(encodeURIComponent).join('/') + (q ? '?' + q : '');
 }
@@ -120,6 +125,8 @@ export function fetchBinary(path, { language, keep = true } = {}) {
     const mine = provided.get(keyOf(path));
     p = mine
       ? Promise.resolve(mine)
+      : warArt(path) // Galactic War fork
+      ? own()
       : overlay.then(o => (o ? o.read(keyOf(path), language) : undefined)).then(b => (b !== undefined ? b : own()));
     cache.set(key, p);
     open.add(path);
@@ -137,7 +144,7 @@ export function fetchBinary(path, { language, keep = true } = {}) {
 }
 
 export async function fetchHead(path, bytes) {
-  const o = await overlay;
+  const o = warArt(path) ? null : await overlay; // Galactic War fork
   const mine = o ? await o.read(keyOf(path), undefined, bytes) : undefined;
   if (mine !== undefined) return mine ? mine.slice(0, bytes) : null;
   const r = await fetch(url(path), { headers: { Range: 'bytes=0-' + (bytes - 1) } }).catch(() => null);
@@ -152,7 +159,7 @@ const totalOf = response => {
 };
 
 export async function fetchPart(path, from, length) {
-  const local = await overlay;
+  const local = warArt(path) ? null : await overlay; // Galactic War fork
   if (local) {
     const mine = local.readPart
       ? await local.readPart(keyOf(path), from, length)

@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import * as THREE from 'three';
 import { lockMouse } from '../rawmouse.js';
 import { db } from '../gamedata.js';
@@ -13,8 +14,14 @@ import { MENU_CSS, buildDeploy, refreshDeploy, drawMap, showEnd as endScreen } f
 import { Walker, crewOf } from './hangar.js';
 import { SpaceOverlord } from './spaceoverlord.js';
 import { SeatBoard, seatsOf, seatable, SEAT_NAMES } from './spacegunner.js';
-import { pressed } from './keybinds.js';
+import { pressed, keysOf, keyNames } from './keybinds.js'; // Galactic War fork: keysOf, keyNames (auto command help)
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
+import { warAbilityHelp, warDrawFace, warFitSize, warOverlord, warOwnCraft, warPassesThrough } from './war/battlefront.js'; // Galactic War fork
+import { isWarBattle } from './war/battlemap.js'; // Galactic War fork
+import { warHeroFace } from './war/commanderbattle.js'; // Galactic War fork
+import { isWarHero } from './war/commanderbattle.js'; // Galactic War fork
+import { warAutoAvailable, warAutoToggle } from './war/autocommand.js'; // Galactic War fork
+import { skillSlot, useSkill } from './war/skillbar.js'; // Galactic War fork
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -289,6 +296,7 @@ function keyTip(g, key, text, x, y, { size = 12, align = 'center', color = COL.t
 const CSS = `
 .space-shooter-on #hud > *:not(#messages):not(#bench), .space-shooter-on #buildTag, .space-shooter-on .objective-panel { display: none !important; }
 .ss-fly #view canvas { cursor: none; }
+.ss-card table.war td { padding: 1px 14px 1px 0; font-size: 10.5px; line-height: 1.2; }
 .hud-hidden .ss-card, .hud-hidden .ss-ann { display: none !important; }
 .ss-fly #messages { top: auto; bottom: 190px; }
 .ss-deploy.hidden, .ss-card.hidden, .ss-resume.hidden { display: none; }
@@ -498,7 +506,8 @@ const pretty = s =>
 const isMissile = proj => /MISSILE|TORPEDO|ROCKET|BOMB/i.test(proj.str('Projectile_Category'));
 const isBomb = proj => /BOMB/i.test(proj.str('Projectile_Category'));
 const isHoming = proj => /MISSILE|TORPEDO/i.test(proj.str('Projectile_Category'));
-const heroOf = e => !!(e.type.bool('Is_Named_Hero') || (e.isSquad && e.fighters[0] && e.fighters[0].type.bool('Is_Named_Hero')));
+// Galactic War fork: the commander's flagship is a hero by its entity (war/commanderbattle.js)
+const heroOf = e => !!(isWarHero(e) || e.type.bool('Is_Named_Hero') || (e.isSquad && e.fighters[0] && e.fighters[0].type.bool('Is_Named_Hero')));
 const leadOf = e => (e && e.isSquad ? e.fighters[0] : e);
 const sizeOf = u => clamp(u.visualRadius || (u.hitRadius > 0 ? u.hitRadius * 1.6 : 20), 6, 2400);
 const velOf = (u, out) => {
@@ -710,7 +719,8 @@ export class SpaceShooter {
     this.handlers = [];
     this.hook();
     this.director = new SpaceDirector(this);
-    this.ov = new SpaceOverlord(this, (CFG.overlord || /[?&]overlord(&|$)/.test(location.search)) && !game.setup?.benchmark);
+    // Galactic War fork: the Overlord tactical view is on in war battles, without the player's own setting (war/battlefront.js)
+    this.ov = new SpaceOverlord(this, (CFG.overlord || /[?&]overlord(&|$)/.test(location.search) || warOverlord(game.setup)) && !game.setup?.benchmark);
     this.buildDom();
     this.bind();
     document.body.classList.add('space-shooter-on');
@@ -933,6 +943,7 @@ export class SpaceShooter {
       e.stopImmediatePropagation();
       if (e.repeat) return;
       if (e.code === 'Enter' || e.code === 'NumpadEnter') this.leaveGun();
+      else if (pressed(e, 'WAR_AUTO_COMMAND') && this.warAuto()) return; // Galactic War fork: from a gunner seat too
       else this.ov.keyPress(e.code);
       return;
     }
@@ -945,9 +956,19 @@ export class SpaceShooter {
     if (!first || e.repeat) return;
     // I shows the controls card, as in land Battlefront.
     if (pressed(e, 'SHOOTER_CONTROLS')) return this.toggleHelp();
+    // Galactic War fork: auto command (war/autocommand.js, decision 160)
+    if (this.state === 'fly' && pressed(e, 'WAR_AUTO_COMMAND') && this.warAuto()) return;
+    if (this.state === 'fly' && useSkill(this.game, skillSlot(e, pressed), t => this.say(t, COL.dim, 1.8))) return; // Galactic War fork: the officer's skills
     if (this.state === 'foot') return this.footPress(e.code);
     if (this.ov.keyPress(e.code)) return;
     this.press(e.code, e.shiftKey);
+  }
+
+  // Galactic War fork: the auto command key (war/autocommand.js, decision 160)
+  warAuto() {
+    const war = this.world.warBattleAI;
+    if (war && !war.aimOf) war.aimOf = () => (this.target && !this.target.dead ? this.target : null);
+    return warAutoToggle(this.game, (t, on) => this.say(t, on ? COL.own : COL.dim, 1.8));
   }
 
   keyUp(e) {
@@ -1258,7 +1279,8 @@ export class SpaceShooter {
       out.push(u);
     }
     for (const e of this.seatCandidates()) out.push(e);
-    return out;
+    // Galactic War fork: only the commander's own ships and seats are listed (war/battlefront.js, decision 122)
+    return out.filter(e => warOwnCraft(this.game, e, me));
   }
 
   // Free gunner seats on friendly warships, whoever flies them.
@@ -1269,6 +1291,7 @@ export class SpaceShooter {
       keep = new Set();
     for (const u of w.units) {
       if (u.dead || u.hyper || u.suspended || u.construction || !u.player || u.player.team !== team || !u.isMobile || !seatable(u)) continue;
+      if (!warOwnCraft(this.game, u)) continue; // Galactic War fork: seats on the commander's own ships only
       const seats = seatsOf(w, u);
       for (const key of Object.keys(seats)) {
         if (this.seatTaken(u, key)) continue;
@@ -1763,6 +1786,7 @@ export class SpaceShooter {
 
   async takeSeat(ship, key) {
     if (this.state !== 'deploy' || this.seatAsk) return;
+    if (!warOwnCraft(this.game, ship)) return; // Galactic War fork: decision 122
     let ok;
     if (this.net && this.net.role !== 'host') {
       this.seatAsk = true;
@@ -1956,6 +1980,7 @@ export class SpaceShooter {
     const w = this.world,
       u = leadOf(e);
     if (!u || u.dead) return;
+    if (!warOwnCraft(this.game, e)) return; // Galactic War fork: never another player's ship (decision 122)
     this.director.claim(e);
     e.setOrder({ kind: 'idle', now: true });
     this.prevNoAI = e.noAI;
@@ -2949,7 +2974,8 @@ export class SpaceShooter {
       const t = this.target && !this.target.dead ? this.target : null,
         me = this.me;
       _f.copy(X).applyQuaternion(this.q);
-      r = w.useAbility(e, def.kind, true, t ? { x: t.x, y: t.y } : { x: me.x + _f.x * 600, y: me.y + _f.y * 600 });
+      const far = def.kind === 'MASS_SHADOW' ? def.range * 0.6 : 600; // Galactic War fork: past where it would catch the ship itself
+      r = w.useAbility(e, def.kind, true, t ? { x: t.x, y: t.y } : { x: me.x + _f.x * far, y: me.y + _f.y * far });
     } else r = w.useAbility(e, def.kind, true);
     if (r) {
       this.say(r, COL.warn, 1.4);
@@ -3153,7 +3179,11 @@ export class SpaceShooter {
   renderHelp() {
     const foot = this.state === 'foot',
       rows = foot ? (this.pad.active ? FOOT_PAD_HELP : FOOT_HELP) : (this.pad.active ? PAD_HELP : HELP)[this.kind || 'fighter'];
-    this.card.innerHTML = `<h2>${foot ? 'On foot in the hangar' : this.kind === 'ship' ? 'Captain controls' : 'Pilot controls'}</h2><table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
+    // Galactic War fork: the auto command key in a war battle (war/autocommand.js, decision 160)
+    const war = !foot && warAutoAvailable(this.game) && keysOf('WAR_AUTO_COMMAND').length ? [[keyNames(keysOf('WAR_AUTO_COMMAND')), 'Auto command: your other ships and their fighters support you (G hands a ship back)']] : [];
+    // Galactic War fork: what each of the ship's abilities really does, in the mod's own words
+    if (!foot && isWarBattle(this.game.setup || {})) war.push(...warAbilityHelp(this.ent, this.kind === 'ship' ? 6 : 4));
+    this.card.innerHTML = `<h2>${foot ? 'On foot in the hangar' : this.kind === 'ship' ? 'Captain controls' : 'Pilot controls'}</h2><table${war.length ? ' class="war"' : ''}>${[...war, ...rows.filter(r => !war.length || r[1] !== 'Ship abilities')].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
   }
 
   landed(t, lost, shield, o) {
@@ -3455,6 +3485,7 @@ export class SpaceShooter {
     const inside = this.inside;
     for (const o of near) {
       if (o === u || o.dead || o.isFighter) continue;
+      if (warPassesThrough(this.game.setup, o)) continue; // Galactic War fork: passes through ships (decision 132)
       const cc = o.cull;
       if (cc && (Math.abs(nx - cc[0]) > cc[3] + r + 4 || Math.abs(ny - cc[1]) > cc[4] + r + 4 || Math.abs(nz - cc[2]) > cc[5] + r + 4)) {
         inside.delete(o);
@@ -3806,6 +3837,7 @@ export class SpaceShooter {
     };
     for (const o of near) {
       if (o === u || o.dead || o.isFighter || o.hyper) continue;
+      if (warPassesThrough(this.game.setup, o)) continue; // Galactic War fork: passes through ships (decision 132)
       if (foot(o, nx, ny) && !foot(o, u.x, u.y)) return o;
     }
     return null;
@@ -3881,6 +3913,7 @@ export class SpaceShooter {
       this.tone('empty');
       return;
     }
+    w.warBattleAI?.handBack(me, list); // Galactic War fork: G takes these ships off auto command (decision 160)
     for (const e of list) {
       if (!this.fleet.has(e)) {
         this.fleet.set(e, e.noAI);
@@ -3904,6 +3937,7 @@ export class SpaceShooter {
   }
 
   freeFleet() {
+    this.world.warBattleAI?.rejoin(this.game.human, [...this.fleet.keys()]); // Galactic War fork: back under auto command
     for (const [e, was] of this.fleet) {
       e.held = undefined;
       e.noAI = was;
@@ -3914,6 +3948,9 @@ export class SpaceShooter {
   }
 
   fleetStep() {
+    // Galactic War fork: auto command supports the piloted ship's target (war/battleai.js autoTarget, decision 160)
+    const war = this.world.warBattleAI;
+    if (war && !war.aimOf) war.aimOf = () => (this.target && !this.target.dead ? this.target : null);
     if (!this.fleet.size) return;
     const w = this.world;
     for (const e of [...this.fleet.keys()])
@@ -5283,6 +5320,14 @@ export class SpaceShooter {
         g.stroke();
         continue;
       }
+      const wt = this.world.warHardpoints?.tone(hp); // Galactic War fork: crippled (red) and weakened (amber) parts
+      if (wt) {
+        g.strokeStyle = wt;
+        g.lineWidth = 1.2;
+        g.beginPath();
+        g.arc(px, py, 5.5, 0, Math.PI * 2);
+        g.stroke();
+      }
       if (hp.isWeapon) {
         const bears = T && this.world.canBear(u, hp, T);
         g.fillStyle = bears ? COL.warn : hp.cooldown > 0 || hp.pulsesLeft > 0 ? COL.dim : COL.text;
@@ -5305,7 +5350,7 @@ export class SpaceShooter {
       const k = hp.kind;
       const e = list.get(k) || { n: 0, alive: 0, h: 0, m: 0 };
       e.n++;
-      if (hp.alive) e.alive++;
+      if (hp.alive && !hp.crippled) e.alive++; // Galactic War fork: a crippled part is not up
       e.h += Math.max(0, hp.health);
       e.m += hp.maxHealth;
       list.set(k, e);
@@ -5360,7 +5405,8 @@ export class SpaceShooter {
     for (let i = 0; i < rows; i++) {
       const hp = subs[i],
         idx = T.hardpoints.indexOf(hp);
-      label(g, pretty(hp.kind), x + 30, yy + 6, { size: 9, color: !hp.alive ? 'rgba(225,234,244,0.3)' : idx === this.sub ? COL.warn : COL.dim, spacing: 0.1 });
+      // Galactic War fork: a crippled part greys out like a lost one
+      label(g, pretty(hp.kind), x + 30, yy + 6, { size: 9, color: !hp.alive || hp.crippled ? 'rgba(225,234,244,0.3)' : idx === this.sub ? COL.warn : COL.dim, spacing: 0.1 });
       meter(g, x + 180, yy + 1, w - 210, 3, hp.alive ? clamp(hp.health / hp.maxHealth, 0, 1) : 0, idx === this.sub ? COL.warn : COL.foe);
       yy += 16;
     }
@@ -5487,7 +5533,10 @@ export class SpaceShooter {
       g.lineWidth = 1;
       g.strokeRect(x + 6.5, y0 + 7.5, 15, 15);
       label(g, String(i + 1), x + 14, y0 + 19, { size: 10, color: COL.text, align: 'center', spacing: 0 });
-      label(g, pretty(st.def.kind).slice(0, 16), x + 28, y0 + 15, { size: 9, color: st.active ? COL.own : cd ? COL.dim : COL.text, spacing: 0.1 });
+      // Galactic War fork: the ability's own name, not its engine kind
+      const war = isWarBattle(this.game.setup || {}),
+        name = war ? st.def.label : pretty(st.def.kind).slice(0, 16);
+      label(g, name, x + 28, y0 + 15, { size: war ? warFitSize(g, name, bw - 34) : 9, color: st.active ? COL.own : cd ? COL.dim : COL.text, spacing: 0.1 });
       const slow = st.active && (st.def.mods.get('WEAPON_DELAY_MULTIPLIER') ?? 1) > 1;
       label(g, slow ? 'Active  \u00b7  slowed' : st.active ? 'Active' : cd ? `${Math.ceil(st.cooldown)}s` : 'Ready', x + 28, y0 + 28, { size: 8, color: slow ? COL.warn : st.active ? COL.own : COL.dim });
     }
@@ -5599,6 +5648,8 @@ export class SpaceShooter {
       sh = u.maxShield > 0 ? clamp(u.shield / u.maxShield, 0, 1) : -1,
       low = hl < 0.3;
     glass(g, x, y, w, h, 'left');
+    // Galactic War fork: the commander's portrait on their flagship (decision 168)
+    warDrawFace(g, warHeroFace(this.world, u), x + w - 36, y + 5, 26);
     label(g, u.name, x + 16, y + 22, { size: 11 });
     const n = bigNum(g, Math.round(hl * 100), x + 16, y + 56, { size: 30, color: low ? COL.hullLow : COL.text });
     const mx = x + 16 + Math.max(n, 46) + 14,

@@ -1,7 +1,11 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { fetchText, fetchBinary } from './vfs.js';
 import { parseXML } from './xml.js';
 import { languageId, resolveLanguageText, setActiveLanguage, activeLanguage, refreshLanguageViews } from './language.js';
 import { loadUnitNames } from './game/unitnames.js';
+import { addHeroHulls, addWarHardpoints } from './game/war/heroshipdata.js'; // Galactic War fork
+import { warTexts } from './game/war/warcards.js'; // Galactic War fork
+import { addWarSounds } from './game/war/warsounds.js'; // Galactic War fork
 
 const XML = 'Data/XML/';
 
@@ -405,6 +409,7 @@ function applyText(resolved) {
   setActiveLanguage(resolved.language);
   db.text.clear();
   for (const [key, value] of text) db.text.set(key, value);
+  warTexts(db); // Galactic War fork: our ships' own lines (war/warcards.js)
 }
 
 let languageQueue = Promise.resolve();
@@ -444,6 +449,8 @@ export async function loadGameData(onProgress = () => {}, { language } = {}) {
   const objTexts = await Promise.all(objFiles.map(f => fetchText(XML + f).then(t => (tick('Units'), t))));
   for (const txt of objTexts) if (txt) readObjects(parseXML(txt), db.types, variants);
   for (const t of variants) t.parent = acyclic(t, db.type(t.str('Variant_Of_Existing_Type')));
+  addHeroHulls(db, ObjType); // Galactic War fork: the leaders' ships by era, known in every thread (war/heroshipdata.js)
+  warTexts(db); // Galactic War fork: and what their cards say (war/warcards.js)
   for (const t of db.types.values()) db.typesByCrc.set(crc32(t.name.toUpperCase()), t);
 
   const hpTexts = await Promise.all(hpFiles.map(f => fetchText(XML + f).then(t => (tick('Hardpoints'), t))));
@@ -451,10 +458,12 @@ export async function loadGameData(onProgress = () => {}, { language } = {}) {
   const hpVariants = [];
   for (const txt of hpTexts) if (txt) readObjects(parseXML(txt), db.hardpoints, hpVariants);
   for (const h of hpVariants) h.parent = acyclic(h, db.hardpoint(h.str('Variant_Of_Existing_Type')));
+  addWarHardpoints(db, ObjType); // Galactic War fork: the Mass Shadow Generator's tougher parts (war/heroshipdata.js)
 
   const sfxTexts = await Promise.all(sfxFiles.map(f => fetchText(XML + f).then(t => (tick('Sound events'), t))));
   for (const txt of sfxTexts) if (txt) readObjects(parseXML(txt), db.sfx, null);
   for (const e of db.sfx.values()) e.parent = acyclic(e, db.sfx.get(e.str('Use_Preset').toUpperCase()));
+  addWarSounds(db, ObjType); // Galactic War fork: our superweapons' sounds (war/warsounds.js)
 
   const factionFiles = await loadFileList('FactionFiles.xml').then(l => (l.length ? l : ['Factions.xml', 'Expansion_Factions.xml']));
   const [gc, music, ...fs] = await Promise.all(

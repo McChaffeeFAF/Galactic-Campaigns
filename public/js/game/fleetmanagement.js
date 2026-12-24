@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { embarkGround, landFriendly } from './invasion.js';
 import { db } from '../gamedata.js';
 import { isHumanFaction } from './galaxy.js';
@@ -31,6 +32,8 @@ const spaceSuperweapon = record =>
 
 export function dropOverviewUnits(game, source, target) {
   if (!source || !target || game.busy || game.over || game.controlsLocked) return false;
+  // Galactic War fork: the sandbox commander's fleet is never split, and the AI's ships aren't theirs (war/commander.js)
+  if (game.commander) return false;
   const g = game.galaxy,
     owner = game.me,
     p = g.planets[target.planet];
@@ -70,6 +73,8 @@ export function orbitalFleet(g, planet, owner, slot = 0) {
 }
 
 export function transferFleetUnits(g, source, owner, slot, records = null, target = null) {
+  // Galactic War fork: no fleet transfers in the sandbox, where the commander's fleet never splits (war/commander.js)
+  if (g.warSandbox?.commander) return null;
   if (!g.fleets.includes(source) || source.leg || source.owner !== owner || !Number.isInteger(slot) || slot < 0 || slot > 2) return null;
   if (target && (!g.fleets.includes(target) || target.leg || target.planet !== source.planet || target.owner !== owner)) return null;
   const units = records ? source.units.filter(u => records.includes(u) && !u.dead) : source.units.filter(u => !u.dead);

@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { groupedCredits, setComponentText } from './componenttext.js';
 import { db } from '../gamedata.js';
 import { iconUrl, iconCanvasRect } from '../icons.js';
@@ -17,6 +18,13 @@ import {
   populationUsed,
   populationCap
 } from './galacticproduction.js';
+import { laneOrders } from './war/lanes.js'; // Galactic War fork: the commander's own build lane (decision 119)
+import { commanderFace } from './war/avatar.js'; // Galactic War fork: the commander's portrait (decision 130)
+import { tipForRecord } from './war/commanderhover.js'; // Galactic War fork: avatar and rank in the hover box (decision 168)
+import { isSuperweapon } from './war/ai/megaships.js'; // Galactic War fork: superweapons beside the heroes
+import { isWarGalaxy } from './war/wargalaxy.js'; // Galactic War fork
+import { namedMember } from './war/herotype.js'; // Galactic War fork: a squadron's named hero
+import { stationHero } from './war/centerpointmap.js'; // Galactic War fork
 
 const css = url => (url ? `url("${url}")` : 'none');
 const label = t => db.t(t.str('Text_ID')) || t.name;
@@ -281,7 +289,10 @@ export class GalacticBar extends CommandBar {
       const name = 'b_Create_' + String(i).padStart(2, '0');
       const b = this.button(name, {
         onClick: () => {
-          if (b._type && this.game.net) this.game.order(orders.build(this.game.galaxy, this.game.selected, b._type));
+          const C = this.game.commander; // Galactic War fork: the sandbox commander builds with their own credits
+          if (b._type && C) {
+            if (C.queue(this.game.galaxy.planets[this.game.selected], b._type)) this.game.audio.play(b._type.str('SFXEvent_Build_Started'));
+          } else if (b._type && this.game.net) this.game.order(orders.build(this.game.galaxy, this.game.selected, b._type));
           else if (b._type && !queueUnit(this.game.galaxy, this.game.selected, this.game.me, b._type))
             this.game.audio.play(b._type.str('SFXEvent_Build_Started'));
           this.refresh();
@@ -340,6 +351,12 @@ export class GalacticBar extends CommandBar {
     if (!item) return;
     if (game.net) {
       game.order(orders.cancel(game.galaxy, game.selected, item));
+      return;
+    }
+    // Galactic War fork: the sandbox commander cancels only their own builds, refunded to their own credits
+    if (game.commander) {
+      if (game.commander.cancel(game.galaxy.planets[game.selected], item)) game.audio.play(item.type.str('SFXEvent_Build_Cancelled'));
+      this.refresh();
       return;
     }
     if (cancelProduction(game.galaxy, game.selected, game.me, item)) game.audio.play(item.type.str('SFXEvent_Build_Cancelled'));
@@ -418,7 +435,7 @@ export class GalacticBar extends CommandBar {
   // As in the engine, the ground tab is disabled (and the space tab chosen) for a planet whose surface cannot be reached.
   tabDisabled(kind) {
     const planet = this.game.galaxy?.planets[this.game.selected];
-    return kind === 'ground' && !!planet && !surfaceReachable(planet);
+    return kind === 'ground' && !!planet && (!!this.game.galaxy.warNoGround || !surfaceReachable(planet)); // Galactic War fork: nor in the war
   }
 
   showTabArt() {
@@ -505,10 +522,9 @@ export class GalacticBar extends CommandBar {
         ? null
         : t.bool('Is_Named_Hero')
           ? t
-          : t
-              .list('Company_Units')
-              .map(n => db.type(n))
-              .find(m => m?.bool('Is_Named_Hero')) || null;
+          : isWarGalaxy(g) && isSuperweapon(t) // Galactic War fork: not a hero, but as much to keep an eye on (decision 259)
+            ? t
+            : namedMember(t); // Galactic War fork: a squadron's hero too, Vader's Black_Squadron (war/herotype.js)
     const list = [];
     const add = (u, at, fleet = null) => {
       const type = !u.dead && up(u.owner || fleet?.owner) === me && hero(u.carries || u.type);
@@ -518,6 +534,25 @@ export class GalacticBar extends CommandBar {
     };
     for (const f of g.fleets) if (up(f.owner) === me) for (const u of f.units) add(u, f.leg ? f.leg.b : f.planet, f);
     for (const p of g.planets) for (const u of p.garrison || []) add(u, p.index);
+    // Galactic War fork: superweapons ahead of the heroes, as the row is short, and each in its own place
+    list.sort((a, b) => isSuperweapon(b.type) - isSuperweapon(a.type) || (isSuperweapon(a.type) ? a.e.id - b.e.id : 0));
+    // Galactic War fork: Centerpoint Station, for the side that holds Corellia (decision 262)
+    const station = stationHero(this.game);
+    if (station) list.unshift({ ...station, e: { ...station.e, player: this.player } });
+    // Galactic War fork: the commander's flagship leads the row with their portrait (war/commander.js, war/avatar.js)
+    const C = this.game.commander,
+      flag = C?.flagshipRecord();
+    if (flag) {
+      const fleet = C.fleet();
+      if (!ids.has(flag)) ids.set(flag, (this.heroNext = (this.heroNext || 0) + 1));
+      list.unshift({
+        e: { id: ids.get(flag), player: this.player, healthFrac: 1, planet: fleet ? (fleet.leg ? fleet.leg.b : fleet.planet) : -1, fleet },
+        type: flag.type,
+        face: commanderFace(C.state),
+        description: flag.unitDescription || '', // decision 152
+        commander: tipForRecord(C, flag) // Galactic War fork: avatar and rank in the hover box (decision 168)
+      });
+    }
     this.heroRow('good', list.slice(0, 11));
     this.heroBars.good.el.classList.add('nohp');
     this.heroBars.evil.el.style.display = 'none';
@@ -528,7 +563,7 @@ export class GalacticBar extends CommandBar {
   }
 
   heroHover(h, on) {
-    if (on) this.game.heroTip = { id: h.e.id, type: h.type };
+    if (on) this.game.heroTip = { id: h.e.id, type: h.type, description: h.description || '', commander: h.commander || null }; // Galactic War fork: decision 168
     else if (this.game.heroTip?.id === h.e.id) this.game.heroTip = null;
   }
 
@@ -558,15 +593,17 @@ export class GalacticBar extends CommandBar {
       p = g.planets[game.selected],
       player = g.players.find(p => p.faction === game.me),
       text = this.readouts;
-    const popUsed = populationUsed(g, game.me),
-      popCap = populationCap(g, game.me);
+    // Galactic War fork: the sandbox commander's own credits, allowance and fleet population (war/commander.js)
+    const C = game.commander;
+    const popUsed = C ? C.population() : populationUsed(g, game.me),
+      popCap = C ? C.popCap() : populationCap(g, game.me);
     if (this.planet !== game.selected) {
       this.planet = game.selected;
       this.page = 0;
     }
     this.updatePips();
-    this.setReadout('Text_Credits', '$ ' + groupedCredits(player?.credits || 0));
-    this.setReadout('Text_Day_Credits', '$ ' + rounded(playerIncome(g, game.me)));
+    this.setReadout('Text_Credits', '$ ' + groupedCredits(C ? C.state.credits : player?.credits || 0));
+    this.setReadout('Text_Day_Credits', '$ ' + rounded(C ? C.allowance() : playerIncome(g, game.me)));
     this.setReadout('Text_Day_Counter', db.t('TEXT_CYCLES') + ': ' + cycleNumber(g));
     this.setReadout(
       'Text_Tech_Level',
@@ -603,9 +640,10 @@ export class GalacticBar extends CommandBar {
       b.setAttribute('aria-pressed', String(kind === this.tab));
     }
     this.showTabArt();
-    const options = p && p.owner === game.me ? availableUnits(g, p.index, game.me, this.tab, game.localPid) : [];
+    const options = C ? C.options(p, this.tab) : p && p.owner === game.me ? availableUnits(g, p.index, game.me, this.tab, game.localPid) : [];
     const context = p ? productionContext(g, p, game.me) : [];
-    const queueRoom = (p?.production?.[this.tab]?.length || 0) < db.constants.num('Max_Build_Queue', 5);
+    // Galactic War fork: the commander's room and queue are their own lane's (decision 119, war/lanes.js)
+    const queueRoom = ((C && this.tab === 'space' ? laneOrders(p, C.lane) : p?.production?.[this.tab])?.length || 0) < db.constants.num('Max_Build_Queue', 5);
     this.optionCount = options.length;
     const layout = this.layoutSlots(options),
       disabled = n => !!player?.disabledTypes?.some(d => String(d).toUpperCase() === String(n).toUpperCase());
@@ -620,8 +658,8 @@ export class GalacticBar extends CommandBar {
         this.setButtonImage(b, 'blank', this.textureName(name, 'Blank_Texture_Name', pad));
         this.setButtonImage(b, 'dis', this.textureName(name, 'Disabled_Texture_Name', pad));
       }
-      const cost = productionCost(g, p, game.me, t, context),
-        why = productionBlock(g, p.index, game.me, t, context, game.localPid);
+      const cost = C ? C.price(p, t) : productionCost(g, p, game.me, t, context), // Galactic War fork: the commander's own price
+        why = C ? C.block(p, t) : productionBlock(g, p.index, game.me, t, context, game.localPid);
       b.dataset.type = t.name;
       b.setAttribute('aria-label', label(t));
       b.removeAttribute('title');
@@ -645,7 +683,7 @@ export class GalacticBar extends CommandBar {
       });
     });
     this.queueSlots.forEach((q, i) => {
-      const list = p?.owner === game.me ? p.production?.[i < 5 ? 'space' : 'ground'] || [] : [];
+      const list = p?.owner === game.me ? (C && i < 5 ? laneOrders(p, C.lane) : p.production?.[i < 5 ? 'space' : 'ground']) || [] : [];
       const item = (q._item = list[i % 5]);
       q.style.display = item ? '' : 'none';
       if (!item) return;

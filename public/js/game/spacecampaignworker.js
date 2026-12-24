@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 // A campaign (galactic conquest) space battle on the battle thread: rebuilds what the page set up around the battle
 // (the book of who fought, the treasury, retreat, victory, tactical superweapons, the story plots) and steps it with
 // the battle. What the player sees or hears is passed to the page as game events.
@@ -15,6 +16,7 @@ import { promoteToCinematicLayer } from './cinematiclayer.js';
 import { modelsForType } from './sim.js';
 import { preloadModels } from '../model.js';
 import { giveEntryMarkersToAttacker } from './campaignbattle.js';
+import { applyWarCommander, officerSkillRows, officerTally } from './war/commanderbattle.js'; // Galactic War fork
 
 const TICK = 1 / 30;
 
@@ -138,7 +140,9 @@ export async function campaignBattle(game, m, refs, thing, events) {
   const cb = (game.setup.campaign = { ...(save.campaign?.setup?.campaign || game.setup.campaign) });
   cb.attacker = { ...cb.attacker, units: typed(cb.attacker.units) };
   cb.defender = { ...cb.defender, units: typed(cb.defender.units) };
+  if (cb.warSides) cb.warSides = cb.warSides.map(s => ({ ...s, units: typed(s.units) })); // Galactic War fork (war/multiside.js)
   giveEntryMarkersToAttacker(w, cb);
+  w.warControl = cb.warControl || null; // Galactic War fork: who controls which ships of a war side (war/battlecontrol.js)
   w.retreatDir = cs.retreatDir;
   w.retreatMarker = cs.retreatMarker;
   w.overrunSides = (cs.overrunSides || []).map(i => w.teams[i]).filter(Boolean);
@@ -153,6 +157,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
   game.campaignBook = { entity: new Map(), waiting: [], absent: [], station: null, anchors: {}, called: new Map() };
   restoreSpaceCampaign(game, save, refs);
   game.campaignBook.called ||= new Map();
+  applyWarCommander(w, cb, game.campaignBook); // Galactic War fork: the commander's hero, modules and aura (war/commanderbattle.js)
   // Reinforcements called down from the reserve go back to the galaxy only if they are on this list, as on the page.
   const told = w.onEvent;
   w.onEvent = (kind, data) => {
@@ -209,7 +214,8 @@ export async function campaignBattle(game, m, refs, thing, events) {
   if (save.battle?.retreat) game.retreat.restore(save.battle.retreat, thing);
   game.startCinematicRetreat = (id, seconds) => startCinematicRetreat(game, id, seconds);
   let retreating = false,
-    shown = '';
+    shown = '',
+    skillsShown = '[]'; // Galactic War fork: the officer's active skills
   return {
     // Story plots need the battle scripts compiled first, and come before saved scripts are put back.
     story: async (scripts, restoring) => {
@@ -291,6 +297,14 @@ export async function campaignBattle(game, m, refs, thing, events) {
           weaponsShown = shownNow;
           events.push(['game', 'superweaponState', JSON.parse(shownNow)]);
         }
+      }
+      // Galactic War fork: the officer's active skills, for their buttons (war/skillbar.js)
+      const skills = officerSkillRows(w),
+        tally = officerTally(w),
+        skillsNow = JSON.stringify(tally ? [skills, tally] : []);
+      if (skillsNow !== skillsShown) {
+        skillsShown = skillsNow;
+        events.push(['game', 'warSkillState', [skills, tally]]);
       }
       const now = !!game.retreat?.active && game.retreat.active.player === game.human;
       if (now !== retreating) {

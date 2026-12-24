@@ -1,5 +1,10 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { tacticalTutorialInput } from './tutorialrewards.js';
 import { stepSpeed } from './galacticspeed.js';
+import { warAutoToggle } from './war/autocommand.js'; // Galactic War fork
+import { skillSlot, useSkill } from './war/skillbar.js'; // Galactic War fork
+import { warHeroFace } from './war/commanderbattle.js'; // Galactic War fork
+import { shadowAim } from './war/shadowwell.js'; // Galactic War fork
 import * as THREE from 'three';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { getModelData, buildModel } from '../model.js';
@@ -600,6 +605,9 @@ export class UI {
       this.toggleDirect();
       return;
     }
+    // Galactic War fork: auto command in a war battle (war/autocommand.js, decision 160)
+    if (pressed(e, 'WAR_AUTO_COMMAND') && warAutoToggle(game)) return;
+    if (useSkill(game, skillSlot(e, pressed))) return; // Galactic War fork: the officer's active skills
     if (pressed(e, 'DIRECT_VIEW') && this.direct) {
       this.toggleChase();
       return;
@@ -1551,7 +1559,7 @@ export class UI {
         return false;
       }
     } else {
-      const hit = this.pick(x, y);
+      const hit = kind !== 'MASS_SHADOW' && this.pick(x, y); // Galactic War fork: that one goes where its circle is drawn, not to a ship's middle
       target = hit && !hit.isPad ? { x: hit.x, y: hit.y, z: hit.z } : this.r.pickGround(x, y);
       if (!target) return false;
     }
@@ -1826,6 +1834,7 @@ export class UI {
     const rig = this.r.rig,
       k = this.keys;
     this.updateWaypointBeacons();
+    if (this.r.aimMassShadow) this.r.aimMassShadow(shadowAim(this)); // Galactic War fork: the circle it would take in, under the mouse (war/shadowwell.js)
     const w = this.world;
     if (w.beacons) {
       this.beaconView ||= new BeaconView(this.r.scene, 'Space_Model_Name', {
@@ -2171,7 +2180,9 @@ export class UI {
       if (focus) {
         g.font = 'bold 12px "Segoe UI", sans-serif';
         g.textAlign = 'center';
-        const label = `${db.t(h.def.str('Tooltip_Text')) || h.kind.replace('HARD_POINT_', '').replace(/_/g, ' ').toLowerCase()} ${Math.round(100 * f)}%`;
+        const label = `${db.t(h.def.str('Tooltip_Text')) || h.kind.replace('HARD_POINT_', '').replace(/_/g, ' ').toLowerCase()} ${
+          this.world.warHardpoints?.state(h).text ?? Math.round(100 * f) + '%' // Galactic War fork: crippled and weakened
+        }`;
         g.fillStyle = 'rgba(0,0,0,0.7)';
         g.fillRect(p.x - g.measureText(label).width / 2 - 4, p.y - s / 2 - 19, g.measureText(label).width + 8, 16);
         g.fillStyle = '#fff';
@@ -2359,7 +2370,7 @@ export class UI {
       for (const s of sel.slice(0, 36)) {
         const d = document.createElement('div');
         d.className = 'u';
-        const url = iconFor(s.type);
+        const url = warHeroFace(this.world, s) || iconFor(s.type); // Galactic War fork: the commander's portrait (decision 168)
         if (url) d.style.backgroundImage = `url(${url})`;
         d.title = s.name;
         d.innerHTML = '<b></b><i></i>';
@@ -2498,8 +2509,11 @@ export class UI {
         }
         list.forEach((h, i) => {
           const sp = hps.children[i];
+          // Galactic War fork: crippled and weakened parts in a war battle (war/hardpoints.js)
+          const ws = this.world.warHardpoints?.state(h);
+          sp.style.color = ws ? (ws.crippled ? '#ff5a4d' : ws.cls === 'weak' ? '#f2c744' : '') : '';
           sp.className = h.alive ? '' : 'dead';
-          sp.lastChild.textContent = h.alive ? Math.round((100 * h.health) / h.maxHealth) + '%' : '—';
+          sp.lastChild.textContent = ws ? ws.text : h.alive ? Math.round((100 * h.health) / h.maxHealth) + '%' : '—';
         });
       }
     } else {

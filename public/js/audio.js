@@ -1,7 +1,18 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { diag } from './diag.js';
 import { playableWave } from './wavadpcm.js';
 import { MusicTrack, playsMusicInContext } from './musictrack.js';
 import { db } from './gamedata.js';
+
+// Galactic War fork: ?mute starts the page silent from the first sound (scripted test copies of the sandbox)
+const MUTED = typeof location !== 'undefined' && new URLSearchParams(location.search).has('mute');
+if (MUTED && typeof HTMLMediaElement !== 'undefined') {
+  const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function (...args) {
+    this.muted = true;
+    return play.apply(this, args);
+  };
+}
 import { fetchBinary, fetchText, mediaUrl } from './vfs.js';
 import { SpeechPlayer } from './speech.js';
 import { activeLanguage } from './language.js';
@@ -50,7 +61,7 @@ export class Audio {
     this.sfxVolume = 0.7;
     this.musicVolume = 0.45;
     this.voiceVolume = 0.9;
-    this.masterVolume = 1;
+    this.masterVolume = MUTED ? 0 : 1; // Galactic War fork
     this.music = null;
     this.playlist = [];
     this.playIndex = 0;
@@ -972,6 +983,7 @@ export class Audio {
     this.savedMaster = null;
   }
   setMasterVolume(v) {
+    if (MUTED) v = 0; // Galactic War fork
     this.masterVolume = v;
     if (this.master) this.master.gain.value = v;
     this.applyMusicLevel();

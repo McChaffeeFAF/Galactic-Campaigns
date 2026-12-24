@@ -1,10 +1,12 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db } from '../gamedata.js';
 import { simRandom } from './simrandom.js';
 import { placeStartingForce } from './galaxy.js';
 import { ownedTypes } from './galacticproduction.js';
+import { namedMember } from './war/herotype.js'; // Galactic War fork
 import { constructStory } from './galacticbattleevents.js';
 const key = x => String(x || '').toUpperCase();
-const member = t => db.type(t.list('Company_Units')[0] || t.list('Squadron_Units')[0]) || t;
+const member = t => namedMember(t) || db.type(t.list('Company_Units')[0] || t.list('Squadron_Units')[0]) || t; // Galactic War fork: the named member first (war/herotype.js)
 export function scheduleHeroRespawn(game, record, p, owner, killer, time = 0, ability = false) {
   const type = record.carries || record.type,
     child = member(type),
@@ -74,7 +76,10 @@ export function stepHeroRespawns(game) {
           game.battles?.arrive(fleet, q.index);
         }
         if (entry.owner === game.me) {
-          game.audio?.play(type.str('SFXEvent_Hero_Respawned') || child.str('SFXEvent_Hero_Respawned'));
+          // Galactic War fork: a hero's respawn is a story sound, muted in a war (war/sounds.js)
+          const sfx = type.str('SFXEvent_Hero_Respawned') || child.str('SFXEvent_Hero_Respawned');
+          if (game.eventSound) game.eventSound(sfx, { story: true });
+          else game.audio?.play(sfx);
           const fleet = g.fleets.find(f => f.units.includes(record)) || null;
           if (typeof document !== 'undefined')
             import('./tutorialrewards.js')

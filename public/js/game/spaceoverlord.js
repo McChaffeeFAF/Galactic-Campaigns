@@ -1,9 +1,12 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 // Space Battlefront overlord mode: zoom out of your craft far enough (or press the Tactical View key) and the
 // camera pulls back into the RTS view, where you order your ships as in a normal battle; zoom all the way in on
 // one of your ships or fighters (or select one and press the key) and you take its controls. Orders you give
 // here hold against your side's AI and the fleet director until they are done.
 import * as THREE from 'three';
 import { keysOf, keyName } from './keybinds.js';
+import { warOwnCraft } from './war/battlefront.js'; // Galactic War fork
+import { warAutoToggle } from './war/autocommand.js'; // Galactic War fork
 
 const OV = {
   pullStep: 0.34,
@@ -127,6 +130,7 @@ export class SpaceOverlord {
 
   // Off the director's flights and task forces and free of earlier holds, so the new order lands.
   free(e) {
+    this.ss.world.warBattleAI?.handBack(e.player, [e]); // Galactic War fork: off auto command (war/battleai.js, decision 160)
     this.ss.director.claim(e);
     e.held = false;
     for (const f of e.isSquad ? e.fighters : [e]) if (f.tfHeld) f.tfHeld = false;
@@ -175,6 +179,7 @@ export class SpaceOverlord {
   takeable(e, me = this.ss.game.human) {
     const ss = this.ss;
     if (!e || e.dead || e.hyper || e.player.team !== me.team || e.player.id < 0) return false;
+    if (!warOwnCraft(ss.game, e, me)) return false; // Galactic War fork: only the commander's ships (decision 122)
     if (e.isSquad) {
       const f = e.fighters[0];
       return e.fighters.length >= 1 && !!f && !f.dead && !f.hyper && !e.pilot && !f.pilot;
@@ -248,6 +253,7 @@ export class SpaceOverlord {
       r = ss.r,
       g = ss.game;
     if (!this.on || (ss.state !== 'fly' && ss.state !== 'gun') || g.over) return;
+    if (g.warAuto) warAutoToggle(g); // Galactic War fork: the player commands their ships themselves here (decision 160)
     const seat = ss.state === 'gun' ? ss.gun : null,
       left = seat ? seat.ship : ss.ent,
       u = seat ? seat.ship : ss.me;

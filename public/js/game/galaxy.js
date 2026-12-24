@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db, ObjType, loadFileList } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
@@ -420,6 +421,8 @@ export function snapshotGalaxy(g, { projection = false } = {}) {
     ...(g.campaignAutoResolve !== undefined ? { campaignAutoResolve: g.campaignAutoResolve } : {}),
     ...(g.groundAutoResolve !== undefined ? { groundAutoResolve: !!g.groundAutoResolve } : {}),
     ...(g.storyBonus ? { storyBonus: g.storyBonus } : {}),
+    // Galactic War fork: the local war sandbox and its AI's state carry through battles and saves (war/warsetup.js)
+    ...(g.warSandbox ? { warSandbox: { ...g.warSandbox, ai: g.warAISnapshot?.() ?? g.warSandbox.ai ?? null } } : {}),
     ...(g.randomEvents !== undefined ? { randomEvents: !!g.randomEvents } : {}),
     ...(g.battleModes && Object.values(g.battleModes).some(Boolean) ? { battleModes: { ...g.battleModes } } : {}),
     ...(g.landPopCap ? { landPopCap: g.landPopCap } : {}),
@@ -544,6 +547,7 @@ export function snapshotGalaxy(g, { projection = false } = {}) {
       ...(f.playerOrder ? { playerOrder: true } : {}),
       ...(f.aiStatus !== undefined ? { aiStatus: f.aiStatus } : {}),
       ...(f.raid !== undefined ? { raid: f.raid } : {}),
+      ...(f.warRaid ? { warRaid: { ...f.warRaid } } : {}), // Galactic War fork (war/officerraids.js)
       ...(f.landOn !== undefined ? { landOn: f.landOn } : {}),
       ...(f.departSlot !== undefined ? { departSlot: f.departSlot } : {}),
       units: f.units.map(u => [
@@ -602,6 +606,8 @@ export function applyGalaxy(g, s) {
   if (Object.hasOwn(s, 'campaignAutoResolve')) g.campaignAutoResolve = s.campaignAutoResolve;
   if (Object.hasOwn(s, 'groundAutoResolve')) g.groundAutoResolve = !!s.groundAutoResolve;
   if (s.storyBonus) g.storyBonus = s.storyBonus;
+  // Galactic War fork: the local war sandbox (war/warsetup.js)
+  if (s.warSandbox) g.warSandbox = s.warSandbox;
   if (Object.hasOwn(s, 'randomEvents')) g.randomEvents = !!s.randomEvents;
   g.battleModes = { ...s.battleModes };
   g.landPopCap = s.landPopCap | 0;
@@ -728,6 +734,7 @@ export function applyGalaxy(g, s) {
       ...(f.playerOrder ? { playerOrder: true } : {}),
       ...(f.aiStatus !== undefined ? { aiStatus: f.aiStatus } : {}),
       ...(f.raid !== undefined ? { raid: f.raid } : {}),
+      ...(f.warRaid ? { warRaid: { ...f.warRaid } } : {}), // Galactic War fork (war/officerraids.js)
       ...(f.landOn !== undefined ? { landOn: f.landOn } : {}),
       ...(f.departSlot !== undefined ? { departSlot: f.departSlot } : {}),
       units: f.units

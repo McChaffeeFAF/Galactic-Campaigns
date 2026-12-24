@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { loadTexture } from '../dds.js';
@@ -68,7 +69,7 @@ export class FleetLines {
       const A = f.pos,
         B = f.leg.to,
         across = routeAxes(A, B).across,
-        c = colorOf(f.owner),
+        c = colorOf(f.owner, f), // Galactic War fork: the fleet too, for its icon's colour
         o = q * 12;
       for (let v = 0; v < 4; v++) {
         const P = v < 2 ? A : B,

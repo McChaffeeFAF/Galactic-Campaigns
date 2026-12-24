@@ -1,9 +1,13 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { ticketLimit } from './battlefronttickets.js';
 import { db } from '../gamedata.js';
 import { isSquadronType, createdTeam, spacePop, isCompanyType, isUpgradeType, buildListFor, sizeClass, buildCost } from './sim.js';
 import { Hangar, unitTypeOf, Walker, crewOf, Launcher } from './hangar.js';
 import { autoCombatant } from './galacticautoresolve.js';
 import { reserveCombatants, skirmishWinner } from './battlefrontresolve.js';
+import { warDirectorEntry } from './war/entryareas.js'; // Galactic War fork
+import { heldForBombers } from './war/bomberroom.js'; // Galactic War fork
+import { warKeepsTarget, warOutOfReach } from './war/battlefront.js'; // Galactic War fork
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const PACE = { speed: 0.6, turn: 0.55, lift: 0.6, roll: 0.5, pilot: 0.72 };
@@ -140,6 +144,11 @@ export class ConquestFleet {
     return fighterLimit() - activeFighters(this.world, team);
   }
 
+  // Galactic War fork: the places a craft of this type may take, with some kept for bombers (war/bomberroom.js)
+  roomFor(team, type) {
+    return this.room(team) - heldForBombers(this.world, team, type, fighterLimit(), t => this.classify(t).fighters);
+  }
+
   placement(team) {
     let room = this.room(team);
     return type => {
@@ -152,7 +161,7 @@ export class ConquestFleet {
   }
 
   blocked(player, type) {
-    return this.classify(type).fighters > 0 && this.room(player.team) <= 0;
+    return this.classify(type).fighters > 0 && this.roomFor(player.team, type) <= 0; // Galactic War fork: roomFor
   }
 
   deferLaunch(carrier, group, count) {
@@ -178,7 +187,8 @@ export class ConquestFleet {
       // Skip waiting squadrons when the flight limit is full so ships can still arrive.
       const entry = player.aiPool?.find(record => {
         const { count, fighters } = this.classify(record.type);
-        return count > 0 && (!fighters || fighterRoom > 0) && this.fits(record.type, room);
+        // Galactic War fork: roomFor, so a squadron waiting for the bombers' places doesn't hold up the ships behind it
+        return count > 0 && (!fighters || (fighterRoom > 0 && this.roomFor(team, record.type) > 0)) && this.fits(record.type, room);
       });
       if (!entry) continue;
       if (!this.arrivals.has(player)) this.arrivals.set(player, { r: 0 });
@@ -195,7 +205,8 @@ export class ConquestFleet {
       if (player.team !== team || (!carrier && world.reinforcementsOff?.has(player.factionName.toUpperCase()))) continue;
       const origin = carrier || anchor;
       const memberPopulation = spacePop(type) / squad.members.length;
-      while (squad.reserveMembers && room > 0) {
+      // Galactic War fork: roomFor keeps places for bombers
+      while (squad.reserveMembers && room > 0 && this.roomFor(team, type) > 0) {
         if (!carrier && world.popRoom(player) + 1e-8 < memberPopulation) break;
         const firstMember = squad.members.length - squad.reserveMembers;
         const flight = world.spawn(type, player, origin.x, origin.y, carrier ? carrier.heading : world.startFacing(player), {
@@ -571,7 +582,14 @@ export class SpaceDirector {
       if (this.paced.has(u)) continue;
       this.paced.add(u);
       if (!u.isFighter) {
-        if (u.targetableUnit && !u.dead && isDecor(u)) u.targetableUnit = false;
+        // Galactic War fork: a fixed structure out of the piloted ship's reach doesn't hold its side up (decision 134)
+        if (warOutOfReach(this.game.setup, this.w, u)) u.outOfReach = true;
+        // Galactic War fork: a war battle keeps a side's destroyable victory-relevant structures targetable (decision 133)
+        if (u.targetableUnit && !u.dead && isDecor(u) && !warKeepsTarget(this.game.setup, u)) {
+          u.targetableUnit = false;
+          // Galactic War fork: scenery no one can target no longer holds its side up (campaignbattle.js sideBeaten)
+          u.decorHidden = true;
+        }
         continue;
       }
       this.baseTurn.set(u, u.turnRate);
@@ -587,8 +605,10 @@ export class SpaceDirector {
         u.fstate.spin = SKILL.spin[u.fstate.skill];
       }
       this.baseSpeed.set(u, { max: u.maxSpeed, min: u.minSpeed });
-      u.maxSpeed *= PACE.speed * this.speedK;
-      u.minSpeed *= PACE.speed * this.speedK;
+      // Galactic War fork: a war battle sets its own craft pace (war/craftspeed.js, decision 170)
+      const pace = this.w.warCraft ? this.w.warCraft.pace : PACE.speed;
+      u.maxSpeed *= pace * this.speedK;
+      u.minSpeed *= pace * this.speedK;
       u.turnRate *= PACE.turn;
       u.speed = Math.min(u.speed, u.maxSpeed);
       const q = u.squad;
@@ -609,8 +629,9 @@ export class SpaceDirector {
     for (const u of this.w.units) {
       const b = this.baseSpeed.get(u);
       if (!b || u.dead) continue;
-      u.maxSpeed = b.max * PACE.speed * k;
-      u.minSpeed = b.min * PACE.speed * k;
+      const pace = this.w.warCraft ? this.w.warCraft.pace : PACE.speed; // Galactic War fork (decision 170)
+      u.maxSpeed = b.max * pace * k;
+      u.minSpeed = b.min * pace * k;
       u.speed = Math.min(u.speed, u.maxSpeed);
       if (u.squad) squads.add(u.squad);
     }
@@ -949,6 +970,9 @@ export class SpaceDirector {
 
   entry(S) {
     const w = this.w;
+    // Galactic War fork: in a war battle a side arrives in its faction's entry area, spread by a seeded draw (war/entryareas.js)
+    const war = warDirectorEntry(w, S);
+    if (war) return war;
     let x = 0,
       y = 0,
       n = 0,
@@ -985,7 +1009,8 @@ export class SpaceDirector {
   }
 
   singleOk(q) {
-    return !q.dead && q.fighters.length === 1 && !q.ovHeld && !q.hyper && !q.fighters[0].hyper && !q.fighters[0].dead && q.player.id >= 0 && !(this.s.fleet && this.s.fleet.has(q));
+    // Galactic War fork: !q.warGroup, the war battle AI runs this squadron (war/battleai.js, decision 159)
+    return !q.dead && !q.warGroup && q.fighters.length === 1 && !q.ovHeld && !q.hyper && !q.fighters[0].hyper && !q.fighters[0].dead && q.player.id >= 0 && !(this.s.fleet && this.s.fleet.has(q));
   }
 
   release(q) {
@@ -998,6 +1023,7 @@ export class SpaceDirector {
     if (q.wingLead) {
       q.wingLead = undefined;
       q.flight = undefined;
+      if (q.warGroup) return; // Galactic War fork: the war battle AI has taken it over and keeps its flags (war/battleai.js)
       q.held = false;
       q.noAI = q.aiWas;
       if (!q.dead && !q.pilot) q.setOrder({ kind: 'idle' });
@@ -1062,7 +1088,8 @@ export class SpaceDirector {
         L = F.lead,
         lu = L.fighters[0],
         playerLed = !!L.pilot;
-      if (L.dead || !lu || lu.dead) {
+      // Galactic War fork: a lead the war battle AI took over ends its flight (war/battleai.js, decision 159)
+      if (L.dead || !lu || lu.dead || L.warGroup) {
         const rest = F.members.slice();
         for (const q of rest) this.release(q);
         this.flightOf.delete(L);
@@ -1168,6 +1195,7 @@ export class SpaceDirector {
       !u.isSpecialWeapon &&
       !u.pilot &&
       !u.ovHeld &&
+      !u.warGroup && // Galactic War fork: the war battle AI runs this ship (war/battleai.js)
       !(sh.fleet && sh.fleet.has(u))
     );
   }

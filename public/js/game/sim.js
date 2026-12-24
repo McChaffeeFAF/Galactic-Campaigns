@@ -1,7 +1,20 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { battleEra, spaceLoadout } from './battleera.js';
 import { revealApplies } from './fogreveal.js';
 import { ScanAhead } from './scanjobs.js';
 import { topUpSpaceCredits, battlePopulationLifted, liftSpacePopulationCaps } from './cheats.js';
+import { warFielded } from './war/battlecontrol.js'; // Galactic War fork
+import { heroGuard } from './war/herocraft.js'; // Galactic War fork
+import { isWarMap, warArrivalAt } from './war/entryareas.js'; // Galactic War fork
+import { reserveArrived } from './war/officertactics.js'; // Galactic War fork
+import { warArrivalBlocked, warSearchAgain } from './war/arrivals.js'; // Galactic War fork
+import { separateShips } from './war/separation.js'; // Galactic War fork
+import { pullShips } from './war/shadowwell.js'; // Galactic War fork
+import { warDrift } from './war/drift.js'; // Galactic War fork
+import { passiveHit } from './war/passives.js'; // Galactic War fork
+import { reaperTick } from './war/reaper.js'; // Galactic War fork
+import { warLoops } from './war/warsounds.js'; // Galactic War fork
+import { warCommanderTick, warHitFactor, officerKill, officerSaved } from './war/commanderbattle.js'; // Galactic War fork
 import { TacticalMarker } from './tacticalobjects.js';
 import { FighterMoves } from './fightermoves.js';
 import { FighterDecisions } from './fighterdecisions.js';
@@ -778,6 +791,10 @@ class Hardpoint {
     const local = this.local;
     return placeOnUnit(this.unit, local.x, local.y, local.z, out);
   }
+  // Galactic War fork: a part at 0 HP that the hardpoint rework keeps (war/hardpoints.js); never true when it is off
+  get crippled() {
+    return this.alive && this.destroyable && this.health <= 0 && !!this.unit.world?.warHardpoints;
+  }
 }
 
 export const unitOut = (u, lx, ly, lz, out, spin = 0) => {
@@ -888,8 +905,11 @@ export class Unit {
     this.shieldArmor = type.str('Shield_Armor_Type', 'Shield_Default');
     const M = spaceSpeedFactor();
     this.maxSpeed = type.num('Max_Speed', 0) * LOGIC_FPS * M;
+    // Galactic War fork: a war battle's craft fly faster than its capital ships (war/craftspeed.js, decision 170)
+    if (this.isFighter && world.warCraft) this.maxSpeed = world.warCraft.top(type, this.maxSpeed);
     this.minSpeed = type.num('Min_Speed', 0) * LOGIC_FPS * M;
     this.turnRate = type.num('Max_Rate_Of_Turn', 1) * LOGIC_FPS * DEG * M;
+    if (this.isFighter && world.warCraft?.turn) this.turnRate = world.warCraft.turn(type, this.turnRate); // Galactic War fork: the same turn circle (decision 170)
     this.bankAngle = type.num('Bank_Turn_Angle', 0) * DEG;
     this.rollRate = type.num('Max_Rate_Of_Roll', 0) * LOGIC_FPS * DEG * M;
     const fullSpeedChange = this.maxSpeed * LOGIC_FPS;
@@ -1061,6 +1081,8 @@ export class Unit {
     this._iconFrame = undefined;
     this.darkHooked = undefined;
     this.lightFlash = undefined;
+    this.warDim = undefined; // Galactic War fork: war/emptyhull.js
+    this.warDevoured = undefined;
     this.spotted = undefined;
     this.spotLine = undefined;
     this.revealSize = undefined;
@@ -1940,7 +1962,8 @@ export class Unit {
     let h = 0,
       m = 0;
     for (const p of this.hardpoints)
-      if (p.destroyable && p.alive && p.health > 0) {
+      if (p.destroyable && p.alive && (p.health > 0 || p.crippled)) {
+        // Galactic War fork: a crippled part counts as damage to heal
         h += p.health;
         m += p.maxHealth;
       }
@@ -1992,6 +2015,7 @@ export class Unit {
     return !any;
   }
   shieldGenerators() {
+    if (this.world.warHardpoints) return this.world.warHardpoints.shield(this); // Galactic War fork: regen by the curve
     let n = 0,
       up = 0;
     for (const h of this.hardpoints)
@@ -2542,7 +2566,7 @@ export class World {
     if (isSquadronType(type) || type.behaviors().has('FIGHTER_LOCOMOTOR')) {
       // Only launches from object scripts are automatic. Fleet and sandbox placement stay available.
       if (!this.carrierFighters && this.scripts?.current?.e) return null;
-      const limit = Math.min(opts.flightSize ?? Infinity, this.conquestFleet?.room(player.team) ?? Infinity);
+      const limit = Math.min(opts.flightSize ?? Infinity, this.conquestFleet?.roomFor(player.team, type) ?? Infinity); // Galactic War fork: roomFor (war/bomberroom.js)
       if (limit <= 0) return null;
       e = new Squad(this, type, player, x, y, heading, false, opts.firstMember, limit);
       if (opts.flightSize != null) e.reserveMembers = 0;
@@ -3152,6 +3176,7 @@ export class World {
     }
     if (!this.reinforcementFits(p, type) || this.conquestFleet?.blocked(p, type)) return null;
     if (this.buildGate && this.buildGate(p, type)) return null;
+    at = warArrivalAt(this, p, at, st); // Galactic War fork: a war battle's reinforcements arrive in their faction's area (war/entryareas.js)
     const th = this.startFacing(p);
     for (let i = 0; i < 10; i++) {
       const a = th + i * 0.6283185;
@@ -3166,14 +3191,17 @@ export class World {
         this.onReinforce?.(p.factionName, type?.name ?? type);
         const e = this.spawn(type, p, x, y, th, { hyperspace: true });
         this.bonusArrival(p, type, e);
+        reserveArrived(this, p, e); // Galactic War fork: the officer's skills (war/officertactics.js)
         this.audio.playFor(p, p.faction.str('Reinforcements_Enroute_SFXEvent'));
         this.onEvent('built', { player: p, type, entity: e });
+        st.warJitter = undefined; // Galactic War fork: the next arrival draws its own spread (war/entryareas.js)
         st.r = this.insidePrevention(p, at) ? 1000 : 0;
         return e;
       }
       if (st.r === 0) break;
     }
     st.r += 500;
+    warSearchAgain(this, st); // Galactic War fork (war/arrivals.js)
     return null;
   }
 
@@ -3183,6 +3211,8 @@ export class World {
     if (battlePopulationLifted(this, p)) return p.popCap;
     let fielded = p.pop;
     if (!this.campaign) for (const t of p.reinforcements) fielded -= spacePop(t);
+    // Galactic War fork: a war side's player and AI share the side's cap (war/battlecontrol.js)
+    if (this.warControl) fielded = warFielded(this, p, fielded);
     return p.popCap - fielded;
   }
 
@@ -3196,7 +3226,8 @@ export class World {
   }
 
   startFacing(p) {
-    const sp = p.spawnPoints && p.spawnPoints[0];
+    // Galactic War fork: in a war battle a player faces from its own faction's entry area (war/entryareas.js)
+    const sp = (this.map?.warScale > 1 && p.spawn) || (p.spawnPoints && p.spawnPoints[0]);
     return sp && Number.isFinite(sp.heading) ? sp.heading : 0;
   }
 
@@ -3251,6 +3282,9 @@ export class World {
   // on maps full of fields. `size` is kept for callers and no longer used.
   cantReinforce(player, x, y, size = 0, type = null, heading = undefined) {
     if (x < this.min.x || x > this.max.x || y < this.min.y || y > this.max.y) return 'Outside the battle area';
+    // Galactic War fork: clear of the ships still jumping in, and away from enemy capital ships and structures
+    const war = warArrivalBlocked(this, player, type, x, y, heading ?? this.startFacing(player));
+    if (war) return war;
     let seen = !this.fog;
     const lane = type ? this.laneFor(type, x, y, heading ?? this.startFacing(player)) : null;
     for (const u of this.units) {
@@ -3457,6 +3491,9 @@ export class World {
     }
     if (proj && from && from.mods && from.mods.diminish !== false && normalDamage(proj)) amount *= diminishedHit(target, this.time);
     amount *= target.mods.damageTaken * this.defenseOf(target);
+    if (from?.type) amount *= heroGuard(target.type, from.type); // Galactic War fork: small-ship heroes and their counters (war/herocraft.js)
+    if (isWarMap(this.map)) amount *= passiveHit(target.type, from?.type, proj); // Galactic War fork (war/passives.js)
+    if (this.warCommander) amount *= warHitFactor(this, target, from || attacker, proj, amount, hp); // Galactic War fork: the flagship's modules (war/commanderbattle.js)
     if (proj) this.projectileMods.apply(this.time, target, proj, (u, pm, fresh) => {
       if ((u.cmods ||= new CombatMods()).set(pm.type, pm.key, pm, pm.value)) u.applyBonuses();
       if (fresh && pm.spaceFx && this.viewerSees(u)) this.fx.attachFx?.(u, pm.spaceFx, pm.dur);
@@ -3526,7 +3563,7 @@ export class World {
         target.shieldAt.z = target.z;
       }
       if (!(k > 0) || d <= took) {
-        if (!proj && this.viewerSees(target)) this.fx.shieldHit(x, y, z, target, fx && fx.shield);
+        if (!proj && this.viewerSees(target)) this.fx.shieldHit(x, y, z, target, fx && fx.shield, -1, Math.min(40, 6 + d * 0.5)); // Galactic War fork: size
         return null; // A fully absorbed shot has a shield impact and no area blast.
       }
       amount = (d - took) / k;
@@ -3554,14 +3591,16 @@ export class World {
       }
     }
     const d = amount * armorMod;
-    if (!proj && this.viewerSees(target)) this.fx.hit(x, y, z, Math.min(40, 6 + d * 0.5), fx && fx.hit);
+    if (!proj && this.viewerSees(target)) this.fx.hit(x, y, z, Math.min(40, 6 + d * 0.5), fx && fx.hit, -1, target); // Galactic War fork: target
     const part = hp && hp.unit === target ? hp.route : null;
-    if (part && part.destroyable) {
+    // Galactic War fork: in a war battle a hit on a crippled part goes into the hull (war/hardpoints.js)
+    if (part && part.destroyable && !part.crippled) {
       if (!part.alive) return armorMod;
       part.health -= d;
       if (part.health <= 0) {
-        this.destroyHardpoint(target, part, attacker);
-        if (target.hpDies && !target.hardpoints.some(h => h.destroyable && h.alive)) {
+        if (this.warHardpoints) this.warHardpoints.cripple(this, target, part, attacker); // Galactic War fork
+        else this.destroyHardpoint(target, part, attacker);
+        if (target.hpDies && !target.hardpoints.some(h => h.destroyable && h.alive && !h.crippled)) {
           target.health = 0;
           this.kill(target, attacker);
           return armorMod;
@@ -3606,7 +3645,10 @@ export class World {
           const a = (h.health / sumM) * e;
           if (a > 0) {
             h.health -= a;
-            if (h.health <= 0) this.destroyHardpoint(u, h, null);
+            if (h.health <= 0) {
+              if (this.warHardpoints) this.warHardpoints.cripple(this, u, h, null); // Galactic War fork
+              else this.destroyHardpoint(u, h, null);
+            }
           }
         }
   }
@@ -3660,7 +3702,7 @@ export class World {
       const kind = h.kind.replace(/^HARD_POINT_/, '');
       if (set && set.noHardPoints && set.noHardPoints.has(kind)) continue;
       const i = order ? order.indexOf(kind) : -1,
-        k = order ? (i < 0 ? 1e18 : i + 1) : 0;
+        k = (order ? (i < 0 ? 1e18 : i + 1) : 0) + (h.crippled ? 2e18 : 0); // Galactic War fork: crippled parts last
       h.worldPos(_p);
       const d = x === undefined ? 0 : (_p.x - x) ** 2 + (_p.y - y) ** 2;
       if (k < bk || (k === bk && d < bd)) {
@@ -3797,12 +3839,14 @@ export class World {
       u.health = Math.max(1, u.health);
       return;
     }
+    if (this.warCommander && officerSaved(this, u, attacker)) return; // Galactic War fork: Chief Engineer (war/commanderbattle.js)
+    if (this.warCommander) officerKill(this, u); // Galactic War fork: the officer's skills (war/commanderbattle.js)
     this.removeUnit(u);
     if (u.mapIndex !== undefined && !u.squad) this.mapGone.add(u.mapIndex);
     this.respawnLater(u);
-    const projectile = deathBlast(u.type);
+    const projectile = u.warDevoured ? null : deathBlast(u.type); // Galactic War fork: nor blast nor survivors from a devoured ship
     if (projectile) this.detonate(projectile, u.player, u.x, u.y, rangedTargetHeight(u));
-    for (const pick of survivorPicks(u.type)) {
+    for (const pick of u.warDevoured ? [] : survivorPicks(u.type)) {
       const a = simRandom() * Math.PI * 2,
         d = (u.hitRadius > 0 ? u.hitRadius : 20) + 20;
       this.spawn(pick, u.player, u.x + Math.cos(a) * d, u.y + Math.sin(a) * d, u.heading || 0);
@@ -3817,7 +3861,9 @@ export class World {
       ct = this.cloneType(u.type),
       spin = ct.bool('Spin_Away_On_Death') && simRandom() <= ct.num('Spin_Away_On_Death_Chance', 0),
       boom = particleFile(u.type.list('Death_Explosions')[0]);
-    if (this.viewerSees(u)) {
+    if (u.warDevoured) { // Galactic War fork: no explosion, no wreckage: a dead ship adrift (war/emptyhull.js)
+      if (this.viewerSees(u)) this.fx.emptyHull?.(u, u.l1x !== undefined ? (u.x - u.l1x) * LOGIC_FPS : 0, u.l1x !== undefined ? (u.y - u.l1y) * LOGIC_FPS : 0);
+    } else if (this.viewerSees(u)) {
       if (spin) {
         this.fx.explosion(u.x, u.y, u.z, size, false, particleFile(ct.list('Spin_Away_On_Death_Explosion')[0]));
         const sfx = ct.str('Spin_Away_On_Death_SFXEvent_Start_Die');
@@ -3833,7 +3879,7 @@ export class World {
     }
     const seen = u.l1x !== undefined;
     // A wreck tumbling away in the fog stays hidden like the ship it was.
-    if (this.viewerSees(u))
+    if (this.viewerSees(u) && !u.warDevoured) // Galactic War fork
       this.fx.deathClone(
       u,
       ct.name,
@@ -4022,6 +4068,9 @@ export class World {
       times = this.stepTimes;
     this.moveFighters(dt);
     let at = performance.now();
+    if (this.warWells) pullShips(this, dt); // Galactic War fork: a mass shadow drags ships in (war/shadowwell.js)
+    reaperTick(this); // Galactic War fork: the Dark Reaper's drain and shockwave (war/reaper.js)
+    if (isWarMap(this.map)) separateShips(this, dt); // Galactic War fork: ships that touch push each other apart (war/separation.js)
     this.ahead?.clear();
     if (this.wings.length) mergeWings(this);
     if (this.forces.length) recheckForces(this);
@@ -4029,6 +4078,7 @@ export class World {
     times.squads += performance.now() - at;
     at = performance.now();
     if (this.bonusHolders.length) this.tickBonuses();
+    if (this.warCommander) warCommanderTick(this); // Galactic War fork: the commander's aura (war/commanderbattle.js)
     this.projectileMods.tick(this.time, (u, pm) => {
       if (u.cmods && u.cmods.drop(pm)) u.applyBonuses();
     });
@@ -4107,7 +4157,7 @@ export class World {
     const h = u.hyper;
     // A mission can bring one ship in while the arriving fleet waits for Resume_Hyperspace_In.
     if (this.holdHyperspace && !h.resumes) return;
-    h.f += dt * LOGIC_FPS;
+    h.f += dt * LOGIC_FPS * (h.quick || 1); // Galactic War fork: quick (war/officertactics.js)
     if (h.f < 0) return;
     if (h.f >= HYPER.frames) {
       u.x = h.tx;
@@ -4180,6 +4230,7 @@ export class World {
       }
     }
     if (u.hpDriven) this.pullPools(u);
+    if (this.warHardpoints) this.warHardpoints.tick(this, u); // Galactic War fork: speed and turn by the curve
     if (u.construction) {
       u.construction.left -= dt;
       if (u.construction.left <= 0) this.finishConstruction(u);
@@ -4697,6 +4748,7 @@ export class World {
       if (u.construction) ev = u.player.faction ? u.player.faction.str('SFXEvent_Tactical_Object_Building_Loop') : '';
       else ev = (u.speed > 2 ? t.str('SFXEvent_Engine_Moving_Loop') : t.str('SFXEvent_Engine_Idle_Loop')) || t.str('SFXEvent_Ambient_Loop');
       if (ev) out.push({ id: u.id, event: ev, x: u.x, y: u.y, unit: u });
+      warLoops(u, out); // Galactic War fork: the Dark Reaper's harvest (war/warsounds.js)
     }
     return out;
   }
@@ -5231,6 +5283,12 @@ export class World {
       set = setOf(u);
     const inReach = o => dist2(u, o) <= (reach + o.hitRadius) ** 2;
     const rate = o => (set ? priorityOf(set, o.type) : 1);
+    // Galactic War fork: a ship in the player's formation shoots at what the player aims at, while in reach (war/battleai.js formUp)
+    const aim = ord.warAim;
+    if (aim && !aim.dead && !inJump(aim) && aim.targetableUnit && aim.seenBy & bit && !this.befriended(u, aim) && inReach(aim)) {
+      u.target = aim;
+      return;
+    }
     let cur =
       u.target && !u.target.dead && !inJump(u.target) && u.target.targetableUnit && !u.target.noOpportunity && u.target.seenBy & bit && inReach(u.target)
         ? u.target
@@ -5318,7 +5376,8 @@ export class World {
       stopAt = 12,
       faceOnly = null,
       hold = false,
-      chaseDistance = 0;
+      chaseDistance = 0,
+      driftPace = 1; // Galactic War fork
     u.facesAuto ??= !u.hardpoints.length || db.constants.bool('Auto_Rotate_For_Space_Targeting');
     if ((ord.kind === 'move' || ord.kind === 'attackmove') && ord.startAt > this.time) hold = true;
     else if (ord.kind === 'move' || ord.kind === 'attackmove') {
@@ -5366,6 +5425,17 @@ export class World {
           faceOnly = t;
           ord.reached = true;
         }
+        // Galactic War fork: in a war battle a ship in firing distance keeps moving (war/drift.js)
+        if (faceOnly && !ord.reach && isWarMap(this.map)) {
+          const drift = warDrift(this, u, t, u.engageRange + ext);
+          if (drift) {
+            goal = drift;
+            stopAt = 30;
+            chaseDistance = 0;
+            faceOnly = null;
+            driftPace = drift.pace;
+          }
+        }
       }
     } else if (ord.kind === 'guard') {
       const t = ord.target;
@@ -5405,7 +5475,7 @@ export class World {
     const propulsion = u.engineAlive() ? 1 : db.constants.num('Engines_Disabled_Speed_Modifier', 1);
     const speedScale = u.bonus.speed * u.mods.speed * propulsion;
     const maxSpeed = Math.min(
-      u.maxSpeed * speedScale * (ord.pace ?? 1) * this.pursuit(u),
+      u.maxSpeed * speedScale * (ord.pace ?? 1) * this.pursuit(u) * driftPace, // Galactic War fork
       ord.kind === 'guard' && u.guardFollow ? Math.max(2 * (u.guardFollow.speed || 0), 20) : Infinity
     );
     u.accel = u.baseAcceleration * speedScale;
@@ -5683,7 +5753,8 @@ export class World {
     const k = dt * 30;
     for (const hp of this.repairs) {
       const u = hp.unit;
-      if (u.dead || !hp.alive || (hp.destroyable && hp.health <= 0)) {
+      if (u.dead || !hp.alive || (hp.destroyable && hp.health <= 0 && !hp.crippled)) {
+        // Galactic War fork: a crippled part can still be repaired
         hp.repairers = null;
         this.repairs.delete(hp);
         continue;
@@ -5716,7 +5787,8 @@ export class World {
       let worst = null,
         wf = 1;
       for (const p of t.hardpoints)
-        if (p.destroyable && p.alive && p.health > 0) {
+        if (p.destroyable && p.alive && (p.health > 0 || p.crippled)) {
+          // Galactic War fork: crippled parts are mended too
           const f = p.health / p.maxHealth;
           if (f < wf) {
             wf = f;
@@ -5814,6 +5886,7 @@ export class World {
       if (--hp.pulsesLeft > 0) hp.pulseTimer = hp.pulseDelay * modeDelay(hp, u.abilities);
       else {
         hp.cooldown = (rand(hp.rechargeMin, hp.rechargeMax) * u.mods.weaponDelay * rechargeDelay(hp, u.abilities)) / u.bonus.fireRate;
+        if (this.warHardpoints) hp.cooldown /= this.warHardpoints.fire(u, hp); // Galactic War fork: fire rate by the curve
         if (hp.manualBy) {
           const p = hp.manualBy;
           p.manualStart = this.time;
@@ -5881,7 +5954,10 @@ export class World {
       }
       weapon.pulsesLeft--;
       weapon.pulseTimer = weapon.pulseDelay;
-      if (!weapon.pulsesLeft) weapon.cooldown = (weapon.recharge * unit.mods.weaponDelay) / unit.bonus.fireRate;
+      if (!weapon.pulsesLeft) {
+        weapon.cooldown = (weapon.recharge * unit.mods.weaponDelay) / unit.bonus.fireRate;
+        if (this.warHardpoints) weapon.cooldown /= this.warHardpoints.fire(unit); // Galactic War fork: by the hull
+      }
       return;
     }
     weapon.cooldown -= elapsed;
@@ -6068,7 +6144,7 @@ export class World {
     let best = null,
       bestDistance = Infinity;
     for (const hardpoint of target.hardpoints) {
-      if (!hardpoint.alive || !hardpoint.targetable || hardpoint === nearest) continue;
+      if (!hardpoint.alive || hardpoint.crippled || !hardpoint.targetable || hardpoint === nearest) continue; // Galactic War fork
       hardpoint.worldPos(_ph);
       const distance = (_ph.x - unit.x) ** 2 + (_ph.y - unit.y) ** 2 + (_ph.z - (unit.z || 0)) ** 2;
       if (distance < bestDistance && this.hpInCone(unit, weapon, _ph.x, _ph.y, _ph.z)) {
@@ -6081,7 +6157,7 @@ export class World {
 
   orderHp(u, t) {
     const h = u.orderHp;
-    if (h && h.alive && h.unit === t) return h;
+    if (h && h.alive && !h.crippled && h.unit === t) return h; // Galactic War fork: re-pick once it is crippled
     return (u.orderHp = this.pickHardpoint(t, u.x, u.y, u));
   }
 
@@ -6225,7 +6301,7 @@ export class World {
     const off = offAim(
       _p4,
       dist,
-      spread * 2,
+      spread * 2 * (shooter.warAim ?? 1), // Galactic War fork: the commander's fire spread (war/commanderbattle.js)
       own
         ? shooter.type?.num('Targeting_Max_Attack_Distance', 0) || shooter.attackRange || (opts && opts.range) || dist
         : (opts && opts.range) || dist,
@@ -6576,7 +6652,7 @@ export class World {
       for (const p of u.hardpoints) {
         if (!p.destroyable) continue;
         all += p.maxHealth;
-        if (!p.alive || !(p.health > 0)) continue;
+        if (!p.alive || !(p.health > 0 || p.crippled)) continue; // Galactic War fork: crippled parts recover too
         left += p.health;
         if (p.health < p.maxHealth) parts = true;
       }
@@ -6589,7 +6665,7 @@ export class World {
     u.health = Math.min(u.maxHealth, u.health + amount);
     if (parts)
       for (const p of u.hardpoints)
-        if (p.destroyable && p.alive && p.health > 0) p.health = Math.min(p.maxHealth, p.health + p.maxHealth * share);
+        if (p.destroyable && p.alive && (p.health > 0 || p.crippled)) p.health = Math.min(p.maxHealth, p.health + p.maxHealth * share);
     return true;
   }
 
@@ -6912,11 +6988,11 @@ export class World {
     const effects = shot.fx;
     if (this.viewerSees(target)) {
       if (absorbed) {
-        if (effects.shield) this.fx.shieldHit(x, y, z, target, effects.shield, effects.shieldDetail);
+        if (effects.shield) this.fx.shieldHit(x, y, z, target, effects.shield, effects.shieldDetail, Math.min(40, 6 + shot.damage * 0.5)); // Galactic War fork: size
       } else {
         const armored = reduced && effects.armored;
         const file = armored || effects.hit;
-        if (file) this.fx.hit(x, y, z, Math.min(40, 6 + shot.damage * (armor ?? 1) * 0.5), file, armored ? effects.armoredDetail : effects.hitDetail);
+        if (file) this.fx.hit(x, y, z, Math.min(40, 6 + shot.damage * (armor ?? 1) * 0.5), file, armored ? effects.armoredDetail : effects.hitDetail, target); // Galactic War fork: target
       }
       const extra = absorbed
         ? (target.type._shieldHits ??= target.type.list('Shield_Hit_Particles').map(particleFile))

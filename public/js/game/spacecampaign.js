@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 // The rules of a campaign space battle that act on the battle itself: retreat, auto resolve, the victory check and
 // the result handed back to the galaxy. They run wherever the battle is stepped (the page, or the battle thread),
 // against `game`, which supplies world, setup, campaignBook, tacticalVictory, tacticalStory, tacticalCampaign and
@@ -9,6 +10,9 @@ import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
 import { sideBeaten, battleResult, spaceVictoryRelevant } from './campaignbattle.js';
 import { plainGlobalValues } from './globalvalues.js';
 import { resolveTactical, spaceRosters } from './tacticalautoresolve.js';
+import { isWarAI } from './war/battlecontrol.js'; // Galactic War fork
+import { warCampaignCheck } from './war/multiside.js'; // Galactic War fork
+import { retreatPace } from './war/officertactics.js'; // Galactic War fork
 
 export function spaceRetreat(game, cb) {
   const w = game.world,
@@ -47,9 +51,13 @@ export function spaceRetreat(game, cb) {
     isLocal: p => (game.setup.net ? !!p.human : p === game.human),
     isSide: p => p.id >= 0 && sides.includes(w.teams.indexOf(p.team)),
     units: going,
+    pace: (p, list) => retreatPace(w, p, list), // Galactic War fork: the officer's skills (war/officertactics.js)
     everything: p => [...w.units, ...w.squads].filter(e => e.player === p && !e.dead),
+    // Galactic War fork: a war side's AI never retreats the side; the player's retreat is theirs (war/battlecontrol.js)
     blocker: p =>
-      w.interdictors.some(i => i.team !== p.team)
+      isWarAI(w, p)
+        ? 1
+        : w.interdictors.some(i => i.team !== p.team)
         ? 3
         : w.units.some(u => !u.dead && u.player === p && hasRetreatPrevention(u.type))
           ? 4
@@ -243,6 +251,8 @@ export function campaignCheck(game) {
     game.tacticalVictory.request(w.teams[cb.attacker.team], 11, 0);
     return;
   }
+  // Galactic War fork: a battle of three or more sides ends when one is left standing (war/multiside.js)
+  if (warCampaignCheck(game, sideBeaten)) return;
   const station = game.campaignBook?.station;
   if (db.constants.bool('Space_Station_Destruction_Forces_Retreat') && station && station.dead) {
     game.tacticalVictory.request(w.teams[cb.attacker.team], 15, 210);

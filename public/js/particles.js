@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { diag } from './diag.js';
 import * as THREE from 'three';
 import { ChunkReader, fetchBinary } from './vfs.js';
@@ -6,6 +7,8 @@ import { gfx } from './gfx.js';
 import { FRAME, PARTICLE_CAP } from './particlesim.js';
 import { loadModEffect, STAGE_TEXTURES } from './d3d9/material.js';
 import { gameEffectMaterial } from './model.js';
+import { warFx } from './game/war/fxlevel.js'; // Galactic War fork
+import { softFlash } from './game/war/softflash.js'; // Galactic War fork
 
 const TAU = Math.PI * 2;
 const SAMPLES = 32;
@@ -916,9 +919,12 @@ export class ParticleManager {
       return null;
     }
     if (!d || d instanceof Promise) return null;
+    // Galactic War fork: no blast blanks the screen (war/softflash.js)
+    const shown = warFx('deaths') ? softFlash(d) : d;
+    if (shown !== d) key += '|SOFT';
     if (!this.sent.has(key)) {
       this.sent.add(key);
-      this.worker.postMessage({ type: 'def', key, def: d });
+      this.worker.postMessage({ type: 'def', key, def: shown });
     }
     const h = new Handle(this.nextId++, frame, this.freeSlots.length ? this.freeSlots.pop() : -1, d.leave !== false);
     frame(h.f);

@@ -1,4 +1,6 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import * as THREE from 'three';
+import { HdrPost } from './war/hdrpost.js'; // Galactic War fork
 import { db } from '../gamedata.js';
 import { fetchBinary, fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
@@ -85,7 +87,7 @@ export class PostFX {
   }
 
   get active() {
-    return this.bloom || this.heat || !!this.finish;
+    return this.bloom || this.heat || !!this.finish || this.hdr; // (hdr: Galactic War fork)
   }
 
   resize(w, h) {
@@ -95,6 +97,17 @@ export class PostFX {
       for (const t of Object.values(this.targets)) t.dispose();
       this.targets = null;
     }
+  }
+
+  // Galactic War fork: high dynamic range on or off (war/hdrpost.js)
+  get hdr() {
+    return !!this.hdrPost;
+  }
+  set hdr(on) {
+    if (!!on === this.hdr) return;
+    this.hdrPost?.dispose();
+    this.hdrPost = on ? new HdrPost(this) : null;
+    this.resize(this.w, this.h);
   }
 
   ensureTargets() {
@@ -114,12 +127,13 @@ export class PostFX {
     this.targets = {
       // the passes below only read the scene's colour; resolving its multisampled stencil as well is slow on
       // Direct3D (WebGL through ANGLE on Windows) and ran on every draw into this target
-      scene: rt(W, H, { depthBuffer: true, stencilBuffer: true, samples, resolveStencilBuffer: false }),
+      scene: rt(W, H, { depthBuffer: true, stencilBuffer: true, samples, resolveStencilBuffer: false, ...(this.hdr && { type: THREE.HalfFloatType }) }),
       a1: rt(W >> 2, H >> 2),
       a2: rt(W >> 2, H >> 2),
       heat: rt(W >> 2, H >> 2)
     };
     if (this.finish) this.targets.mid = rt(W, H);
+    if (this.hdr) this.hdrPost.addTargets(this.targets, rt, W, H); // Galactic War fork
     return this.targets;
   }
 
@@ -147,7 +161,8 @@ export class PostFX {
       r.render(this.heatScene, camera);
       r.setClearColor(_clear, alpha);
     }
-    if (this.bloom) {
+    const combine = this.hdr ? this.hdrPost.combine(t) : this.mCombine; // Galactic War fork
+    if (this.bloom && !this.hdr) {
       this.mBright.uniforms.map.value = t.scene.texture;
       this.pass(this.mBright, t.a1);
       let src = t.a1,
@@ -167,9 +182,9 @@ export class PostFX {
     u.bloom.value = this.bloom ? this.strength : 0;
     u.haze.value = this.heat ? 0.035 : 0;
     if (this.finish && t.mid) {
-      this.pass(this.mCombine, t.mid);
+      this.pass(combine, t.mid);
       this.finish(t.mid);
-    } else this.pass(this.mCombine, null);
+    } else this.pass(combine, null);
   }
 
   async loadFlares() {

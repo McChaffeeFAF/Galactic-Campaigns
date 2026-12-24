@@ -1,8 +1,10 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { families, PARAMS } from './programs.js';
 import './programs-galactic.js';
 import { env, webkit, dropGPU } from './env.js';
 import { dropDisposeHandlers } from '../rendererrelease.js';
+import { rangedOutput } from '../game/war/hdr.js'; // Galactic War fork
 
 const SLOT = 256;
 const SLOTS = 4096;
@@ -696,34 +698,36 @@ export class GPURenderer {
     if (!t) {
       const c = this.domElement,
         w = c.width,
-        h = c.height;
+        h = c.height,
+        samples = this.flatCanvas ? 1 : MSAA; // Galactic War fork: no smoothing of a canvas that only gets full-screen passes
       let s = this.canvasState;
-      if (!s || s.w !== w || s.h !== h) {
+      if (!s || s.w !== w || s.h !== h || s.samples !== samples) {
         if (s) this.later(s.color, s.depth);
         const usage = GPUTextureUsage.RENDER_ATTACHMENT;
         s = this.canvasState = {
           depthRead: null,
           w,
           h,
-          samples: MSAA,
+          samples,
           format: this.format,
-          color: this.device.createTexture({ size: [w, h], format: this.format, sampleCount: MSAA, usage }),
+          color: samples > 1 ? this.device.createTexture({ size: [w, h], format: this.format, sampleCount: MSAA, usage }) : null,
           depth: this.device.createTexture({
             size: [w, h],
             format: this.depthFormat,
-            sampleCount: MSAA,
+            sampleCount: samples,
             usage: usage | GPUTextureUsage.TEXTURE_BINDING
           }),
           depthFormat: this.depthFormat
         };
-        s.colorView = s.color.createView();
+        s.colorView = s.color ? s.color.createView() : null;
         s.depthView = s.depth.createView();
-        s.key = 'canvas|' + this.format + '|' + this.depthFormat;
+        s.key = 'canvas|' + this.format + '|' + this.depthFormat + (samples > 1 ? '' : '|flat');
       }
       return s;
     }
     let s = this.targets.get(t);
-    const samples = t.samples > 1 && !t.depthTexture ? MSAA : 1;
+    const samples = t.samples > 1 && !t.depthTexture ? MSAA : 1,
+      format = t.texture.type === THREE.HalfFloatType ? 'rgba16float' : 'rgba8unorm'; // Galactic War fork (war/hdr.js)
     if (!s || s.w !== t.width || s.h !== t.height || s.samples !== samples) {
       if (s) this.later(s.color, s.depth, s.multisampled);
       else if (typeof t.addEventListener === 'function')
@@ -737,17 +741,17 @@ export class GPURenderer {
         w: t.width,
         h: t.height,
         samples,
-        format: 'rgba8unorm',
+        format,
         resolve: null,
         multisampled: null,
         gen: (this.targetGen = (this.targetGen || 0) + 1),
         levels
       };
-      s.color = this.device.createTexture({ size: [t.width, t.height], format: 'rgba8unorm', mipLevelCount: levels, usage });
+      s.color = this.device.createTexture({ size: [t.width, t.height], format, mipLevelCount: levels, usage });
       if (samples > 1) {
         s.multisampled = this.device.createTexture({
           size: [t.width, t.height],
-          format: 'rgba8unorm',
+          format,
           sampleCount: samples,
           usage: GPUTextureUsage.RENDER_ATTACHMENT
         });
@@ -764,7 +768,7 @@ export class GPURenderer {
         });
         s.depthView = s.depth.createView();
       }
-      s.key = 'rt|rgba8unorm|' + (t.depthBuffer ? 'd' : '') + (samples > 1 ? '|ms' + samples : '');
+      s.key = 'rt|' + format + '|' + (t.depthBuffer ? 'd' : '') + (samples > 1 ? '|ms' + samples : '');
       this.targets.set(t, s);
       if (t.depthTexture && s.depth)
         this.depthViews.set(t.depthTexture, { view: s.depth.createView({ aspect: 'depth-only' }), gen: s.gen });
@@ -806,12 +810,14 @@ export class GPURenderer {
     if (!this.target) {
       if (!this.canvasTex) this.canvasTex = this.context.getCurrentTexture();
       T.resolve = this.canvasTex.createView();
+      if (T.samples === 1) T.colorView = T.resolve; // Galactic War fork
     }
-    const soft = this.softWanted(L.transparent, T);
-    this.softNow = soft;
+    const shade = this.hullShade && this.target && T.depth ? this.hullShade : null; // Galactic War fork (war/hullshade.js)
+    this.softNow = this.softWanted(L.transparent, T);
+    const soft = !!shade || this.softNow;
     const color = {
       view: T.colorView,
-      resolveTarget: T.samples > 1 && !soft && !this.holdResolve ? T.resolve : undefined,
+      resolveTarget: T.samples > 1 && (!soft || shade) && !this.holdResolve ? T.resolve : undefined,
       loadOp: owed && owed.color ? 'clear' : 'load',
       storeOp: 'store',
       clearValue: (owed && owed.value) || [0, 0, 0, 1]
@@ -855,7 +861,7 @@ export class GPURenderer {
       }
       this.renderObject(O[i++]);
     }
-    if (soft) this.softSplit(T, ctx);
+    if (soft) this.softSplit(T, ctx, shade, camera);
     for (const it of L.transparent) this.renderObject(it);
     this.pass.end();
     this.pass = null;
@@ -872,7 +878,7 @@ export class GPURenderer {
     return false;
   }
 
-  softSplit(T, ctx) {
+  softSplit(T, ctx, shade = null, camera = null) {
     const d = this.device;
     this.pass.end();
     let S = this.softTex;
@@ -924,6 +930,7 @@ export class GPURenderer {
     rp.setBindGroup(0, T.softGroup);
     rp.draw(3);
     rp.end();
+    if (shade) shade.draw(this, T, S, camera); // Galactic War fork
     const pass = this.encoder.beginRenderPass({
       colorAttachments: [
         { view: T.colorView, resolveTarget: T.samples > 1 && !this.holdResolve ? T.resolve : undefined, loadOp: 'load', storeOp: 'store' }
@@ -941,6 +948,7 @@ export class GPURenderer {
     const vp = this.curViewport;
     if (vp && (vp[0] !== 0 || vp[1] !== 0 || vp[2] !== T.w || vp[3] !== T.h))
       pass.setViewport(vp[0], vp[1], Math.max(1, Math.min(vp[2], T.w - vp[0])), Math.max(1, Math.min(vp[3], T.h - vp[1])), 0, 1);
+    if (shade) shade.lay(pass, T); // Galactic War fork
     pass.setBindGroup(0, ctx.group, [0]);
     this.curLight = this.lighting;
   }
@@ -1499,8 +1507,11 @@ export class GPURenderer {
     }
     const fam = S.fam,
       d = this.device,
-      code = fam.code(m, instanced),
-      skey = fam.key(m, instanced);
+      blend = blendOf(m),
+      ranged = T.format === 'rgba16float' && !!T.depthFormat, // Galactic War fork: high dynamic range (war/hdr.js)
+      light = ranged && (blend?.color.dstFactor === 'one' || /^laser/.test(fam.name)) && (blend.color.srcFactor === 'src-alpha' ? 'faded' : 'full'),
+      code = ranged ? rangedOutput(fam.code(m, instanced), light) : fam.code(m, instanced),
+      skey = fam.key(m, instanced) + (ranged ? '|H' + (light || '') : '');
     let mod = this.modules.get(skey);
     if (!mod) {
       mod = d.createShaderModule({ code, label: skey });
@@ -1547,7 +1558,7 @@ export class GPURenderer {
       fragment: {
         module: mod,
         entryPoint: 'fs',
-        targets: [{ format: T.format, blend: blendOf(m), writeMask: m.colorWrite === false ? 0 : GPUColorWrite.ALL }]
+        targets: [{ format: T.format, blend, writeMask: m.colorWrite === false ? 0 : GPUColorWrite.ALL }]
       },
       primitive: { topology: 'triangle-list', cullMode: side === THREE.DoubleSide ? 'none' : 'back', frontFace: flip ? 'ccw' : 'cw' },
       depthStencil: T.depthFormat

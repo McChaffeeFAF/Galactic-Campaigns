@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { relation } from './galacticrelation.js';
 import { intelligence, strategicStealth } from './galacticfog.js';
 
@@ -20,7 +21,12 @@ export function fleetsVisibleAt(g, p, viewer, fleets) {
   return fleets.some(f => f.units.some(u => !u.dead && isSuper(u.carries || u.type)));
 }
 
-export function orbitPanes(g, viewer) {
+// Galactic War fork: with a sandbox commander (war/commander.js), each planet shows the commander's fleet on the
+// left, friendly fleets in the middle and hostile fleets on the right, one stack each; panes carry their role.
+// Galactic War fork: a fleet's role in the commander's panes, shared by the map's travel arrows (galactic.js fleetLineColor)
+export const paneRole = (commander, viewer, f) => (commander.isFleet(f) ? 'mine' : relation(viewer, f.owner) === 0 ? 'ally' : 'hostile');
+
+export function orbitPanes(g, viewer, commander = null) {
   const byPlanet = new Map();
   for (const f of g.fleets) {
     if (f.leg || f.planet < 0 || !g.planets[f.planet]) continue;
@@ -48,7 +54,13 @@ export function orbitPanes(g, viewer) {
       }
       panes.set(displaySlot, { f, p: index, slot: f.slot ?? 0, displaySlot, units: [...f.units], fleets: [f] });
     };
-    if (own) for (const f of shown) put(f, f.slot || 0, (f.slot || 0) === 0);
+    if (commander) // Galactic War fork
+      for (const f of shown) {
+        const role = paneRole(commander, viewer, f);
+        put(f, role === 'mine' ? 0 : role === 'ally' ? 1 : 2, true);
+        panes.get(role === 'mine' ? 0 : role === 'ally' ? 1 : 2).role = role;
+      }
+    else if (own) for (const f of shown) put(f, f.slot || 0, (f.slot || 0) === 0);
     else
       for (const slot of [0, 1, 2])
         for (const f of shown)

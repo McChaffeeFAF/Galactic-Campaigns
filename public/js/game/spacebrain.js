@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db } from '../gamedata.js';
 import { readBrain, aiSets, aiPlayer, aiPlayerType, Reason, catParam, typeParam } from './landbrain.js';
 
@@ -335,7 +336,7 @@ export class SpaceMind extends Reason {
           // Hangar scripts check the bay before scheduling launches.
           if (w.carrierFighters === false && kind === 'HARD_POINT_FIGHTER_BAY' && w.scripts?.current?.e === u && !w.scripts.game.setup?.sandbox) return 0;
           const hps = u ? u.hardpoints.filter(h => h.kind === kind) : [];
-          return hps.length ? hps.filter(h => h.alive).length / hps.length : 0;
+          return hps.length ? hps.filter(h => h.alive && !h.crippled).length / hps.length : 0; // Galactic War fork
         }
         case 'AREENGINESONLINE':
           return u && u.isMobile && u.engineAlive() ? 1 : 0;

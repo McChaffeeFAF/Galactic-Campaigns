@@ -1,3 +1,5 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
+import { warAIPlayer } from './war/battlecontrol.js'; // Galactic War fork
 import { db } from '../gamedata.js';
 
 export class SpecialWeapon {
@@ -161,7 +163,8 @@ export function placeCampaignSpecialWeapons(world, mapObjects, campaign, addOwne
   const players = world.players.filter(
     p => p.id >= 0 && p.faction && String(p.factionName).toUpperCase() === String(campaign.planetOwner).toUpperCase()
   );
-  let owner = players.find(p => p.human) || players[0];
+  // Galactic War fork: a war side's planet weapons are the garrison's, so its AI's (war/battlecontrol.js)
+  let owner = (players.includes(warAIPlayer(world)) && warAIPlayer(world)) || players.find(p => p.human) || players[0];
   if (!owner && addOwner) owner = addOwner(campaign.planetOwner);
   if (!owner) return;
   const at = weaponSource(mapObjects);

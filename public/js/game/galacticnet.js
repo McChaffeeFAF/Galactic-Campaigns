@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { panelOffer, closeOffer } from './panelside.js';
 import { isGalaxyInput } from './netorders.js';
 import { Lockstep } from './netgame.js';
@@ -10,6 +11,7 @@ import { snapshot, putSave } from './savegame.js';
 import { embarkLayoutCompany, landLayoutCompany } from './baselayoutdata.js';
 import { carriedCompany } from './invasion.js';
 import { humanPath } from './fleets.js';
+import { bypassRoute, knownTo } from './war/bypass.js'; // Galactic War fork
 import { choicesOf, executeCorruption } from './galacticcorruption.js';
 import { executeSlice } from './galacticslicer.js';
 import { executeHack } from './galactichack.js';
@@ -194,6 +196,13 @@ function sideOf(g, s) {
   return { kind: s.kind, planet: s.planet, fleet: fleetOf(g, s.fleet), records: records(g, s.recs), slot: s.slot, pf: !!s.pf };
 }
 
+/** The route a player's order carries. Galactic War fork: or, with no free one, the way past enemy worlds (war/bypass.js). */
+function routeOf(g, f, to) {
+  const path = humanPath(g, f, to),
+    pass = path ? null : bypassRoute(g, f, to, { known: knownTo(g) })?.path;
+  return pass ? { path, pass } : { path };
+}
+
 export const orders = {
   move: (g, f, to, slot = null, extra = {}) => ({
     c: 'move',
@@ -202,7 +211,7 @@ export const orders = {
     slot,
     raid: !!extra.raid,
     ability: extra.ability ? recordRef(g, extra.ability) : null,
-    path: humanPath(g, f, to)
+    ...routeOf(g, f, to)
   }),
   transfer: (g, f, slot, recs, tf) => ({ c: 'transfer', f: fleetRef(g, f), slot, recs: refs(g, recs), tf: fleetRef(g, tf) }),
   embark: (g, p, { records: recs = null, fleet = null, slot, fresh = false, to = -1 } = {}) => ({
@@ -265,9 +274,10 @@ export function runCommand(game, faction, cmd) {
     case 'move': {
       const f = fleetOf(g, cmd.f);
       // The order carries the route the player saw through their own fog of war.
-      if (!own(f) || !g.planets[cmd.to] || !Array.isArray(cmd.path)) return {};
+      const pass = Array.isArray(cmd.pass) ? cmd.pass : null; // Galactic War fork
+      if (!own(f) || !g.planets[cmd.to] || !(Array.isArray(cmd.path) || pass)) return {};
       const hero = cmd.ability ? fromRecordRef(g, cmd.ability) : null;
-      if (game.moveFleet(f, cmd.to, Number.isInteger(cmd.slot) ? cmd.slot : null, Array.isArray(cmd.path) ? cmd.path : null)) {
+      if (game.moveFleet(f, cmd.to, Number.isInteger(cmd.slot) ? cmd.slot : null, Array.isArray(cmd.path) ? cmd.path : null, pass)) {
         if (cmd.raid) f.raid = cmd.to;
         if (hero && f.units.includes(hero)) {
           hero.pendingAbility = cmd.to;

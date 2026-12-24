@@ -1,6 +1,10 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
+import { warAmbient } from './war/battlefront.js'; // Galactic War fork
+import { warFx } from './war/fxlevel.js'; // Galactic War fork
+import { hullShadeFor } from './war/hullshade.js'; // Galactic War fork
 import * as THREE from 'three';
 import { revealApplies } from './fogreveal.js';
-import { setPlanetEnvironment, lighting, getModelData, buildModel, updateBillboards, planetClock, programSources } from '../model.js';
+import { setPlanetEnvironment, lighting, getModelData, buildModel, updateBillboards, planetClock, programSources, boltLights } from '../model.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { inApp } from '../platform.js';
@@ -25,6 +29,17 @@ import { SuperLaserBeams } from './superlaserbeam.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade } from './extrafx.js';
 import { unitOut, unitIn } from './sim.js';
 import { releaseRenderer } from '../rendererrelease.js';
+import { dimStep, driftHulk, hulk, unitDim } from './war/emptyhull.js'; // Galactic War fork
+import { DevourFx } from './war/devourfx.js'; // Galactic War fork
+import { ShadowFx } from './war/shadowfx.js'; // Galactic War fork
+import { ReaperFx } from './war/reaperfx.js'; // Galactic War fork
+import { vongGlow } from './war/vongfx.js'; // Galactic War fork
+import { VongShots, vongShip, vongShotLook, vongSplashLook } from './war/vongshots.js'; // Galactic War fork
+import { ShroudSky } from './war/shroudsky.js'; // Galactic War fork
+import { ShipDeaths, freeWarEffects } from './war/shipdeath.js'; // Galactic War fork
+import { HullScars } from './war/hullscars.js'; // Galactic War fork
+import { ShieldRipples } from './war/shieldripples.js'; // Galactic War fork
+import { hyperJumps, jumpTint } from './war/hyperjump.js'; // Galactic War fork
 
 const DEG = Math.PI / 180;
 const NO_FX = [];
@@ -799,6 +814,10 @@ export class Renderer {
   dispose(keep = false) {
     removeEventListener('resize', this.onResize);
     this.fxParticles?.dispose();
+    freeWarEffects(this); // Galactic War fork
+    this.hullScars?.dispose(); // Galactic War fork
+    this.shieldRipples?.dispose(); // Galactic War fork
+    this.hullScars = this.shieldRipples = null; // Galactic War fork
     this.instances?.jobs?.stop();
     this.post.resize(1, 1);
     if (this.shadows) {
@@ -872,7 +891,9 @@ export class Renderer {
       o.onBeforeRender = function (...a) {
         before.apply(this, a);
         if (u.hyper) {
-          dark.w = Math.max(0, Math.min(1, u.hyper.dark ?? 1));
+          const jump = jumpTint(u); // Galactic War fork (war/hyperjump.js)
+          if (jump) dark.fromArray(jump);
+          else dark.set(0, 0, 0, Math.max(0, Math.min(1, u.hyper.dark ?? 1)));
           this.material.uniforms.tint.value = dark;
           this.material.uniformsNeedUpdate = true;
         }
@@ -1158,7 +1179,8 @@ export class Renderer {
         for (const f of s.fighters) {
           if (!f.dead && f.ringSize > 0) r.add(f.x, f.y, f.z + f.ringZ, f.ringSize, f.heading, own, f.type, f.player);
         }
-      else if (s.ringSize > 0) r.add(s.x, s.y, s.z + s.ringZ, s.ringSize, s.heading, own, s.type, s.player);
+      // Galactic War fork: ringSizeFor (main.js), a ring that clears the hull
+      else if (s.ringSize > 0) r.add(s.x, s.y, s.z + s.ringZ, this.ringSizeFor ? this.ringSizeFor(s) : s.ringSize, s.heading, own, s.type, s.player);
       // A selected healer shows its Heal_Range_Blob_Material over the area it mends.
       const h = !s.isSquad && own ? s.heal : null;
       if (h && h.blob && h.range > 0) r.addBlob(h.blob, s.x, s.y, s.z + (s.ringZ || 0), h.range * 2);
@@ -1183,7 +1205,7 @@ export class Renderer {
     lighting.fillDir2.value.copy(n(f2.nativeDir || f2.dir));
     lighting.fillColor2.value.setRGB(...f2.color.map(c => c * 2));
     lighting.fillWrap.value = 1;
-    lighting.ambient.value.setRGB(...env.ambient.map(c => c * 2));
+    lighting.ambient.value.setRGB(...warAmbient(env, this.minAmbient).map(c => c * 2)); // Galactic War fork: a light floor in war battles
     lighting.mapLights.value = null;
     lighting.shadowTint.value.setRGB(...(env.shadow || [0.5, 0.5, 0.5]));
     for (const t of env.skydomes) {
@@ -1417,6 +1439,7 @@ export class Renderer {
   }
 
   deathClone(u, name, spin = false, vx = 0, vy = 0, vz = 0, boom = '', size = 0) {
+    if (this.shipDeaths && warFx('deaths') && this.shipDeaths.die(u, name, spin, vx, vy, vz, size)) return; // Galactic War fork (war/shipdeath.js)
     const type = (name && db.type(name)) || u.type,
       file = type.str('Space_Model_Name'),
       data = file && getModelData(file),
@@ -1493,7 +1516,52 @@ export class Renderer {
       u.wreck = { x: u.x, y: u.y, gone: false };
     }
     this.clones.push({ holder, inst, state, proxies, age: 0, limit, path, wreck: u.wreck || null, end: end ? this.particleOf(end) : '', size: size || 40 });
+    this.shipDeaths?.joined(this.clones[this.clones.length - 1]); // Galactic War fork
     if (this.gloryCamera && type.str('Glory_Cinematics')) this.gloryCamera.begin(type, holder);
+  }
+
+  // Galactic War fork: a ship whose crew Darth Nihilus devours goes dark, then drifts off whole (war/emptyhull.js)
+  unitDim(u, level, by = null) {
+    unitDim(u, level);
+    if (level > 0 || this.devours) (this.devours ||= new DevourFx(this.scene)).feed(u, by, level);
+  }
+
+  // Galactic War fork: the Mass Shadow Generator's weapon (war/shadowwell.js), and where the player is about to use it
+  massShadow(u, x, y, r, stage, k) {
+    (this.massShadows ||= new ShadowFx(this.scene, this.post?.heatScene)).show(u, x, y, r, stage, k);
+  }
+
+  // Galactic War fork: what watches this battle from the sky, or null (war/shroudsky.js)
+  watch(sky) {
+    if (this.watcher) this.scene.remove(this.watcher.mesh);
+    this.watcher = sky && new ShroudSky(this.scene, sky);
+  }
+  // Galactic War fork: the Dark Reaper drains a ship, and its shockwave (war/reaper.js)
+  reap(u, by, level) {
+    if (by) (this.reapers ||= new ReaperFx(this.scene)).reap(u, by, level);
+  }
+
+  reapWave(u, r, seconds) {
+    (this.reapers ||= new ReaperFx(this.scene)).wave(u, r, seconds);
+  }
+
+  aimMassShadow(at) {
+    if (at || this.massShadows) (this.massShadows ||= new ShadowFx(this.scene, this.post?.heatScene)).aim = at;
+  }
+
+  emptyHull(u, vx = 0, vy = 0) {
+    this.devours?.finish(u);
+    const data = u.obj?.visible && this.clones.length < 24 && getModelData(u.type.str('Space_Model_Name'));
+    if (!data) return;
+    const inst = buildModel(data, { teamColor: u.player && u.player.id >= 0 ? u.player.color : null });
+    const holder = new THREE.Group();
+    u.syncObj();
+    holder.position.copy(u.obj.position);
+    holder.quaternion.copy(u.obj.quaternion);
+    holder.scale.setScalar(u.scale);
+    holder.add(inst.root);
+    this.scene.add(holder);
+    this.clones.push(hulk(holder, inst, vx, vy));
   }
 
   particleOf(name) {
@@ -1683,6 +1751,7 @@ export class Renderer {
 
   explosion(x, y, z, size, big = false, file = '') {
     if (x === undefined) return;
+    if (this.shipDeaths && warFx('deaths') && this.shipDeaths.hold(x, y, z, size, big, file)) return; // Galactic War fork: may be a large ship's (war/shipdeath.js)
     if (extraFxOn()) {
       const list = (this.blasts ||= []);
       list.push({ x, y, z, r: Math.max(SPACE_BOLT.blastMin, size * SPACE_BOLT.blastScale), until: performance.now() + SPACE_BOLT.blastTime * 1000 });
@@ -1803,8 +1872,26 @@ export class Renderer {
     });
   }
 
-  hit(x, y, z, size, file = '', minimumDetail = -1) {
+  // Galactic War fork: what battle leaves on the hulls (war/hullscars.js), where that is drawn at all
+  damageShown(world, dt) {
+    if (warFx('damage')) {
+      if (world) (this.hullScars ||= new HullScars(this.scene)).update(dt, world.units, this.camera);
+    } else if (this.hullScars) {
+      this.hullScars.dispose();
+      this.hullScars = null;
+    }
+  }
+
+  // Galactic War fork: the Yuuzhan Vong's shots, how they burst, and what their dovin basals swallow (war/vongshots.js)
+  vongWeapons() {
+    return (this.vongShots ||= new VongShots(this.scene));
+  }
+
+  hit(x, y, z, size, file = '', minimumDetail = -1, target = null) { // Galactic War fork: target
+    if (target && x !== undefined) this.hullScars?.hit(target, x, y, z); // Galactic War fork: scars on the hull (war/hullscars.js)
     if (x === undefined || gfx.particle <= minimumDetail) return;
+    const splash = vongSplashLook(file); // Galactic War fork
+    if (splash) return this.vongWeapons().splash(splash, x, y, z); // Galactic War fork
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
       this.fxParticles.burst(file, x, y, z);
       return;
@@ -1816,9 +1903,13 @@ export class Renderer {
     }
   }
 
-  shieldHit(x, y, z, target, file = '', minimumDetail = -1) {
+  shieldHit(x, y, z, target, file = '', minimumDetail = -1, size = undefined) { // Galactic War fork: size
+    if (x !== undefined && warFx('ripples') && !vongShip(target)) (this.shieldRipples ||= new ShieldRipples(this.scene)).hit(target, x, y, z, size); // Galactic War fork (war/shieldripples.js)
     if (x === undefined || gfx.particle <= minimumDetail) return;
-    if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
+    if (vongShip(target)) return this.vongWeapons().swallow(target, x, y, z); // Galactic War fork
+    const splash = vongSplashLook(file); // Galactic War fork
+    if (splash) this.vongWeapons().splash(splash, x, y, z, true); // Galactic War fork (and the shield's own glow below)
+    if (file && !splash && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
       this.fxParticles.burst(file, x, y, z);
       return;
     }
@@ -1904,6 +1995,7 @@ export class Renderer {
     for (const c of this.clones) {
       c.age += dt;
       if (c.state) c.state.step(dt);
+      if (c.drift) driftHulk(c, dt); // Galactic War fork
       const flying = !c.path || this.spinStep(c, dt);
       if (c.wreck) {
         c.wreck.x = c.holder.position.x;
@@ -2118,6 +2210,7 @@ export class Renderer {
         }
         if (!(P._cr ??= P.num('Projectile_Custom_Render', 0)) && !(P._sm ??= P.str('Space_Model_Name'))) continue;
         const inv = p.speed > 0 ? 1 / p.speed : 0;
+        if (vongShotLook(P) && this.vongWeapons().shot(p)) continue; // Galactic War fork (war/vongshots.js)
         const look = this.shotModels.lookOf(p.def);
         if (look) {
           if (p.fxs === null) {
@@ -2164,6 +2257,7 @@ export class Renderer {
       }
       fx.length = fn;
       const viewer = world.viewer;
+      const jumps = hyperJumps(this); // Galactic War fork (war/hyperjump.js)
       const fullSight = viewer && world.reveals.some(reveal => reveal.playerOnly === viewer.id);
       const frame = Math.floor(world.time * 30 + 1e-6);
       _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
@@ -2183,6 +2277,7 @@ export class Renderer {
           seen = !(u._hidesBuilt ??= u.type.bool('Hides_When_Built_On', true)) ||
             (!!viewer && c.player.team !== viewer.team && !spaceModelVisible(c, viewer, this.scriptedCamera, fullSight));
         }
+        if (seen && jumps) seen = jumps.see(u, dt || 0); // Galactic War fork: gone into hyperspace, or not yet out of it
         if (u.obj.visible !== seen) u.obj.visible = seen;
         if (!seen) continue;
         if (u.inNebula || u.haze || opacity < 1) this.updateHaze(u, dt, opacity);
@@ -2213,11 +2308,13 @@ export class Renderer {
           if (u.shieldMesh.visible !== on) u.shieldMesh.visible = on;
         }
         if (u.hyper) this.darken(u);
+        if (u.warDim) dimStep(u, dt); // Galactic War fork: a crew being devoured (war/emptyhull.js)
         if (u.engineMeshes.length) {
           const on = !u.hyper && (u.retreatFlight || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
           for (const m of u.engineMeshes) if (m.visible !== on) m.visible = on;
         }
-        if (u.isMobile && !u.hyper && u.engineGlows.length) {
+        if (vongGlow(u, sp, world.time, cam, opacity)) { // Galactic War fork: the Yuuzhan Vong's living lights (war/vongfx.js)
+        } else if (u.isMobile && !u.hyper && u.engineGlows.length) {
           const thrust = u.retreatFlight ? 1 : 0.55 + 0.45 * Math.min(1, u.speed / (u.maxSpeed || 1));
           const V = u.view || u,
             c = Math.cos(V.heading),
@@ -2241,9 +2338,10 @@ export class Renderer {
         }
         if (!u.smokingPoints) continue;
         for (const hp of u.hardpoints) {
-          if (hp.alive || !hp.smoke) continue;
+          if ((hp.alive && !hp.crippled) || !hp.smoke) continue; // Galactic War fork: crippled parts smoke
           if (Math.random() < dt * 5) {
             hp.worldPos(_w);
+            const bleeds = vongShip(u) && warFx('damage'); // Galactic War fork: living coral is no burning metal (war/hullscars.js)
             this.spawnParticle(
               _w.x,
               _w.y,
@@ -2254,9 +2352,9 @@ export class Renderer {
               7,
               14,
               0.9,
-              1,
-              0.5,
-              0.15,
+              bleeds ? 0.34 : 1, // Galactic War fork: bleeds
+              bleeds ? 0.03 : 0.5,
+              bleeds ? 0.025 : 0.15,
               0.55
             );
           }
@@ -2307,6 +2405,18 @@ export class Renderer {
     if (lit) lit.end();
     else clearBolts();
     if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam);
+    this.devours?.update(dt || 0, cam); // Galactic War fork: Darth Nihilus (war/devourfx.js)
+    this.massShadows?.update(dt || 0, cam, world.units); // Galactic War fork (war/shadowfx.js)
+    this.reapers?.update(dt || 0, cam); // Galactic War fork (war/reaperfx.js)
+    this.vongShots?.update(dt || 0, cam); // Galactic War fork (war/vongshots.js)
+    this.watcher?.update(dt || 0, cam); // Galactic War fork (war/shroudsky.js)
+    if (this.shipDeaths || (world && warFx('deaths'))) (this.shipDeaths ||= new ShipDeaths(this)).update(dt || 0, cam, world); // Galactic War fork (war/shipdeath.js)
+    this.damageShown(world, dt || 0); // Galactic War fork (war/hullscars.js)
+    this.shieldRipples?.update(dt || 0); // Galactic War fork (war/shieldripples.js)
+    if (this.hyperJumps) { // Galactic War fork (war/hyperjump.js)
+      this.hyperJumps.update(dt || 0, cam);
+      this.hyperJumps.shine(boltLights);
+    }
     if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam);
     sp.end();
     bolts.end();
@@ -2321,6 +2431,7 @@ export class Renderer {
     diag.lap('fog');
     for (const sky of this.skydomes) sky.root.position.copy(cam.position);
     this.draw(world, this.renderer, dt);
+    this.hyperJumps?.unbend(); // Galactic War fork (war/hyperjump.js)
 
     const g = this.ctx;
     g.clearRect(0, 0, this.width, this.height);
@@ -2353,7 +2464,14 @@ export class Renderer {
     const post = this.post;
     post.r = r;
     useGrade(post, !!world && extraFxOn());
+    // Galactic War fork (war/hdr.js): a switch in mid-battle needs other pipelines, made at once or the ships would be gone for a moment
+    const hdr = !!world && r === this.gpu && !this.comparing && warFx('hdr'),
+      switched = hdr !== post.hdr && this.drawn > 60;
+    if (world && r === this.gpu) this.drawn = (this.drawn || 0) + 1;
+    if (switched) r.syncPipelines = true;
+    post.hdr = hdr;
     const offscreen = post.begin();
+    if (r === this.gpu) r.flatCanvas = offscreen; // Galactic War fork: only full-screen passes reach the canvas then
     r.clear();
     if (this.skyFar > cam.far) {
       const far = cam.far;
@@ -2364,8 +2482,10 @@ export class Renderer {
       cam.updateProjectionMatrix();
     } else r.render(this.bgScene, cam);
     r.clearDepth();
+    const shade = r === this.gpu && world && !NO_INSTANCING ? hullShadeFor(this, offscreen) : null; // Galactic War fork (war/hullshade.js)
+    if (shade) shade.drawBehind(r, this.scene, cam);
     if (world && !NO_INSTANCING) {
-      for (const o of this.scene.children) if (!o.userData.ship) o.updateMatrixWorld();
+      for (const o of this.scene.children) if (!o.userData.ship && o.visible) o.updateMatrixWorld(); // Galactic War fork: not what is hidden
       this.instances ||= new Instances(this.scene);
       this.instances.gpu = r === this.gpu ? r : null;
       this.instances.renderer = r;
@@ -2373,7 +2493,14 @@ export class Renderer {
       this.instances.collect(world.units, cam, unit => this.castsShadowInView(unit));
       this.instances.hidden = this.instances.put.length;
       this.scene.matrixWorldAutoUpdate = false;
-      r.render(this.scene, cam);
+      if (shade) shade.hideBehind(); // Galactic War fork
+      if (r === this.gpu) r.hullShade = shade;
+      try {
+        r.render(this.scene, cam);
+      } finally {
+        if (r === this.gpu) r.hullShade = null; // Galactic War fork
+        if (shade) shade.showBehind();
+      }
       this.scene.matrixWorldAutoUpdate = true;
       this.instances.restore();
     } else r.render(this.scene, cam);
@@ -2381,6 +2508,7 @@ export class Renderer {
     if (offscreen) post.end(cam);
     if (post.flare) post.drawFlare(cam, this.sunPoint(cam), this.sunBlocked(world, cam), dt || 0.016);
     if (r.endFrame) r.endFrame();
+    if (switched) r.syncPipelines = false; // Galactic War fork
     diag.lap('post');
   }
 
@@ -2456,6 +2584,7 @@ export class Renderer {
       this.draw(world, r, 0);
     };
     let a, b, c;
+    this.comparing = true; // Galactic War fork: WebGL has none of the light effects
     try {
       draw(gl);
       draw(gl);
@@ -2467,6 +2596,7 @@ export class Renderer {
       this.post.r = this.renderer;
       b = await shot;
     } finally {
+      this.comparing = false; // Galactic War fork
       this.post.r = this.renderer;
     }
     const diff = (p, q) => {
