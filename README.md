@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/McChaffeeFAF/Galactic-Campaigns/releases"><b>Download</b></a> ·
   <a href="#getting-started">Getting started</a> ·
   <a href="guide/first-war.md">Your first war</a> ·
   <a href="#the-guide">The guide</a> ·
@@ -45,6 +46,8 @@ flowchart LR
     E --> A
     D --> F[Your side meets<br>its goals] --> G[A new era:<br>bigger ships]
     G --> A
+    G ~~~ Z[" "]
+    style Z fill:none,stroke:none
 ```
 
 ### Ships of our own
@@ -62,7 +65,7 @@ Modelled and textured for this fork, beside everything Remake brings:
 
 - Your own copy of *Star Wars: Empire at War - Gold Pack* (the base game and *Forces of Corruption*).
 - The mod [**Remake Reforged 5.21**](https://steamcommunity.com/sharedfiles/filedetails/?id=3372762649) from the Steam Workshop.
-- [Node.js](https://nodejs.org) 24.
+- Windows 10 or 11, 64-bit. (Elsewhere, see [other ways to start it](#other-ways-to-start-it).)
 - A recent Chrome, Edge or Brave, with hardware acceleration on.
 - Optional: [PT/OT Music Massive Expansion](https://steamcommunity.com/sharedfiles/filedetails/?id=3487130949) from the Workshop.
   Subscribe to it and its music plays by itself; a switch under Options, Tweaks turns it off.
@@ -71,8 +74,9 @@ Nothing of the game or the mods is included here.
 
 ### 2. Download and start
 
-1. On this page, press **Code**, then **Download ZIP**, and unpack it.
-2. Double-click **`Galactic Campaigns.cmd`**. (Elsewhere than on Windows, run `npm run launcher` in the folder.)
+1. Download the **Windows zip** from the newest [release](https://github.com/McChaffeeFAF/Galactic-Campaigns/releases) and unpack all of it into a folder of its own.
+2. Double-click **`Galactic Campaigns.cmd`**. Nothing needs installing. If Windows warns you that it doesn't know the file, choose *More info*,
+   then *Run anyway*.
 3. The launcher opens in your browser and finds the game and the mod in your Steam folders. If it doesn't, give it the folders under
    **Settings**.
 4. Open **Play alone** and press **Start**.
@@ -87,8 +91,13 @@ Everybody needs this same version, the game and the mod, and runs the launcher. 
 **Join a war** or enter its code. A relay server passes the messages between you; it never sees a password and keeps nothing on disk.
 The host's computer decides everything in its war, so join people you trust. More in [Playing together](guide/multiplayer.md).
 
+### Other ways to start it
+
+From this repository's own files (**Code**, then **Download ZIP**, or a clone) you need [Node.js](https://nodejs.org) 24. Then double-click
+`Galactic Campaigns.cmd`, or run `npm run launcher` in the folder, on Windows or elsewhere.
+
 <details>
-<summary>Starting it without the launcher</summary>
+<summary>Without the launcher</summary>
 
 <br>
 

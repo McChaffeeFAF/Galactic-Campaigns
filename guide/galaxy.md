@@ -33,6 +33,8 @@ flowchart LR
     A[Fleets meet] --> B[The battle waits<br>3 minutes]
     B -- A commander joins --> C[It is fought]
     B -- Nobody comes --> D[The computer<br>settles it]
+    D ~~~ Z[" "]
+    style Z fill:none,stroke:none
 ```
 
 When you play alone, the battle opens as soon as your fleet is there. In a war with others you choose to join, and have at least a
