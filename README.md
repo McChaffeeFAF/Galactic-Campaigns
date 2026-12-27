@@ -1,56 +1,96 @@
-# Galactic Campaigns
+<p align="center">
+  <img src="guide/images/banner.jpg" alt="Galactic Campaigns: three dreadnoughts made for this fork, the Consortium, the Vengeance and the Expanse">
+</p>
 
-A persistent galactic war for *Star Wars: Empire at War*, played in your browser with the **Remake** mod.
+<p align="center">
+  <b>A persistent galactic war for <i>Star Wars: Empire at War</i>, played in your browser with the Remake mod.</b>
+</p>
 
-You are an officer in the Galactic Civil War, not the hand that moves every ship. Pick the Galactic Empire, the Rebel
-Alliance or the Zann Consortium, choose your flagship, and lead one fleet while computer commanders fight the rest of the
-war around you.
+<p align="center">
+  <a href="#getting-started">Getting started</a> ·
+  <a href="guide/first-war.md">Your first war</a> ·
+  <a href="#the-guide">The guide</a> ·
+  <a href="#known-issues">Known issues</a> ·
+  <a href="https://github.com/McChaffeeFAF/Galactic-Campaigns/issues">Report a problem</a>
+</p>
 
-> **Alpha 1.** Play the war alone, or host one for your friends with the launcher. Expect rough edges, and please report them.
+---
 
-Galactic Campaigns is a fork of [Empire at War: Browser Edition](https://github.com/Glenn332/Empire-At-War-Browser-Edition)
-by [Glenn332](https://github.com/Glenn332). The engine that makes this possible is theirs. This fork is separate and
-unofficial: please report its problems here, not to them.
+You are an officer in the Galactic Civil War, not the hand that moves every ship. Choose the Galactic Empire, the Rebel Alliance or
+the Zann Consortium, name your commander, pick a flagship, and lead one fleet while computer commanders fight the rest of the war
+around you. Alone, or with friends on your side and against you.
 
-## What is different here
+> [!NOTE]
+> **This is Alpha 1.** Expect rough edges and factions that aren't balanced yet, and please report what you find.
 
-- **A war that goes on around you.** Every side is played by a computer commander with goals of its own, through five eras.
-- **You are a commander.** One fleet, a flagship that carries your name and portrait, ranks, skill trees and ship modules.
-- **Space battles only.** Fly your own ships in Space Battlefront, or give orders from above, with an auto command to help.
-- **Ships and superweapons of our own,** modelled and textured for this fork.
-- **Battle effects:** scorched and burning hulls, ships that break apart, shield ripples, new lighting and hyperspace jumps.
-  They can be turned down or off under *Battle Effects* in the options.
+## What you get
 
-## What you need
+| | |
+|---|---|
+| **A war that goes on around you** | Every faction has a computer commander with goals of its own. Worlds fall and are retaken whether you are there or not, through five eras. |
+| **One fleet that is yours** | Up to 150 population, bought with your own credits, led by a flagship with your name and portrait. |
+| **A commander who grows** | Eight ranks, six skill trees, ship modules, and refits for the whole fleet. |
+| **Battles from the bridge** | Fly your ships yourself, command from above, or let the computer lead your escorts while you fight. |
+| **War with friends** | Host from your own PC with the launcher: no ports to open. Together, against each other, or both. |
+| **A new look in battle** | Scorched and burning hulls, ships that break apart, shield ripples, new lighting and hyperspace jumps. |
+
+### How it plays
+
+```mermaid
+flowchart LR
+    A[Pick a mission<br>or a front] --> B[Travel there]
+    B --> C[Fight beside<br>your side's fleets]
+    C --> D[Earn experience,<br>take worlds]
+    D --> E[Repair, buy ships,<br>modules and refits]
+    E --> A
+    D --> F[Your side meets<br>its goals] --> G[A new era:<br>bigger ships]
+    G --> A
+```
+
+### Ships of our own
+
+Modelled and textured for this fork, beside everything Remake brings:
+
+| | |
+|:-:|:-:|
+| <img src="guide/images/vengeance.jpg" alt="Vengeance dreadnought"><br>**Vengeance** | <img src="guide/images/expanse.jpg" alt="Expanse dreadnought"><br>**Expanse** (Rebel Alliance) |
+| <img src="guide/images/consortium.jpg" alt="Consortium dreadnought"><br>**Consortium** (Zann Consortium) | <img src="guide/images/carrier.jpg" alt="Trade Federation carrier"><br>**Trade Federation carrier** |
+
+## Getting started
+
+### 1. What you need
 
 - Your own copy of *Star Wars: Empire at War - Gold Pack* (the base game and *Forces of Corruption*).
-- The mod **Remake Reforged 5.21** from the Steam Workshop (item 3372762649).
+- The mod [**Remake Reforged 5.21**](https://steamcommunity.com/sharedfiles/filedetails/?id=3372762649) from the Steam Workshop.
+- [Node.js](https://nodejs.org) 24.
+- A recent Chrome, Edge or Brave, with hardware acceleration on.
 - Optional: [PT/OT Music Massive Expansion](https://steamcommunity.com/sharedfiles/filedetails/?id=3487130949) from the Workshop.
   Subscribe to it and its music plays by itself; a switch under Options, Tweaks turns it off.
-- [Node.js](https://nodejs.org) 24, and a recent Chrome, Edge or Brave with hardware acceleration on.
 
-Nothing of the game or the mod is included here.
+Nothing of the game or the mods is included here.
 
-## Playing
+### 2. Download and start
 
-Download this repository and double-click `Galactic Campaigns.cmd` (elsewhere than on Windows, run `npm run launcher` in its folder). The
-launcher opens in your browser, finds the game and the mod in your Steam folders, and starts a war of your own under
-*Play alone*. If it doesn't find them, give their folders under *Settings*. Leave its window open while you play.
+1. On this page, press **Code**, then **Download ZIP**, and unpack it.
+2. Double-click **`Galactic Campaigns.cmd`**. (Elsewhere than on Windows, run `npm run launcher` in the folder.)
+3. The launcher opens in your browser and finds the game and the mod in your Steam folders. If it doesn't, give it the folders under
+   **Settings**.
+4. Open **Play alone** and press **Start**.
 
-### Playing together
+Leave the launcher's own window open while you play. Everything runs on your own computer.
 
-Everybody needs this same version, the game and the mod, and runs the launcher.
+**New here?** [Your first war](guide/first-war.md) takes you from the first screen through your first battle.
 
-- **To host,** open *Host a war*, give it a name and, if you like, a password. Your computer runs the war and saves it; it goes on when you
-  host it again. Each battle players fight takes about 1 GB of memory there while it loads and half that afterwards.
-- **To join,** pick a war from the list, or enter the code its host gives you. A war can be left out of the list.
-- **In a war** you command your own fleet, on the same side as your friends or against them. You fight battles together, or leave them
-  to the computer.
+### 3. Play with friends
 
-A relay server passes the messages between you, so nobody has to open ports on a router. It never sees a password and keeps nothing on
-disk. The host's computer decides everything in its war, so join people you trust.
+Everybody needs this same version, the game and the mod, and runs the launcher. One of you opens **Host a war**, the others pick it under
+**Join a war** or enter its code. A relay server passes the messages between you; it never sees a password and keeps nothing on disk.
+The host's computer decides everything in its war, so join people you trust. More in [Playing together](guide/multiplayer.md).
 
-### Without the launcher
+<details>
+<summary>Starting it without the launcher</summary>
+
+<br>
 
 Open a terminal in the folder and run the following. Change the two paths to where Steam keeps your game:
 
@@ -67,6 +107,21 @@ http://localhost:8377/play.html?mode=galactic&campaign=GalacticConquest_Grand_Em
 
 Everything runs on your own computer.
 
+</details>
+
+## The guide
+
+| | |
+|---|---|
+| [**Your first war**](guide/first-war.md) | The tutorial: your first half hour, step by step |
+| [**Your commander**](guide/commander.md) | Fleet, credits, flagships, mega ships, modules, refits, ranks, missions, repairs |
+| [**The galaxy**](guide/galaxy.md) | The factions, travel, conflict zones, taking worlds, eras, winning |
+| [**Battles and controls**](guide/battles.md) | How a battle goes, every key, and how ships break |
+| [**Skill trees**](guide/skills.md) | All six trees, every tier |
+| [**Playing together**](guide/multiplayer.md) | Hosting, joining, chat, and what is different with others |
+
+The numbers are those of Alpha 1 and may change with every version.
+
 ## Known issues
 
 - **Best with a small group for now.** Wars with up to twelve commanders ran well on one PC; over the internet only small ones have been played.
@@ -79,6 +134,13 @@ Everything runs on your own computer.
 
 Found something else? Open an issue on this repository. Say which version the launcher shows under *Settings*, which faction you
 played and what happened, with a screenshot if you can.
+
+## Credits
+
+Galactic Campaigns is a fork of [Empire at War: Browser Edition](https://github.com/Glenn332/Empire-At-War-Browser-Edition)
+by [Glenn332](https://github.com/Glenn332). **The engine that makes this possible is theirs.** This fork is separate and unofficial:
+please report its problems here, not to them. The ships, the galaxy and much else you see come from the *Remake* mod and its team,
+from your own copy.
 
 ## For developers
 
