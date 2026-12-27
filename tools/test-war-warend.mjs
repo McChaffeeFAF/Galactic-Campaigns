@@ -48,6 +48,31 @@ tend();
 assert.deepEqual(said, ['name true', 'republic', 'Empire'], 'each said once');
 assert.equal(ai.ending.won.at, 100);
 
+// decision 372: a war with an end goes to whoever holds the most worlds then, with the table of all
+{
+  const timed = {
+      planets: [...'AAABBC'].map((x, i) => ({ index: i, name: 'p' + i, owner: { A: 'Empire', B: 'RebelAlliance', C: 'Pirates' }[x] })),
+      players: []
+    },
+    told = [],
+    late = { g: timed, time: 50, ending: { endsAt: 60 }, game: { warWon: w => told.push(w), warRepublic() {} } };
+  tendWarEnd(late, { rename() {}, promote() {} });
+  assert.equal(told.length, 0, 'not before its time');
+  late.time = 61;
+  tendWarEnd(late, { rename() {}, promote() {} });
+  tendWarEnd(late, { rename() {}, promote() {} });
+  assert.equal(told.length, 1);
+  assert.deepEqual([told[0].faction, told[0].held, told[0].all, told[0].tied], ['Empire', 3, 6, false]);
+  assert.deepEqual(
+    told[0].table,
+    [
+      ['Empire', 3],
+      ['RebelAlliance', 2]
+    ],
+    'nobody is not in it'
+  );
+}
+
 const data = { text: new Map([['TEXT_R', 'Rebel Alliance']]), faction: () => ({ str: () => 'TEXT_R' }) };
 nameRebels(false, data);
 assert.equal(data.text.get('TEXT_R'), 'Rebel Alliance');

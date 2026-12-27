@@ -12,6 +12,7 @@ import { lighting } from '../../model.js';
 import { Hull, MOST } from './hullcut.js';
 import { HullFires, hotNoise } from './hullfires.js';
 import { vongShip } from './vongshots.js';
+import { shownTurn } from './shownpose.js';
 
 export const SCARS = {
   ship: 12, // on one ship
@@ -23,7 +24,9 @@ export const SCARS = {
   read: 0.6, // ms a frame for reading a hull never seen before
   vents: [0.5, 0.35, 0.2], // under these parts of its health a ship vents from one wound, two, three
   mended: 0.25, // of its health back, and a hard point's wound burns no more
-  fade: 2.5 // seconds in which a scar makes way for a newer one
+  fade: 2.5, // seconds in which a scar makes way for a newer one
+  catch: 1.5, // seconds in which a fire takes hold, or goes out
+  creep: 1.2 // how fast a fire follows its wound where that has moved, a second
 };
 const [SHOT, WOUND] = [0, 1];
 const NEVER = 1e9;
@@ -208,7 +211,7 @@ export class HullScars {
     if (vongShip(u)) r *= 1.5; // (flesh tears wider than plate)
     const o = u.obj,
       s = o.scale.x || 1;
-    _p.set(x, y, z).sub(o.position).applyQuaternion(_q.copy(o.quaternion).invert()).divideScalar(s);
+    _p.set(x, y, z).sub(o.position).applyQuaternion(shownTurn(o, _q).invert()).divideScalar(s);
     this.queue.push({ u, x: _p.x, y: _p.y, z: _p.z, r: r / s, kind, age, part });
   }
 
@@ -226,7 +229,6 @@ export class HullScars {
       let vents = 0;
       while (vents < SCARS.vents.length && share < SCARS.vents[vents]) vents++;
       if (s) {
-        if (vents && !s.vents) s.since = this.time;
         s.vents = vents;
       }
       if (!k.lost) {
@@ -262,7 +264,7 @@ export class HullScars {
         _p.set(0.25 + 0.5 * Math.random(), 0.25 + 0.5 * Math.random(), 0.75)
           .multiply(_size.subVectors(max, min))
           .add(min);
-        Object.assign(_w, _p.multiply(u.obj.scale).applyQuaternion(u.obj.quaternion).add(u.obj.position));
+        Object.assign(_w, _p.multiply(u.obj.scale).applyQuaternion(shownTurn(u.obj, _q)).add(u.obj.position));
       }
       this.ask(u, _w.x, _w.y, _w.z, 1.4 * Math.sqrt(u.visualRadius), SHOT, 90);
     }
@@ -300,13 +302,13 @@ export class HullScars {
       if (s.mesh.visible !== on) s.mesh.visible = on;
       if (on) {
         s.mesh.position.copy(u.obj.position);
-        s.mesh.quaternion.copy(u.obj.quaternion);
+        shownTurn(u.obj, s.mesh.quaternion);
         s.mesh.scale.copy(u.obj.scale);
         const w = u.haze ? u.haze.color.w : 0;
         s.seen = w < -1 ? Math.max(0, 2 + w) : 1;
-        if (s.vents && _seen.intersectsSphere(_ball.set(s.mesh.position, u.visualRadius * 2))) {
-          let vents = s.vents;
-          for (const o of s.scars) if (!o.mended && vents-- > 0) this.vent(s, o, camera);
+        if ((s.vents || s.burns.length) && _seen.intersectsSphere(_ball.set(s.mesh.position, u.visualRadius * 2))) {
+          this.burn(s, dt);
+          for (const b of s.burns) this.vent(s, b, camera);
         }
       }
     }
@@ -321,13 +323,49 @@ export class HullScars {
     }
   }
 
-  /** The worst wounds are kept first in the list. */
-  vent(s, scar, camera) {
+  /**
+   * Which wounds a ship burns from: the worst (kept first in the list) when a fire starts, and that one for as long as it is there. A
+   * wound under fire is cut anew at every hit, a little farther on and larger each time, and two of a size take turns at being the worse:
+   * a fire that went by the list alone would leap about the hull.
+   */
+  burn(s, dt) {
+    const { burns } = s,
+      going = o => o.mended || o.ends !== NEVER || !s.scars.includes(o);
+    for (const b of burns) {
+      while (b.scar.heir) b.scar = b.scar.heir;
+      b.out ||= going(b.scar);
+    }
+    let some = burns.filter(b => !b.out).length;
+    for (let i = burns.length; some > s.vents && i--; )
+      if (!burns[i].out) {
+        burns[i].out = true;
+        some--;
+      }
+    for (const o of s.scars) {
+      if (some >= s.vents) break;
+      if (going(o) || burns.some(b => b.scar === o)) continue;
+      burns.push({ scar: o, x: o.x, y: o.y, z: o.z, nx: o.nx, ny: o.ny, nz: o.nz, r: o.r, own: o.own, heat: 0, out: false });
+      some++;
+    }
+    const near = 1 - Math.exp(-dt * SCARS.creep);
+    for (let i = burns.length; i--; ) {
+      const b = burns[i];
+      b.heat = Math.min(1, b.heat + ((b.out ? -1 : 1) * dt) / SCARS.catch);
+      if (b.heat <= 0 && b.out) {
+        burns.splice(i, 1);
+        continue;
+      }
+      b.heat = Math.max(0, b.heat);
+      for (const k of ['x', 'y', 'z', 'nx', 'ny', 'nz', 'r']) b[k] += (b.scar[k] - b[k]) * near;
+    }
+  }
+
+  vent(s, b, camera) {
     if (!this.fires) {
       this.fires = new HullFires(this.scene);
       this.fires.begin(0, camera);
     }
-    this.fires.vent(s.u.obj, scar, s.seen * Math.min(1, (this.time - s.since) / 2), s.flesh, s.u.visualRadius);
+    this.fires.vent(s.u.obj, b, s.seen * b.heat, s.flesh, s.u.visualRadius);
   }
 
   /** One thing a frame, for about SCARS.read ms: reads on in a hull, finds where a scar lies, or cuts on at one. */
@@ -394,7 +432,7 @@ export class HullScars {
     if (!s) this.ships.set(q.u, (s = this.open(q.u)));
     if (s.flesh) this.flatten(at, n);
     this.makeWay(s);
-    this.add(s, n, {
+    const scar = {
       x: at.x,
       y: at.y,
       z: at.z,
@@ -404,11 +442,13 @@ export class HullScars {
       r,
       kind,
       born,
-      own: Math.random(),
+      own: q.old?.own ?? Math.random(),
       ends: NEVER,
       parts,
       mended: false
-    });
+    };
+    if (q.old) q.old.heir = scar;
+    this.add(s, n, scar);
   }
 
   /** A wound in flesh keeps to the skin it lies in: what stands up from that, a spine beside it, counts as farther from its middle. */
@@ -423,7 +463,7 @@ export class HullScars {
   }
 
   open(u) {
-    const s = { u, flesh: vongShip(u), scars: [], n: 0, room: 0, seen: 1, vents: 0, since: 0, mesh: null },
+    const s = { u, flesh: vongShip(u), scars: [], n: 0, room: 0, seen: 1, vents: 0, burns: [], mesh: null },
       mesh = (s.mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.material)),
       { seen, flesh } = this.material.uniforms;
     mesh.renderOrder = 2.5; // over the lights of the hull, that go out there

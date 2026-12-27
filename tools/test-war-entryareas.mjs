@@ -19,10 +19,11 @@ const dist = (a, b) => Math.hypot(where(a).x - where(b).x, where(a).y - where(b)
 const gap = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 
 const show = areas => areas.map(x => `${x.faction}@${Math.round(x.x)},${Math.round(x.y)} (${x.from})`).join('  ');
+const starts = [],
+  enemyGaps = [];
 // The checks every layout must pass. `teams` as the world's: [{ factionName, players: [{ id, factionName }] }].
 function check(label, areas, { teams, defenderTeam, bounds, station }) {
-  const diag = Math.hypot(bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y),
-    c = { x: (bounds.min.x + bounds.max.x) / 2, y: (bounds.min.y + bounds.max.y) / 2 };
+  const diag = Math.hypot(bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y);
   const factions = E.battleFactions(teams);
   assert.equal(areas.length, factions.length, label + ': one area per faction');
   assert.equal(new Set(areas.map(a => a.faction)).size, areas.length, label + ': each faction once');
@@ -44,22 +45,21 @@ function check(label, areas, { teams, defenderTeam, bounds, station }) {
       dist(def, station) <= E.AREA.byStation * diag + 1,
       `${label}: the defender's area is by its station (${Math.round(dist(def, station))})`
     );
-  // allies adjacent: round the centre, each team's areas are one run
-  const order = [...areas].sort((a, b) => Math.atan2(a.y - c.y, a.x - c.x) - Math.atan2(b.y - c.y, b.x - c.x)).map(a => a.team);
+  // allies adjacent: round the defender, each team's areas are one run
+  const order = areas
+    .filter(a => !a.defender)
+    .sort((a, b) => Math.atan2(a.y - def.y, a.x - def.x) - Math.atan2(b.y - def.y, b.x - def.x))
+    .map(a => a.team);
   const runs = order.filter((t, i) => t !== order[(i + order.length - 1) % order.length]).length || 1;
   assert.equal(runs, new Set(order).size === 1 ? 1 : new Set(order).size, `${label}: allies sit next to each other (${order})`);
-  // and enemies further apart than allies, on the ring
-  const ring = areas.filter(a => !a.defender).map(a => ({ a, th: Math.atan2(a.y - c.y, a.x - c.x) }));
-  let allyMax = 0,
-    enemyMin = Infinity;
-  for (const p of ring)
-    for (const q of ring) {
-      if (p === q) continue;
-      const g = gap(p.th, q.th);
-      if (p.a.team === q.a.team) allyMax = Math.max(allyMax, g);
-      else enemyMin = Math.min(enemyMin, g);
-    }
-  if (allyMax && enemyMin < Infinity) assert(enemyMin > allyMax * 0.99, `${label}: enemies spread further apart than allies`);
+  // decision 325: enemies start about AREA.close from the defender, nearer only where the map is small
+  const enemies = areas.filter(a => a.team !== defenderTeam);
+  if (enemies.length) {
+    const near = Math.min(...enemies.map(a => dist(a, def)));
+    assert(near <= E.AREA.close * 1.15, `${label}: the nearest enemy is close (${Math.round(near)}): ` + show(areas));
+    starts.push(near);
+  }
+  for (const a of areas) for (const b of areas) if (a.team !== b.team) enemyGaps.push([dist(a, b), label, diag]);
   // each faces an enemy area
   for (const a of areas) {
     const foes = areas.filter(b => b.team !== a.team);
@@ -324,6 +324,14 @@ console.log(
   `ok   ${chosen.length} real maps${mod ? ' (mod)' : ''} x ${Object.keys(LAYOUTS).length} layouts: areas from ` +
     [...from].map(([k, v]) => `${k} ${v}`).join(', ')
 );
+
+starts.sort((a, b) => a - b);
+enemyGaps.sort((a, b) => a[0] - b[0]);
+console.log(
+  `ok   enemies start ${Math.round(starts[0])} to ${Math.round(starts.at(-1))} from the defender, half of them within ${Math.round(starts[starts.length >> 1])}; ` +
+    `the closest two enemies ${Math.round(enemyGaps[0][0])} apart (${enemyGaps[0][1]})`
+);
+assert(enemyGaps[0][0] > 6000, 'no two enemies start on top of each other');
 
 // a normal campaign battle on the same maps is unchanged: no areas, the map's entry and defender markers, no draws
 for (const map of chosen.slice(0, 4)) {

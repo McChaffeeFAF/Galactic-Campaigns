@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { openGame } from './megfs.mjs';
+import { serveMods } from './front-rules.mjs';
 
 let gameDir = fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url));
 for (let up = new URL('../../../', import.meta.url); !existsSync(gameDir) && up.pathname.split('/').length > 3; up = new URL('../', up))
@@ -24,6 +25,7 @@ globalThis.fetch = async input => {
   const key = archive.resolve(decodeURIComponent(path.replace(/^asset\//, '').split('?')[0]));
   return key ? new Response(new Uint8Array(archive.read(key))) : new Response(null, { status: 404 });
 };
+serveMods(); // upstream's Battlefront mode ships with the program, not with the game
 const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { loadCampaignData, startingGalaxy } = await import('../public/js/game/galaxy.js');
@@ -113,6 +115,20 @@ try {
   assert(u.pilot && u.pilot.isRemote, 'the commander ship is flown by the remote player on the host');
   console.log('ok   decision 122: the client takes a commander ship, never an AI or enemy ship');
 
+  // ---- upstream's Battlefront mode rules the battle on the host, with the war's changes ----
+  assert(
+    client.setup.modes?.some(m => m.id === 'BATTLEFRONT'),
+    'the pages get the mode with the set-up'
+  );
+  assert(w.forceRules.limit('Fighter', 0) >= 10 && w.controlRules && w.controlScreens, 'the host has the rules of the mode');
+  assert.deepEqual(host.stats().scriptErrors, [], "the mode's script runs without an error");
+  for (const seat of ['Ship_Hangar', 'Boarding']) {
+    assert(!w.controlRules.allows(seat), `${seat} is closed in a war battle`);
+    assert(w.controlRules.netRows().X.includes(seat), `the pages are told that ${seat} is closed`);
+  }
+  assert(!host.game.spaceShooter.offers.byTeam.size, 'no craft is for sale: a commander has the fleet that came');
+  console.log("ok   the host runs the Battlefront mode's script and rules, without landing in ships or boarding");
+
   // ---- inputs up, state down: the client's poses move its ship on the host, and the stream shows it ----
   const x0 = u.x,
     y0 = u.y,
@@ -134,6 +150,35 @@ try {
   console.log(
     `ok   ${p.updatesPerSecond} updates/s, ${(p.bytesPerSecond / 1024).toFixed(1)} KB/s down, host step avg ${s.stepMs.avg} ms (p95 ${s.stepMs.p95})`
   );
+
+  // ---- tactical orders ----
+  // an order from the tactical view reaches the commander's own ships, and nobody else's; retreat stays refused
+  // (40 seconds in, when the fleet's own AI has every ship at work)
+  host.step(1200);
+  {
+    const other = w.units.find(e => !e.dead && e.player === u.player && !e.isFighter && e.isMobile && e !== u) || u,
+      theirs = [byId(ally.wid), byId(foe.wid)].filter(e => e && !e.dead),
+      goal = { x: Math.round(other.x - 2500 * Math.cos(other.heading)), y: Math.round(other.y - 2500 * Math.sin(other.heading)) },
+      near = e => e.order?.kind === 'move' && Math.hypot((e.order.x ?? 1e9) - goal.x, (e.order.y ?? 1e9) - goal.y) < 600;
+    assert.equal(theirs.length, 2, 'an allied and an enemy ship are there to be told');
+    // the side's AI has just sent it at an enemy: the director lets nothing but the player's own order change that
+    const prey = w.units.find(e => !e.dead && !e.isFighter && e.player.team !== other.player.team && e.player.id >= 0);
+    other.setOrder({ kind: 'attack', target: prey });
+    other.orderAt = w.time;
+    client.send({ k: 'ss-cmd', cmd: { c: 'move', u: [other.id, ...theirs.map(e => e.id)], ...goal } });
+    client.send({ k: 'ss-cmd', cmd: { c: 'cheat', name: 'win' } });
+    client.send({ k: 'ss-cmd', cmd: { c: 'retreat' } });
+    await client.until(() => near(other), 5000);
+    assert(near(other), "the commander's ship has its order");
+    assert(!theirs.some(near), 'no other ship took it');
+    // and the fleet's own AI leaves the ship to it
+    const h0 = other.heading;
+    host.step(300);
+    assert(near(other), 'ten seconds later the order still holds');
+    assert(Math.abs(other.heading - h0) > 0.05, 'and the ship is turning to it');
+    assert(!host.game.retreat?.active && !host.game.over, 'a joined player cannot call the retreat');
+    console.log("ok   a joined player's tactical orders reach their own ships only");
+  }
 
   // ---- the battle's end reaches the page ----
   // The enemy's ships destroyed on the host (and any that jump in), as test-war-battle-control.mjs wins its battle;

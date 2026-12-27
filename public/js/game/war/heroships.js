@@ -13,13 +13,26 @@
 import { db } from '../../gamedata.js';
 import { placeStartingForce } from '../galaxy.js';
 import { arrivalPlanet } from './eraheroes.js';
-import { HERO_SHIPS, heroOf } from './heroshipdata.js';
+import { namedMember } from './herotype.js';
+import { HEAVY_POWER, HERO_BACK, HERO_SHIPS, heroOf } from './heroshipdata.js';
 
 const key = x => String(x || '').toUpperCase();
 const typeOf = u => u.carries || u.type;
 
 /** A hero not met yet is given this long to be placed by Remake's story, which picks their planet. */
 export const FIRST_SECONDS = 30;
+
+/** How long a hero the mod's story brings back is gone (storyplots.js), by the ship; `remake`: the story's own wait. */
+export function heroWait(name, remake, find = n => db.type(n)) {
+  const h = heroOf(name);
+  if (h) return h.back;
+  const type = find(name);
+  if (!type) return remake;
+  const flown = namedMember(type) || type,
+    is = (...names) => names.some(n => flown.categories().has(n));
+  if (is('DREADNOUGHT') || flown.num('AI_Combat_Power', 0) >= HEAVY_POWER) return HERO_BACK.heavy;
+  return is('CAPITAL', 'DESTROYER', 'BATTLECRUISER', 'BATTLESHIP') ? HERO_BACK.warship : HERO_BACK.light;
+}
 
 /** The ship a hero should have now, by name, or null while their era hasn't come. */
 export function shipFor(h, level, prize = false) {

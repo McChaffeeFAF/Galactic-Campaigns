@@ -36,11 +36,12 @@ export const VONG = {
   landing: 2, // swarms at each
   clear: [5, 4, 3], // lanes from an entry world to the nearest capital: as many as can be had
   apart: 2, // lanes between two entry worlds, at least
+  faces: 3, // how near a side's worlds must be for an entry world to face it, and among how many such worlds the roll picks
   arrive: 1.9, // all their ships together
   grows: 0.005, // what each world adds in a minute
   most: 2.8, // and the most they can be
-  tide: 2400, // for this long after they arrive; then what they can be falls, over `ebbs`, to `least`
-  ebbs: 2400,
+  tide: 1800, // for this long after they arrive; then what they can be falls, over `ebbs`, to `least` (decision 314)
+  ebbs: 1800,
   least: 0.3,
   ward: 25, // population grown at a world to hold it, until the tide turns
   wards: 60, // one ship this often
@@ -54,6 +55,7 @@ export const VONG = {
   think: 10
 };
 const V = VONG;
+const SPARED = 'EMPIRE';
 
 /** They are in the galaxy. */
 export const vongLoose = ai => ai?.vong?.came !== undefined && ai.vong.over === undefined;
@@ -91,9 +93,42 @@ export function entryWorlds(g, clear) {
   return real.filter(p => out(p) >= rim && (west(p) || south(p)) && (far.get(p.index) ?? 0) >= clear).map(p => p.index);
 }
 
-/** `entries` of them, near one another but not next door: the first by the roll, the rest nearest to it. */
+/**
+ * One entry world facing each of the factions with the most worlds (decision 383), never the Empire, which the owner spares; one with
+ * nothing near the edge is passed over for the next. Of the few entry worlds with the most of its worlds near, and the largest share
+ * of what is near, the roll picks. The biggest chooses first; who meets the worldship is rolled.
+ */
+function facing(ai) {
+  const g = ai.g,
+    all = entryWorlds(g, V.clear.at(-1)).filter(p => !shroudShuns(ai, p)),
+    roll = n => Math.min(n - 1, Math.floor(ai.roll() * n)),
+    near = new Map(all.map(p => [p, [...lanesFrom(g, [p])].filter(([, far]) => far <= V.faces).map(([q]) => key(g.planets[q].owner))])),
+    holds = who => g.planets.filter(p => usable(p) && key(p.owner) === who).length,
+    powers = g.players.filter(p => g.planets[p.home] && !isVong(p.faction)).map(p => key(p.faction)),
+    most = powers
+      .filter(f => f !== SPARED)
+      .map(f => ({ f, n: holds(f) }))
+      .sort((a, b) => b.n - a.n || (a.f < b.f ? -1 : 1)),
+    picked = [];
+  for (const { f: side } of most) {
+    if (picked.length >= V.entries) break;
+    const count = (p, who) => near.get(p).filter(who).length,
+      best = all
+        .filter(p => count(p, o => o === side) && picked.every(q => (lanesFrom(g, [q]).get(p) ?? 99) >= V.apart))
+        .map(p => ({ p, n: count(p, o => o === side) ** 2 / count(p, o => powers.includes(o)) }))
+        .sort((a, b) => b.n - a.n || a.p - b.p)
+        .slice(0, V.faces);
+    if (best.length) picked.push(best[roll(best.length)].p);
+  }
+  picked.unshift(...picked.splice(roll(picked.length), 1));
+  return picked;
+}
+
+/** `entries` of them: facing those they come for, or, where that can't be, near one another but not next door. */
 export function pickEntries(ai) {
-  const g = ai.g;
+  const g = ai.g,
+    chosen = facing(ai);
+  if (chosen.length >= V.entries) return chosen;
   for (const clear of V.clear) {
     const all = entryWorlds(g, clear).filter(p => !shroudShuns(ai, p));
     if (all.length < V.entries) continue;

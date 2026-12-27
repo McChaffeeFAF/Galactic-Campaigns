@@ -37,6 +37,7 @@ const { commanderPair } = await import('../public/js/game/war/sandboxzones.js');
 const { conflictAt } = await import('../public/js/game/galacticrelation.js');
 const { Commander } = await import('../public/js/game/war/commander.js');
 const { captor } = await import('../public/js/game/war/capture.js');
+const { PendingBattle } = await import('../public/js/game/galacticpending.js');
 const { COMMANDER_SEAT } = await import('../public/js/game/war/battlecontrol.js');
 const { placeCampaignBattle, battleResult } = await import('../public/js/game/campaignbattle.js');
 const { campaignCheck } = await import('../public/js/game/spacecampaign.js');
@@ -222,6 +223,33 @@ const threeWay = () => {
   );
 }
 {
+  // the results window reads a three-sided battle like any other, whoever of the principals asks, and when a third side wins
+  for (const strong of [EMP, REB, UW]) {
+    const n = f => (f === strong ? 12 : 1);
+    g.fleets = [
+      fleet(EMP, Array(n(EMP)).fill(SD)),
+      fleet(REB, Array(n(REB)).fill(MC)),
+      fleet(UW, Array(n(UW)).fill(MOD ? T('Kedalbe_Battleship') : UW1))
+    ];
+    const before = new Map(g.fleets.map(f => [f.owner, f.units.slice()])),
+      gone = f => before.get(f).filter(u => u.dead).length,
+      battles = new GalacticBattles(stand);
+    battles.retreat = () => {};
+    const outcome = battles.resolveFor({ p: pl.index, attacker: REB, defender: EMP, mode: 'space' });
+    assert.equal(outcome.row.winnerFaction, strong);
+    assert.equal([REB, EMP][outcome.result.winner], strong === UW ? undefined : strong, 'the winner, if it is a principal');
+    for (const [me, others] of [
+      [EMP, [REB, UW]],
+      [REB, [EMP, UW]]
+    ]) {
+      const { mine, theirs } = PendingBattle.prototype.losses.call({}, outcome, REB, EMP, me);
+      assert.equal(mine.length, gone(me), 'my losses');
+      assert.equal(theirs.length, gone(others[0]) + gone(others[1]), 'and those of everybody I fought');
+    }
+  }
+  console.log('ok   the results window reads a three-sided battle');
+}
+{
   // two-sided war battles are unchanged: no teams on the row, the engine's own resolve
   g.fleets = [fleet(EMP, [SD, VD]), fleet(REB, [MC, NEB])];
   const battles = new GalacticBattles(stand);
@@ -282,6 +310,45 @@ const threeWay = () => {
   assert.equal(resolved.length, 1, 'resolved once when the timer runs out');
   console.log('ok   one zone per planet holds all sides');
 }
+
+// ---- a commander is asked once for one battle ---------------------------------------------------------------------
+// The engine has each pair of enemies in orbit fight its own battle, so it asks again for the pairs left over. A war battle has
+// everyone in it already (GalacticBattles.awaitOthers).
+for (const war of [true, false]) {
+  relations([
+    [EMP, REB, 1],
+    [EMP, UW, 1],
+    [REB, UW, 1]
+  ]);
+  g.warNoGround = war;
+  g.fleets = [fleet(EMP, [SD]), fleet(REB, [MC]), fleet(UW, [UW1])];
+  const asked = [],
+    game = {
+      ...stand,
+      busy: false,
+      isHuman: f => f === EMP,
+      pendingBattle: { begin: b => (asked.push([b.attacker, b.defender].sort().join()), (game.busy = true)) }
+    },
+    battles = new GalacticBattles(game);
+  game.battles = battles;
+  battles.space = () => null;
+  battles.arrive(g.fleets[2], pl.index);
+  battles.update();
+  assert.equal(asked.length, 1, 'asked for the battle');
+  battles.update();
+  assert.equal(asked.length, 1, 'not while it is on');
+  // it is over, and somebody hostile is still there
+  game.busy = false;
+  battles.update();
+  assert.equal(asked.length, war ? 1 : 2, war ? 'a war battle had them all' : 'elsewhere the next pair has its turn');
+  if (!war) continue;
+  // whoever arrives later is a new battle
+  battles.arrive(g.fleets[1], pl.index);
+  battles.update();
+  assert.equal(asked.length, 2, 'a new arrival is asked for');
+}
+g.warNoGround = true;
+console.log('ok   one prompt for one war battle');
 
 // ---- a tactical battle of three factions --------------------------------------------------------------------------
 relations([

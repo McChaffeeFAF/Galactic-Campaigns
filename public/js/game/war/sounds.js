@@ -23,7 +23,7 @@ export function commanderPlanets(game) {
  */
 export function warSoundAllowed(game, ev = {}) {
   if (!game?.galaxy?.warSandbox) return true;
-  if ('lane' in ev) return ev.lane === COMMANDER_LANE;
+  if ('lane' in ev) return ev.lane === (game.commander?.lane ?? COMMANDER_LANE);
   if (Number.isInteger(ev.planet)) return commanderPlanets(game).has(ev.planet);
   return false;
 }

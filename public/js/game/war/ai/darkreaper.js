@@ -70,6 +70,7 @@ export function createDarkReaper(
     if (ship(side) || ordered(side)) return held;
     if (side.saving) return held + (s.saved || 0);
     const cost = priceOf(g, site.index, side.faction, t);
+    Object.assign(s, { cost, site: site.name }); // (gifts.js)
     if (s.since === undefined) {
       s.since = ai.time;
       log(side, { event: 'superweapon-saving', site: site.name, cost });

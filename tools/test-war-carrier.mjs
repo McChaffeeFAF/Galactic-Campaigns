@@ -39,7 +39,10 @@ const model = parseALO(read("Models", file));
 const mesh = (n) => model.meshes.find((m) => m.name === n);
 const count = (n) =>
   mesh(n).subs.reduce((sum, s) => sum + s.geometry.nPrims, 0);
-const drawn = [count("Hull"), count("Lights")];
+const guns = model.meshes
+  .filter((m) => /^(Turret|Barrels)$/.test(m.name))
+  .reduce((sum, m) => sum + m.subs[0].geometry.nPrims, 0);
+const drawn = [count("Hull") + guns, count("Lights")];
 assert.ok(drawn[0] > 5000 && drawn[0] + drawn[1] < 25000, `${drawn} triangles`);
 assert.ok(
   mesh("Collision").hidden &&
@@ -99,8 +102,11 @@ for (const n of wanted) {
   const b = bones.get(n.toUpperCase());
   assert.ok(b, `${n}: no such bone`);
   const at = [3, 7, 11].map((i) => b.matrix[i]);
+  // (where a gun turns, that is its barrels' end, which is no part of the hull: gunturrets.js)
+  const gun = bones.get(n.toUpperCase() + "@0"),
+    past = gun ? 14 : 3;
   assert.ok(
-    at.every((v, i) => v > min[i] - 3 && v < max[i] + 3),
+    at.every((v, i) => v > min[i] - past && v < max[i] + past),
     `${n} at ${at} is on the ship`,
   );
 }

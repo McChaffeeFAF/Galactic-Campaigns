@@ -7,6 +7,7 @@
 // Each piece also gets one mesh of its own for shipdeath.js's shader: the plating near the break again (to be burnt and to
 // glow), the torn decks that fill the opening, and girders that stick out of it.
 import * as THREE from 'three';
+import { ofGun } from './gunturrets.js';
 
 const BINS = 48;
 const CHUNK = 30000; // vertices a mesh: small enough that sending one to the graphics card isn't felt
@@ -37,6 +38,7 @@ export function hullParts(obj, hardpoints = null) {
   const out = [],
     times = new Map(),
     turrets = new Set((hardpoints || []).map(hp => hp.part).filter(Boolean));
+  let gunSkin = null; // the guns in her own model (gunturrets.js) have one skin: known as one, they are cut into one mesh
   const walk = (o, own, lost, loose, name) => {
     if (LEFT_OUT.test(o.name || '') || o.userData.hiddenByDefault) return;
     if (own && !o.visible) lost = true;
@@ -46,7 +48,8 @@ export function hullParts(obj, hardpoints = null) {
     if (o.isMesh && o.geometry?.index && m && !m.transparent && !m.userData?.additive && !m.userData?.alpha && m.uniforms) {
       const n = times.get(name) || 0;
       times.set(name, n + 1);
-      out.push({ mesh: o, geometry: o.geometry, material: m, key: name + '/' + n, lost, loose });
+      const material = ofGun(o) ? (gunSkin ||= m) : m;
+      out.push({ mesh: o, geometry: o.geometry, material, key: name + '/' + n, lost, loose });
     }
     for (const c of o.children) walk(c, true, lost, loose, name);
   };

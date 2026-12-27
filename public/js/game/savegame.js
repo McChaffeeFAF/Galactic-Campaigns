@@ -3,7 +3,8 @@ import { matchesSnapshot } from './matchdata.js';
 import { db } from '../gamedata.js';
 import { buildListFor, spaceHealthMultiplier } from './sim.js';
 import { useAbility, refreshMods } from './abilities.js';
-import { saveShot, loadShot } from './war/shotsave.js'; // Galactic War fork
+import { loadHold } from './war/scout.js'; // Galactic War fork
+import { saveShot, loadShot, saveShells, loadShells } from './war/shotsave.js'; // Galactic War fork
 import { applyWarCommander, officerState } from './war/commanderbattle.js'; // Galactic War fork
 import { BUILD } from '../build.js';
 import { expansion } from '../edition.js';
@@ -12,6 +13,10 @@ import { snapshotGalaxy } from './galaxy.js';
 import { trySaveBattleScripts, scriptFlags, applyScriptFlags } from './tacticalsave.js';
 import { SpecialWeapon } from './superweapon.js';
 import { isPlainObject } from './plainobject.js';
+import { restoreWrecks, savedWrecks } from './wrecks.js';
+import { restoreCaptured } from './shipcontrol.js';
+import { keptField, setRank } from './shiprecords.js';
+import { unitNameField } from './unitnames.js';
 
 export const SAVE_VERSION = 2;
 export const MODES = ['space', 'land', 'galactic'];
@@ -84,6 +89,22 @@ export function campaignSetup(game) {
   return out;
 }
 
+// The setup a saved conquest battle starts again with. The battle turns the names of its units into types, so it gets
+// lists of its own: the save still goes to the battle thread as it was written.
+export function campaignRestart(save) {
+  const { setup } = save.campaign,
+    { campaign } = setup;
+  if (!campaign?.attacker || !campaign.defender) return { ...setup, restore: save };
+  const own = side => ({ ...side, units: side.units?.map(unit => ({ ...unit })) });
+  return { ...setup, campaign: { ...campaign, attacker: own(campaign.attacker), defender: own(campaign.defender) }, restore: save };
+}
+
+// Conquest battles saved a second time once had whole types in place of the names of their units.
+function nameUnits(campaign) {
+  for (const side of [campaign?.attacker, campaign?.defender])
+    for (const unit of side?.units || []) if (typeof unit.type?.name === 'string') unit.type = unit.type.name;
+}
+
 function spaceCampaign(game, ref) {
   const book = game.campaignBook,
     gone = e => ({ dead: true, retreated: !!e.retreated });
@@ -98,12 +119,18 @@ function spaceCampaign(game, ref) {
         type: u.type.name,
         team: u.team,
         ...(u.pid !== undefined ? { pid: u.pid } : {}), // Galactic War fork: which reserve of a war side (war/battlecontrol.js)
-        ...(u.companyType ? { companyType: u.companyType.name || u.companyType } : {})
+        ...(u.companyType ? { companyType: u.companyType.name || u.companyType } : {}),
+        ...keptField(u),
+        ...(game.world.battleRules?.chooseReinforcements ? unitNameField(u) : {}),
+        ...(u.arrived ? { arrived: u.arrived } : {})
       })),
       absent: book.absent.slice(),
       station: book.station ? (!book.station.dead && ref(book.station)) || gone(book.station) : null,
       orbital: [...(book.orbital || [])].map(([gid, e]) => [gid, e && ((!e.dead && ref(e)) || gone(e))]),
-      called: [...(book.called || new Map())].map(([team, list]) => [team, list.map(e => (!e.dead && ref(e)) || gone(e))])
+      called: [...(book.called || new Map())].map(([team, list]) => [
+        team,
+        list.map(e => (!e.dead && ref(e)) || { ...gone(e), type: e.type?.name, pid: e.player?.id })
+      ])
     }
   };
 }
@@ -120,7 +147,10 @@ export function restoreSpaceCampaign(game, save, refs) {
   book.absent = c.book.absent.slice();
   book.station = c.book.station ? get(c.book.station) : null;
   book.orbital = new Map((c.book.orbital || []).map(([gid, r]) => [gid, r && get(r)]));
-  book.called = new Map(c.book.called.map(([team, list]) => [+team, list.map(get)]));
+  // battleResult pairs called reinforcements with the fleet by type, also those that have left the battle.
+  // Galactic War fork: and by player (pid), as each player of a war side has a reserve of its own.
+  const called = r => (typeof r === 'string' ? get(r) : { ...get(r), type: db.type(r?.type), player: game.world?.players?.find(p => p.id === r?.pid) });
+  book.called = new Map(c.book.called.map(([team, list]) => [+team, list.map(called)]));
   if (game.tacticalCampaign && c.destroyedBy) game.tacticalCampaign.destroyedBy = c.destroyedBy;
   book.officer = c.officer || null; // Galactic War fork: read by applyWarCommander, here or on the battle thread
   if (game.world.warCommander) applyWarCommander(game.world, game.setup.campaign, book);
@@ -174,6 +204,8 @@ function spaceSnapshot(game, name) {
       y = u.hyper ? u.hyper.ty : u.y;
     const o = { x: r1(x), y: r1(y), z: r1(u.z), h: +u.heading.toFixed(3), hu: r1(u.health), sh: r1(u.shield) };
     if (u.hardpoints.length) o.hps = u.hardpoints.map(h => (h.alive ? r1(h.health) : -1));
+    if (u.earned !== null) o.rank = [u.shipRank, u.earned];
+    if (u.shieldSides) o.shs = u.shieldSides.left.map(r1);
     if (u.energy) o.en = [r1(u.energy.value), +u.energy.tick.toFixed(3)];
     const fl = scriptFlags(u);
     if (fl) o.fl = fl;
@@ -211,6 +243,7 @@ function spaceSnapshot(game, name) {
     if (u.limbo) o.limbo = 1;
     if (u.noOpportunity) o.nof = 1;
     if (u.flagship) o.flag = 1;
+    if (u.warScout) o.warScout = 1; // Galactic War fork
     const riders = w.flagshipRiders?.get(u);
     if (riders?.length) o.riders = riders.map(t => t.name);
     const carry = w.carriedBy ? w.carriedBy(u) : [];
@@ -301,12 +334,12 @@ function spaceSnapshot(game, name) {
       popCap: setup.popCap,
       fog: setup.fog,
       battleEra: setup.battleEra,
-      carrierFighters: game.sandbox ? w.carrierFighters : setup.carrierFighters,
+      carrierFighters: game.editor ? w.carrierFighters : setup.carrierFighters,
       ...(setup.spectate ? { spectate: true } : {}),
       teamFactions: setup.teamFactions.slice(),
       players,
-      // a sandbox battle loads as a sandbox again
-      ...(game.sandbox ? game.sandbox.setupForSave(players) : {})
+      ...(setup.modes ? { modes: setup.modes } : {}),
+      ...(game.editor ? game.editor.setupForSave(players) : {})
     },
     mode: 'space',
     summary: {
@@ -319,7 +352,9 @@ function spaceSnapshot(game, name) {
     battle: {
       kind: 'space',
       time: r1(w.time),
+      wrecks: savedWrecks(w),
       environment: game.map.activeEnvironment,
+      ...(w.sharedStarts ? { sharedStarts: true } : {}),
       speed: game.speed,
       camera: { x: r1(R.rig.x), y: r1(R.rig.y), dist: r1(R.rig.dist), yaw: +R.rig.yaw.toFixed(3), pitch: +R.rig.pitch.toFixed(3) },
       teams: w.teams.map(t => ({ upgrades: [...t.upgrades], defeated: !!t.defeated })),
@@ -327,10 +362,12 @@ function spaceSnapshot(game, name) {
         credits: Math.round(p.credits),
         stats: { ...p.stats },
         reinforcements: p.reinforcements.map(t => t.name),
-        ...(p.manualSpan ? { manual: [p.manualStart, p.manualSpan] } : {})
+        ...(p.manualSpan ? { manual: [p.manualStart, p.manualSpan] } : {}),
+        ...(p.warHold ? { warHold: p.warHold } : {}) // Galactic War fork (war/scout.js)
       })),
       entities: ents.map(e => (e.isSquad ? squad(e) : unit(e))),
-      ...(game.sandbox ? { sandbox: game.sandbox.saveState(ref) } : {}),
+      ...saveShells(w, ref), // Galactic War fork (war/shotsave.js)
+      ...(game.editor ? { editor: game.editor.saveState(ref) } : {}),
       ...(w.carried && w.carried.length
         ? { carried: w.carried.map(c => ({ p: c.owner.id, type: c.type.name, company: c.company.name })) }
         : {}),
@@ -437,7 +474,18 @@ export function upgrade(s) {
     s.summary = { mode: 'space', ...(s.summary || {}) };
     s.version = 2;
   }
+  nameUnits(s.campaign?.setup?.campaign);
   return s;
+}
+
+// Saves of Sandbox battles from before it was a mod: the same battle, with the mode and the editor's state under their
+// names of today.
+export function withEditorState(save) {
+  const teams = save?.setup?.sandbox;
+  if (!teams || save.setup.emptyBattle) return save;
+  const { sandbox: _, ...setup } = save.setup,
+    { sandbox: editor, ...battle } = save.battle || {};
+  return { ...save, setup: { ...setup, emptyBattle: teams, modes: [{ id: 'SANDBOX', settings: {}, edits: true }] }, battle: { ...battle, editor } };
 }
 
 export function validate(s) {
@@ -486,7 +534,8 @@ export function restore(game, save) {
   w.units = w.units.filter(u => !u.dead);
   w.unitGridN = Infinity;
   w.squads = [];
-  for (const t of w.teams) t.station = null;
+  // a station that stands on the map itself is still there; the others come with the save
+  for (const t of w.teams) if (t.station?.mapIndex === undefined) t.station = null;
 
   const refs = new Map();
   const byMap = new Map();
@@ -514,6 +563,11 @@ export function restore(game, save) {
     if (o.hu !== undefined) u.health = Math.max(1, Math.min(u.maxHealth, o.hu));
     else if (legacy) u.health = Math.max(1, Math.min(u.maxHealth, u.hpDriven ? u.maxHealth * u.hardpointShare() : o.hp * k));
     if (o.sh !== undefined) u.shield = Math.max(0, Math.min(u.maxShield, o.sh));
+    if (o.rank && u.world.battleRules?.ranks?.levels[o.rank[0]]) {
+      u.earned = o.rank[1];
+      if (o.rank[0] > 0) setRank(u.world, u, o.rank[0]);
+    }
+    if (o.shs?.length === 4 && u.shieldSides) u.shieldSides.left = o.shs.map((left, side) => Math.max(0, Math.min(u.shieldSides.most[side], left)));
     if (o.en && u.energy) {
       u.energy.value = Math.max(0, Math.min(u.energy.cap, o.en[0]));
       u.energy.tick = o.en[1] || 0;
@@ -533,6 +587,7 @@ export function restore(game, save) {
     if (o.dead) {
       w.removeUnit(u);
       w.mapGone?.add(+idx);
+      for (const t of w.teams) if (t.station === u) t.station = w.nextStation(t, u);
       continue;
     }
     if (o.p !== undefined && P(o.p) && u.player !== P(o.p)) {
@@ -575,6 +630,7 @@ export function restore(game, save) {
     }
     if (o.carry) w.carry?.(o.carry, p, e);
     if (o.flag) e.flagship = true;
+    if (o.warScout) e.warScout = true; // Galactic War fork
     if (o.riders?.length) (w.flagshipRiders ||= new Map()).set(e, o.riders.map(n => db.type(n)).filter(Boolean));
     if (e.isSquad && o.m !== undefined) {
       // a squadron the map placed keeps its place, so the mission's Find_Hint still finds it
@@ -603,7 +659,8 @@ export function restore(game, save) {
       place(e, o);
       damage(e, o);
       if (o.station) p.team.station = e;
-      if (o.first) p.team.firstStation = e;
+      // older saves of campaign battles have it on the planet's station too, where it does not belong
+      if (o.first && !w.campaign) p.team.firstStation = e;
       if (o.con) e.construction = { left: o.con.left, total: o.con.total, result: db.type(o.con.result) || null };
       if (o.gar) e.startingPlaced = true;
       if (o.fighterStartsPending) e.fighterStartsPending = true;
@@ -737,6 +794,7 @@ export function restore(game, save) {
     p.reinforcements = (ps.reinforcements || []).map(n => db.type(n)).filter(Boolean);
     if (Array.isArray(ps.manual)) [p.manualStart, p.manualSpan] = ps.manual;
     if (!p.human) p.aiPool = p.reinforcements.map(type => ({ type, owner: null }));
+    loadHold(p, ps.warHold); // Galactic War fork (war/scout.js)
   });
   if (Array.isArray(snap.storyBlips)) {
     w.storyBlips = new Map();
@@ -747,6 +805,7 @@ export function restore(game, save) {
     }
   }
   restoreTacticalSuperweapons(w, snap.superweapons, get);
+  loadShells(w, snap.warShells, get); // Galactic War fork (war/shotsave.js)
   if (Array.isArray(snap.specialWeapons))
     w.specialWeapons = snap.specialWeapons.flatMap(o => {
       const t = db.type(o.type),
@@ -764,6 +823,8 @@ export function restore(game, save) {
       return [sw];
     });
   w.time = snap.time || 0;
+  restoreWrecks(w, snap.wrecks);
+  restoreCaptured(w);
   w.recountPop();
   w.updateVisibility();
   return { refs, missing: [...new Set(missing)] };

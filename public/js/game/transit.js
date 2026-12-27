@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { leaveTo } from '../leaveguard.js';
 
 const DB = 'swr-transit',
@@ -77,7 +78,20 @@ export function loadSaved(id) {
   leaveTo(location.pathname);
 }
 
+// The next battle of players who stay together: their connection goes on with it.
+export function startTogether(session, setup, link) {
+  if (!inPlace?.together) return;
+  session.relaunching = true;
+  inPlace.together({ ...carried(setup), shooterNet: link });
+}
+
 export function toMainMenu() {
+  // Galactic War fork: out of a hosted war's battle, back to its map (war/seatbattle.js)
+  let war = null;
+  try {
+    war = window.parent !== window && window.parent.game?.warLink;
+  } catch {} // (another site's frame)
+  if (war) return war.battle.returned();
   if (canInPlace()) {
     inPlace.menu();
     return;

@@ -2,7 +2,7 @@
 // test-war-arrivals.mjs): the game's data, a planet's space map spread out for the war, a team per side and
 // placeCampaignBattle, without the galaxy. EaW Remake with --mod <path> or SWR_TEST_MOD, else vanilla. Headless.
 import { fileURLToPath } from 'node:url';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { openGame } from './megfs.mjs';
 
 let gameDir = fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url));
@@ -13,6 +13,7 @@ export const MOD = (modArg > 0 && process.argv[modArg + 1]) || process.env.SWR_T
 const archive = openGame(gameDir, MOD ? [MOD] : []);
 globalThis.fetch = async input => {
   const path = String(input);
+  if (path.startsWith('file:')) return new Response(readFileSync(fileURLToPath(path.split('?')[0]))); // our own ships' files
   if (path.startsWith('api/find?q=')) {
     const re = new RegExp(decodeURIComponent(path.slice(11)), 'i');
     return Response.json([...archive.index.keys()].filter(n => re.test(n)));

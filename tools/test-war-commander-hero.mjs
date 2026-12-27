@@ -68,6 +68,20 @@ const T = n => {
     const s = K.moduleSlots(t);
     assert(s >= 2 && s <= 4, `${t.name} gets 2 to 4 slots`);
   }
+  assert(!JSON.stringify(FLAGSHIPS).includes('Rebel_One'), 'the one Rebel One is no flagship to pick (decision 300)');
+  // decision 298: a side offers only ships of its own, and the Empire none of the Separatists', Mandalorians' or Hapans'
+  // (the mod's name for the side, or the war's: the captured yards' ships get theirs as a war starts)
+  const sides = { EMPIRE: ['EMPIRE'], REBELALLIANCE: ['REBELALLIANCE', 'REBEL'], CRIMINALUNDERWORLD: ['CRIMINALUNDERWORLD', 'UNDERWORLD'] };
+  for (const [side, list] of Object.entries(FLAGSHIPS))
+    for (const t of list
+      .flatMap(([, n]) => n)
+      .map(n => db.type(n))
+      .filter(Boolean))
+      assert(
+        t.list('Affiliation').some(a => sides[side].includes(a.toUpperCase())),
+        `${t.name} is a ship of ${side}`
+      );
+  assert(!/Recusant|Providence|Kandosii|Kyramud|Battledragon/.test(JSON.stringify(FLAGSHIPS.EMPIRE)), 'the Empire flies its own ships');
   assert.equal(K.moduleSlots({ num: () => 12 }), 2);
   assert.equal(K.moduleSlots({ num: () => 18 }), 3);
   assert.equal(K.moduleSlots({ num: () => 25 }), 4);
@@ -283,6 +297,80 @@ const s = C.state;
   console.log('ok   the flagship swap: price difference, old ship out, hero and modules move; closed away from a yard');
 }
 
+// ---- selling a ship: half its price to the commander, not to the faction (decision 330) ------------------------------
+{
+  const f = C.fleet(),
+    ship = C.flagshipRecord().type,
+    extra = { type: ship, owner: f.owner },
+    allied = { type: ship, owner: f.owner };
+  f.units.push(extra, allied);
+  stampIds(g);
+  s.nids = [...s.nids, extra.nid]; // (the other one is the computer's)
+  const purse = C.player(),
+    treasury = purse.credits,
+    [had, room] = [s.credits, C.population()];
+  assert(!C.sell(allied) && f.units.includes(allied), "the computer's ship is not the player's to sell");
+  assert(!C.sell(C.flagshipRecord()), 'nor the flagship');
+  {
+    const her = C.state.flagshipNid;
+    C.state.nids = C.state.nids.filter(n => n !== her);
+    assert.match(C.saleBlock(extra), /flagship is lost/, 'not the last ships of a fleet without its flagship');
+    C.state.nids = [her, ...C.state.nids];
+    C.state.cheap = { [extra.nid]: 7 };
+    assert.equal(C.salePrice(extra), 7, 'never more than half of what was paid');
+    delete C.state.cheap;
+  }
+  f.leg = { a: f.planet, b: f.planet };
+  assert.match(C.saleBlock(extra), /transit/);
+  f.leg = null;
+  const zones = game.warZones;
+  game.warZones = { at: p => (p === f.planet ? {} : null) };
+  assert.match(C.saleBlock(extra), /battle/);
+  game.warZones = zones;
+  assert(C.sell(extra), 'their own ship goes');
+  assert.equal(s.credits - had, Math.trunc(ship.num('Build_Cost_Credits', 0) / 2), 'half the price, to the commander');
+  assert.equal(purse.credits, treasury, 'nothing to the faction');
+  assert.equal(room - C.population(), ship.num('Population_Value', 0), 'and its population is free');
+  assert(!f.units.includes(extra) && !s.nids.includes(extra.nid));
+  assert(!C.sell(extra), 'once');
+  f.units.splice(f.units.indexOf(allied), 1);
+  console.log("ok   selling: the commander's own ships only, for half the price, into their own credits");
+}
+
+// ---- fleet refits: credits into every ship, grade by grade (decision 331) ------------------------------------------------
+{
+  const had = s.credits;
+  s.credits = K.REFIT_COSTS[0] - 1;
+  assert.match(C.refitBlock('guns'), /credits/);
+  assert(!C.refit('guns'));
+  assert(!C.refit('constructor') && !C.refit('nonsense'));
+  s.credits = K.REFIT_COSTS.reduce((a, b) => a + b);
+  assert.equal(K.refitEffects(s), null, 'none yet');
+  for (let i = 0; i < K.REFIT_COSTS.length; i++) assert(C.refit('guns'), 'grade ' + (i + 1));
+  assert.equal(s.credits, 0);
+  assert(!C.refit('guns') && K.refitCost(s, 'guns') === null, 'and no further');
+  assert(Math.abs(K.refitEffects(s).guns - 0.15) < 1e-9 && K.refitEffects(s).armour === 0);
+  const f = C.fleet(),
+    keep = f.planet;
+  s.credits = 1e6;
+  f.leg = { a: keep, b: keep };
+  assert.match(C.refitBlock('armour'), /transit/);
+  f.leg = null;
+  {
+    const wc = { pid: 1, refits: { armour: 0.15, shields: 0.06, guns: 0.09 } },
+      w = { warOfficers: [wc] },
+      ship = (id, shield) => ({ player: { id, team: { id } }, shield }),
+      hit = (target, attacker) => Math.round(warHitFactor(w, target, attacker, null, 100) * 1000) / 1000;
+    assert.equal(hit(ship(2, 0), ship(1, 0)), 1.09, 'their guns');
+    assert.equal(hit(ship(1, 0), ship(2, 0)), 0.85, 'their hulls');
+    assert.equal(hit(ship(1, 5), ship(2, 0)), 0.94, 'their shields');
+    assert.equal(hit(ship(2, 5), ship(3, 0)), 1, 'nobody else');
+  }
+  s.refits = {};
+  s.credits = had;
+  console.log('ok   fleet refits: five grades, at a yard, from the commander’s own credits');
+}
+
 // ---- 4, 5, 6 on the galaxy: modules, perks, aura -------------------------------------------------------------------
 {
   if (!C.yardReason()) {
@@ -469,7 +557,7 @@ let skillFight;
       plain.players.find(p => p.id === plain.warCommander.pid),
       { c: 'warSkill', slot: 0 }
     ).why,
-    'No such ability'
+    'No such ability. What you learn during a battle counts from your next one.'
   );
   near(ship.bonus.damage - was.bonus.damage, 0.08, '8% more damage, on top of the modules');
   near(ship.maxRange / was.maxRange, (was.bonus.range + 0.09) / was.bonus.range, '9% more range, on top of the modules');
@@ -509,7 +597,7 @@ let skillFight;
       x.players.find(p => p.id !== me.id),
       { c: 'warSkill', slot: 0 }
     ).why,
-    'No such ability',
+    'No such ability. What you learn during a battle counts from your next one.',
     "only the officer's own"
   );
   const delay = ship.mods.weaponDelay,

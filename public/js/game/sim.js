@@ -1,22 +1,40 @@
 // Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
+import { stepScriptedShips } from './shipcontrol.js';
 import { battleEra, spaceLoadout } from './battleera.js';
+import { placeAddedBones } from './addedbones.js';
 import { revealApplies } from './fogreveal.js';
+import { absorb, recharge, sharesOf, strengthen } from './shieldsides.js';
+import { leaveWreck, stepWrecks, stopShot, wreckBlocks, wreckStrike } from './wrecks.js';
+import { groundInFront, isBehindGround } from './groundhits.js';
+import { flyIn, flyStep } from './groundarrival.js';
+import { credit, noteHit } from './shiprecords.js';
 import { ScanAhead } from './scanjobs.js';
 import { topUpSpaceCredits, battlePopulationLifted, liftSpacePopulationCaps } from './cheats.js';
-import { warFielded } from './war/battlecontrol.js'; // Galactic War fork
 import { heroGuard } from './war/herocraft.js'; // Galactic War fork
+import { leftToComputer, swarmCap } from './war/battlecontrol.js'; // Galactic War fork
 import { isWarMap, warArrivalAt } from './war/entryareas.js'; // Galactic War fork
+import { lengthen } from './war/gunrange.js'; // Galactic War fork
 import { reserveArrived } from './war/officertactics.js'; // Galactic War fork
 import { warArrivalBlocked, warSearchAgain } from './war/arrivals.js'; // Galactic War fork
 import { separateShips } from './war/separation.js'; // Galactic War fork
 import { pullShips } from './war/shadowwell.js'; // Galactic War fork
+import { siegeShells } from './war/siegesalvo.js'; // Galactic War fork
+import { keepPace } from './war/pace.js'; // Galactic War fork
 import { warDrift } from './war/drift.js'; // Galactic War fork
 import { passiveHit } from './war/passives.js'; // Galactic War fork
 import { reaperTick } from './war/reaper.js'; // Galactic War fork
 import { warLoops } from './war/warsounds.js'; // Galactic War fork
+import { heldBack } from './war/scout.js'; // Galactic War fork
+import { tellAbilityStates } from './war/abilitystate.js'; // Galactic War fork
 import { warCommanderTick, warHitFactor, officerKill, officerSaved } from './war/commanderbattle.js'; // Galactic War fork
+import { drawnGuns, fitGuns, ofGun } from './war/gunturrets.js'; // Galactic War fork
+import { helmFight, helmed, steerMega } from './war/helm.js'; // Galactic War fork
+import { placePart } from './war/partplace.js'; // Galactic War fork
+import { hullIsTurret, clipOfAnother } from './war/steadyhull.js'; // Galactic War fork
+import { poseMath, POSE, EDGES, coneEdge, insideCone, underCone } from './war/posemath.js'; // Galactic War fork
 import { TacticalMarker } from './tacticalobjects.js';
 import { FighterMoves } from './fightermoves.js';
+import { GroundFlight } from './groundflight.js';
 import { FighterDecisions } from './fighterdecisions.js';
 import { startFlight, playFlight, predictFlight } from './spaceflight.js';
 import { wrapAngle as wrapAngleShared } from './fighterflight.js';
@@ -32,6 +50,9 @@ import { prioritySet, priorityOf, setOf } from './priorities.js';
 import { BountyBook, bountyValue } from './bounty.js';
 import { losingSideBonus } from './losingbonus.js';
 import { getModelData, buildModel, flattenModel, PartGroup } from '../model.js';
+import { flyCourse } from './shipcourse.js';
+import { boltSize, boltSpeed } from './boltspeeds.js';
+import { keepInSight, sightOf, torpedoAtShip } from './missilesights.js';
 import { HitGrid } from './hitgrid.js';
 import { Shot, ShotStore, SHOT_PLAIN, SHOT_GENERAL } from './shots.js';
 import { getALA, animName, AnimState } from '../ala.js';
@@ -85,6 +106,19 @@ export function stationLevel(unit) {
   if (!total || base > total) return base;
   if (gone >= total) return 0;
   return Math.max(0, Math.min(base, base - Math.trunc((gone * base) / total)));
+}
+
+// The station level a computer player goes by: it falls with the lost hard points, and a station that has no
+// smaller station of that level to fall back to counts as none at all.
+export function standingStationLevel(unit) {
+  if (!unit || unit.dead || !(unit.health > 0)) return 0;
+  const level = stationLevel(unit);
+  let type = unit.type;
+  for (const seen = new Set(); type && !seen.has(type); type = db.type(type.str('Prev_Level_Base').trim())) {
+    if (type.num('Base_Level', 0) === level) return level;
+    seen.add(type);
+  }
+  return 0;
 }
 const PROBE_CELL = 1024,
   PROBE_PAD = 80;
@@ -187,6 +221,8 @@ export function craftScaleFor(world, type) {
   const c = sizeClass(type);
   return c === 'FIGHTER' || c === 'BOMBER' ? k : 1;
 }
+// The scale a type is drawn at in this battle: its true size where the mode has those (truesizes.js).
+export const scaleIn = (world, type) => world?.trueSizes?.scaleOf(type) || type.num('Scale_Factor', 1) * craftScaleFor(world, type);
 
 export function sizeClass(type) {
   const cats = type.categories();
@@ -419,7 +455,9 @@ export function modelsForType(type, factions = null, out = new Set(), seen = new
     'Create_Team_Type',
     'Projectile_Types',
     'Tactical_Buildable_Constructed',
-    'Next_Level_Base'
+    'Next_Level_Base',
+    // for mods: what a battle script brings in for units of this type
+    'Script_Spawned_Types'
   ])
     for (const n of type.list(k)) modelsForType(db.type(n), factions, out, seen, later);
   for (let n = 0; n < SPAWN_TIERS; n++)
@@ -487,23 +525,25 @@ const castsShadow = m => {
 // Hardpoints fire from here and are hit here, so a banking ship's guns stay on its hull.
 export function placeOnUnit(unit, forward, left, up, out, heading = unit.heading, origin = unit) {
   const roll = unit.roll || 0,
-    pitch = unit.pitch || 0;
+    pitch = unit.pitch || 0,
+    pose = poseMath(unit); // Galactic War fork: each pose's sines and cosines once (war/posemath.js)
   if (roll) {
-    const cosRoll = Math.cos(roll),
-      sinRoll = Math.sin(roll),
+    const cosRoll = pose.cosRoll,
+      sinRoll = pose.sinRoll,
       leaned = left * cosRoll + up * sinRoll;
     up = up * cosRoll - left * sinRoll;
     left = leaned;
   }
   if (pitch) {
-    const cosPitch = Math.cos(pitch),
-      sinPitch = Math.sin(pitch),
+    const cosPitch = pose.cosPitch,
+      sinPitch = pose.sinPitch,
       tilted = forward * cosPitch - up * sinPitch;
     up = forward * sinPitch + up * cosPitch;
     forward = tilted;
   }
-  const cosine = Math.cos(heading),
-    sine = Math.sin(heading);
+  const own = heading === unit.heading && heading !== 0,
+    cosine = own ? pose.cosHeading : Math.cos(heading),
+    sine = own ? pose.sinHeading : Math.sin(heading);
   out.x = origin.x + cosine * forward - sine * left;
   out.y = origin.y + sine * forward + cosine * left;
   out.z = (origin.z || 0) + up;
@@ -551,14 +591,16 @@ function nextMuzzle(unit, weapon) {
   return muzzles[index] || { x: unit.isFighter ? 8 : 0, y: 0, z: unit.isFighter ? 0 : unit.height * 0.5 };
 }
 
+const MISSILE_FLIES_ON = 1.27; // a missile fired from farther off flies so much farther than that, after a target that gets away
+
 function weaponShotOptions(weapon, muzzle) {
   const category = categoryOf(weapon.proj);
   if (category !== CAT.ROCKET && category !== CAT.MPTL_ROCKET) return { range: weapon.range, damage: weapon.damage };
   // The flight around the hull can be longer than the targeting range.
-  return { rocketMuzzle: muzzle, range: weapon.proj.num('Projectile_Max_Flight_Distance', weapon.range), damage: weapon.damage };
+  return { rocketMuzzle: muzzle, range: Math.max(weapon.range, weapon.proj.num('Projectile_Max_Flight_Distance', weapon.range)), damage: weapon.damage }; // Galactic War fork: never less than its range (war/gunrange.js)
 }
 
-function shotDamage(proj, override) {
+export function shotDamage(proj, override) {
   const d = override > 0 ? override : proj.num('Projectile_Damage', 5);
   if (d !== 0) return d;
   const blast = proj.num('Projectile_Blast_Area_Damage', 0);
@@ -649,6 +691,13 @@ export class Team {
     this.defeated = false;
     this.bit = id >= 0 ? 1 << id : 0;
     this.mapSide = false;
+  }
+
+  // The station a skirmish begins with. One made at a team's marker counts for nothing to the computer players until
+  // it is upgraded; one that stands on the map itself (every map of the first game) counts from the start.
+  beginWith(station, { fromMarker = false } = {}) {
+    this.station = station;
+    this.firstStation = fromMarker ? station : null;
   }
 }
 
@@ -774,6 +823,7 @@ class Hardpoint {
     // a player at a gunner seat of the ship (Battlefront mode): aims this hardpoint while they hold the trigger
     this.gunner = null;
     this.local = { x: 0, y: 0, z: 0 };
+    this.gunLocal = null; // Galactic War fork: where it fires from, when that isn't where it is seen (war/partplace.js)
     this.fireLocal = [];
     this.turretPivot = null;
     this.randomBetweenBones = def.bool('Randomize_Between_Fire_Bones', true);
@@ -785,10 +835,16 @@ class Hardpoint {
     this.smoke = undefined;
     this.rules = undefined;
     this.lookAt = undefined;
+    this[EDGES] = undefined; // Galactic War fork: war/posemath.js
     this.repairers = null;
   }
   worldPos(out) {
     const local = this.local;
+    return placeOnUnit(this.unit, local.x, local.y, local.z, out);
+  }
+  // Galactic War fork: what it reaches is measured from here
+  gunPos(out) {
+    const local = this.gunLocal || this.local;
     return placeOnUnit(this.unit, local.x, local.y, local.z, out);
   }
   // Galactic War fork: a part at 0 HP that the hardpoint rework keeps (war/hardpoints.js); never true when it is off
@@ -864,7 +920,7 @@ export function isFighterFlight(type) {
 }
 
 export class Unit {
-  constructor(world, type, player, x, y, heading, unitEra = null) {
+  constructor(world, type, player, x, y, heading, unitEra = null, asShip = false) {
     this.world = world;
     this.id = nextId++;
     this.type = type;
@@ -882,8 +938,10 @@ export class Unit {
     this.selected = false;
     const beh = type.behaviors();
     this.revealsFiring = beh.has('REVEAL');
-    this.isFighter = beh.has('FIGHTER_LOCOMOTOR');
-    this.isMobile = this.isFighter || beh.has('SIMPLE_SPACE_LOCOMOTOR') || beh.has('STARSHIP_LOCOMOTOR');
+    // (a script can bring in as a ship what a mod flies the way it flies fighters, as some do with corvettes)
+    this.asShip = asShip;
+    this.isFighter = beh.has('FIGHTER_LOCOMOTOR') && !asShip;
+    this.isMobile = this.isFighter || asShip || beh.has('SIMPLE_SPACE_LOCOMOTOR') || beh.has('STARSHIP_LOCOMOTOR');
     this.isPad = isBuildPadType(type, beh);
     this.isStation = type.tag.toLowerCase() === 'starbase';
     if (beh.has('BUZZ_DROIDS')) {
@@ -900,7 +958,7 @@ export class Unit {
     this.rangedTargetZ = type.num('Ranged_Target_Z_Adjust', 0);
     this.targetableUnit = !this.isPad && type.bool('Collidable_By_Projectile_Living', !this.isPad) && type.bool('Is_Valid_Target', true);
     this.sizeClass = sizeClass(type);
-    this.scale = type.num('Scale_Factor', 1) * craftScaleFor(world, type);
+    this.scale = scaleIn(world, type);
     this.armor = type.str('Armor_Type', 'Armor_Default');
     this.shieldArmor = type.str('Shield_Armor_Type', 'Shield_Default');
     const M = spaceSpeedFactor();
@@ -920,6 +978,15 @@ export class Unit {
     this.deceleration = this.baseDeceleration;
     this.maxShield = type.num('Shield_Points', 0);
     this.shield = this.maxShield;
+    // the sides of its shield, for mods that ask for them, and what another page says of them (shieldsides.js)
+    this.shieldSides = null;
+    this.shownSides = null;
+    // rank and experience of a ship that remembers its battles (shiprecords.js); earned is null for one that does not
+    this.shipRank = 0;
+    this.rankFireRate = 1;
+    this.rankShieldRegen = 1;
+    this.earned = null;
+    this.hurtByShips = null;
     this.shieldRate = type.num('Shield_Refresh_Rate', 0) / db.constants.num('ShieldRechargeIntervalInSecs', 3);
     this.shieldDownTimer = 0;
     this.shieldTick = 0;
@@ -980,6 +1047,7 @@ export class Unit {
       energyRegen: 1,
       energyInterval: 1,
       speed: 1,
+      turn: 1,
       damageTaken: 1,
       damageDealt: 1,
       diminish: true
@@ -990,6 +1058,11 @@ export class Unit {
     this.weapon = null;
     this.weapons = null;
     this.weaponIndex = 0;
+    // the numbers a mode gave this craft, and the missile launcher they add (craftfit.js)
+    this.numbers = null;
+    this.launcher = null;
+    this.worth = 0; // points for destroying it, where a script says so
+    this.linked = 1; // bolts its own gun fires together
     this.obj = new THREE.Group();
     this.obj.quaternion._onChange(NO_EULER);
     this.model = null;
@@ -1083,6 +1156,7 @@ export class Unit {
     this.lightFlash = undefined;
     this.warDim = undefined; // Galactic War fork: war/emptyhull.js
     this.warDevoured = undefined;
+    this[POSE] = null; // Galactic War fork: war/posemath.js
     this.spotted = undefined;
     this.spotLine = undefined;
     this.revealSize = undefined;
@@ -1138,6 +1212,8 @@ export class Unit {
     this.baseMaxSpeed = undefined;
     this.scripted = undefined;
     this.scriptHidden = undefined;
+    // seen from its own cockpit by the player in it, so its model is not drawn
+    this.flownInside = false;
     this.cannotDie = undefined;
     this.holdFire = undefined;
     this.invulnerable = undefined;
@@ -1145,7 +1221,19 @@ export class Unit {
     this.scriptNoAI = undefined;
     this.scriptSelectable = undefined;
     this.noGarrison = undefined;
+    this.building = null; // a building on the ground of a battle over land: { of, times, text } (groundbuildings.js)
+    this.scriptOrders = false; // brought in by a mode's script, which alone gives it orders (fleetscript.js)
+    this.scriptCourse = null; // where that script flies it (shipcourse.js)
+    this.departs = null; // the same of a ship that leaves, on a page that only draws the battle (departure.js)
+    this.leastHull = 0; // the share of its hull weapons cannot take
+    this.harm = null; // the shares of its damage that reach ships and craft
+    this.defense = null; // how much of what hits it counts (shipdefense.js)
+    this.strike = null; // its part of the work of a bomber strike
     this.suspended = undefined;
+    this.course = null;
+    this.restricted = null;
+    this.captured = false;
+    this.capturedName = null;
     this.aiPower = undefined;
     this.aiPlan = undefined;
     this.goalTarget = undefined;
@@ -1243,6 +1331,7 @@ export class Unit {
     );
     this.engageRange = this.type.num('Targeting_Max_Attack_Distance', 0) || this.maxRange;
     this.hasWeapons = !!this.weapon || this.hardpoints.some(h => h.isWeapon);
+    lengthen(this, this.world.map); // Galactic War fork (war/gunrange.js)
 
     if (this.model) this.collectProxies();
 
@@ -1315,15 +1404,22 @@ export class Unit {
       w = this.world;
     this.model = buildModel(data, {
       teamColor: this.player && this.player.id >= 0 ? unitTeamColor(w.colorize !== false, this.type, this.player.factionName, this.player.color) : null,
-      ...w.modelOpts
+      ...w.modelOpts,
+      ...(w.ground && !this.isFighter ? { alts: true } : {})
     });
+    placeAddedBones(this.model, t);
     this.obj.add(this.model.root);
+    if (w.trueSizes) this.scale = scaleIn(w, t);
+    const growth = w.trueSizes && !this.isFighter ? w.trueSizes.growthOf(t) : 1;
     const r = this.model.radius * this.scale;
     this.fxReach = Math.max(this.fxReach, this.model.drawRadius * this.scale);
     this.revealSize = r;
     this.height = (this.model.box.max.z - this.model.box.min.z) * this.scale;
-    this.radius = t.num('Custom_Soft_Footprint_Radius', 0) || t.num('Custom_Footprint_Radius', 0) || Math.max(8, r * 0.7);
-    this.hitRadius = Math.max(10, r * 0.55);
+    const footprint = t.num('Custom_Soft_Footprint_Radius', 0) || t.num('Custom_Footprint_Radius', 0);
+    // (a footprint of its own is meant for the usual size, the model has its true one already)
+    this.radius = footprint && growth === 1 ? footprint : Math.max(8, footprint * growth, r * 0.7);
+    const hits = this.isFighter ? w.battleRules?.craftHits : null;
+    this.hitRadius = hits ? Math.max(hits.least, r * hits.share) : Math.max(10, r * 0.55);
     if (!this.isFighter) {
       const b = this.model.box,
         s = this.scale;
@@ -1348,6 +1444,7 @@ export class Unit {
       const m = t.num('Collision_Box_Modifier', 1),
         b = this.model.box;
       this.collBall = m > 1 ? Math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z) * 0.5 * this.scale * m : 0;
+      if (this.isFighter && w.trueSizes) this.collBall = w.trueSizes.craftBall(b, this.scale) || this.collBall;
     }
     this.visualRadius = Math.max(10, r);
     if (this.isMobile && !this.isFighter) {
@@ -1481,7 +1578,8 @@ export class Unit {
         if (!o.isMesh || !o.material || o.material.transparent || !o.material.uniforms || !o.material.uniforms.shadowMap) return;
         for (let q = o; q && q !== this.obj; q = q.parent) if (!q.visible) return;
         if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
-        if (o.geometry.boundingSphere.radius >= min) (this.casters ||= []).push(o);
+        // Galactic War fork: guns that turn cast theirs too, as they did in the hull
+        if (o.geometry.boundingSphere.radius >= min || ofGun(o)) (this.casters ||= []).push(o);
       });
     }
   }
@@ -1495,6 +1593,7 @@ export class Unit {
     this.sizeRings();
     this.selectScale = this.type.num('Select_Box_Scale', this.visualRadius * 2);
     this.sortModelMeshes();
+    this.obj.scale.setScalar(this.scale);
     this.obj.updateMatrix();
     for (const hp of this.hardpoints) {
       hp.fireLocal = [];
@@ -1529,6 +1628,7 @@ export class Unit {
       if (!bone) return;
       const barrel = inst.bone(def.str('Barrel_Bone_Name'));
       const tilt = barrel && barrel !== bone ? barrel : bone;
+      if (!hp && hullIsTurret(this, inst, bone, tilt)) return; // Galactic War fork: the hull stays with its parts
       inst.root.updateMatrixWorld(true);
       const toBone = inst.root
         .getWorldQuaternion(new THREE.Quaternion())
@@ -1559,6 +1659,7 @@ export class Unit {
       const name = hp.def.str('Turret_Bone_Name');
       if (name) turret(hp.model && hp.model.bone(name) ? hp.model : model, hp.def, hp);
     }
+    this.turrets.push(...drawnGuns(this)); // Galactic War fork: guns in the ship's own model (war/gunturrets.js)
     this.modelFile = t.str('Space_Model_Name');
     this.buildAnim = null;
     if (this.underConstruction) {
@@ -1580,6 +1681,7 @@ export class Unit {
   playAnim(kind, { loop = false, random = false, reverses = null, index = 0 } = {}) {
     const a = this.model && getALA(animName(this.modelFile || '', kind, index));
     if (!a) return false;
+    if (clipOfAnother(this, this.model, a)) return false; // Galactic War fork: made for an older model
     let time = random ? Math.random() * a.duration : 0;
     const p = this.anim;
     if (reverses && p && !p.done && p.anim.duration > 0 && p.anim === getALA(animName(this.modelFile || '', reverses)))
@@ -1724,6 +1826,10 @@ export class Unit {
     for (const hp of this.hardpoints) {
       const pivot = hp.turretPivot;
       if (!pivot) continue;
+      if (pivot.turn) {
+        pivot.turn(dt, unitIn); // Galactic War fork: war/gunturrets.js
+        continue;
+      }
       const target = hp.alive && hp.target && !hp.target.dead ? hp.target : null;
       let wantYaw = 0,
         wantPitch = 0;
@@ -1804,6 +1910,8 @@ export class Unit {
             yaw: 0,
             rate: (this.type.num('Turret_Rotate_Speed', 3) || 3) * LOGIC_FPS * DEG,
             limit: (Math.min(360, this.type.num('Turret_Rotate_Extent_Degrees', 360)) * DEG) / 2,
+            // the player's turret in a fighter: it is drawn where it is held
+            held: false,
             ref: hp
           };
           break;
@@ -1858,6 +1966,8 @@ export class Unit {
       hp.part = part;
       this.parts.push(part);
     }
+    fitGuns(this, hp); // Galactic War fork
+    placePart(this, hp); // Galactic War fork: on its gun, not at the end of the barrels (war/partplace.js)
     hp.decal = model.mesh(def.str('Damage_Decal'));
     if (hp.decal) hp.decal.visible = false;
     const eng = model.bone(def.str('Engine_Particles'));
@@ -1879,7 +1989,7 @@ export class Unit {
       energy: f(MOD.ENERGY),
       range: f(MOD.RANGE),
       hm: 1,
-      fireRate: f(MOD.FIRE_RATE),
+      fireRate: f(MOD.FIRE_RATE) * this.rankFireRate,
       sight: f(MOD.SIGHT)
     };
     const adj = p && p.adjust,
@@ -1897,8 +2007,10 @@ export class Unit {
     }
     if (b.health !== (old.health ?? 1)) this.rescaleHealth(b.health / (old.health ?? 1));
     const oldMax = this.maxShield;
-    this.maxShield = this.type.num('Shield_Points', 0) * b.shield * (adj ? adj.shield : 1);
-    if (this.maxShield > oldMax) this.shield += this.maxShield - oldMax;
+    this.maxShield = (this.numbers?.Shield ?? this.type.num('Shield_Points', 0)) * b.shield * (adj ? adj.shield : 1);
+    const sides = this.maxShield > 0 && this.world.battleRules ? sharesOf(this, this.world.battleRules.shieldSides) : null;
+    if (sides) strengthen(this, sides, this.maxShield);
+    else if (this.maxShield > oldMax) this.shield += this.maxShield - oldMax;
     else if (this.shield > this.maxShield) this.shield = this.maxShield;
     if (this.energy && b.energy !== (old.energy ?? 1)) {
       const e = this.energy,
@@ -1958,7 +2070,9 @@ export class Unit {
     return live && h > 0 && m > 0 ? h / m : 0;
   }
   healShare() {
-    if (!this.hpDies) return this.maxHealth > 0 ? Math.min(1, this.health / this.maxHealth) : 0;
+    // Galactic War fork: a ship whose parts can be shot out but that lives without them (war/bigparts.js) is hurt while either is
+    const own = this.maxHealth > 0 ? Math.min(1, this.health / this.maxHealth) : 0;
+    if (!this.hpDies && !(this.hpDriven && this.world?.warHardpoints)) return own;
     let h = 0,
       m = 0;
     for (const p of this.hardpoints)
@@ -1967,7 +2081,8 @@ export class Unit {
         h += p.health;
         m += p.maxHealth;
       }
-    return h > 0 && m > 0 ? Math.min(1, h / m) : 0;
+    const parts = h > 0 && m > 0 ? Math.min(1, h / m) : 0;
+    return this.hpDies ? parts : Math.min(own, parts);
   }
   get toKill() {
     if (!this.hpDriven) return this.health;
@@ -2064,7 +2179,7 @@ const _fl = { x: 0, y: 0, z: 0 },
   _turnedB = { x: 0, y: 0, z: 0 },
   _origin = { x: 0, y: 0, z: 0 };
 const DECK_FIRE_SIN2 = Math.sin((25 * Math.PI) / 180) ** 2;
-const _arc = { cos: 1, sin: 0, pitch: 0, roll: 0, deck: false, x: 0, y: 0, z: 0, frame: null, cosFacing: 1, sinFacing: 0, turret: false, turretLimit: 0, coneHalf: 0, coneUp: 0 };
+const _arc = { cos: 1, sin: 0, pitch: 0, roll: 0, deck: false, x: 0, y: 0, z: 0, frame: null, cosFacing: 1, sinFacing: 0, turret: false, turretLimit: 0, coneHalf: 0, coneUp: 0, pose: null, edges: null };
 const _p = { x: 0, y: 0, z: 0 },
   _p2 = { x: 0, y: 0, z: 0 },
   _p3 = { x: 0, y: 0, z: 0 },
@@ -2133,6 +2248,9 @@ function hardExtentsOf(t) {
   if (data || !t.str('Space_Model_Name')) t._hardExt = out;
   return out;
 }
+// Whether a gun fires missiles, torpedoes, rockets or bombs.
+export const isMissileGun = weapon => (weapon.firesMissiles ??= /MISSILE|TORPEDO|ROCKET|BOMB/i.test(weapon.proj?.str('Projectile_Category') || ''));
+
 function obstacleCircleOf(t) {
   if (t._obstacleCircle) return t._obstacleCircle;
   let r = t.num('Custom_Soft_Footprint_Radius', 0);
@@ -2327,7 +2445,7 @@ export class Squad {
     this.isTypes = undefined;
     this._lists = undefined;
     this.idleFrom = undefined;
-    const members = empty ? [] : type.has('Squadron_Units') ? type.list('Squadron_Units') : [type.name];
+    const members = empty ? [] : !type.has('Squadron_Units') ? [type.name] : world.controlRules?.craft?.membersOf(type) || type.list('Squadron_Units');
     const offsets = type.tuples('Squadron_Offsets').map(t => t.map(parseFloat));
     this.stacked = offsets.some(o => o[2]);
     this.launch = (name, i, px, py, h) => {
@@ -2357,7 +2475,12 @@ export class Squad {
         yawRate: 0,
         spin: 0,
         skill: 0,
-        tg: undefined
+        tg: undefined,
+        mind: null,
+        fireDelay: 1,
+        missileDelay: 1,
+        missileReach: 0, // from how far off it fires missiles, when farther than its launcher reaches
+        leaving: null // the place beside a pilot it flew in at (wingarrival.js)
       };
       this.fighters.push(u);
       world.units.push(u);
@@ -2450,13 +2573,41 @@ export class Squad {
 }
 
 export class World {
-  constructor({ scene, fx, audio, map, battleEra: era, carrierFighters = true }) {
+  constructor({ scene, fx, audio, map, battleEra: era, carrierFighters = true, battleRules = null }) {
     this.scene = scene;
     this.fx = fx;
     this.audio = audio;
     this.map = map;
     this.battleEra = battleEra(era);
     this.carrierFighters = carrierFighters !== false;
+    // how large ships and craft are in a mode with sizes of its own (truesizes.js)
+    this.trueSizes = null;
+    // how guns and jumps sound in a mode with rules of its own for it (battlesounds.js)
+    this.sounds = null;
+    // what mods change about how battles work (battlerules.js)
+    this.battleRules = battleRules;
+    // the commanders who fly a craft of theirs, where a mod lets them (squadronpilots.js)
+    this.squadronPilots = null;
+    // the computer pilots of all its craft, where a mod gives them levels (battlepilots.js)
+    this.battlePilots = null;
+    // the id of the ship a player picked, while their reinforcement comes in
+    this.pickedShip = null;
+    // the hulls that destroyed ships left, or null when they leave none (wrecks.js)
+    this.wrecks = battleRules?.wrecks ? [] : null;
+    this.wreckSeq = 0;
+    this.wreckKey = '';
+    this.wreckCircles = null;
+    this.wrecksChanged = false;
+    // the abilities a mode gives its craft (pilotabilities.js), or null
+    this.pilotAbilities = null;
+    // the land the battle is fought over (flightground.js), or null in space
+    this.ground = map.ground || null;
+    // the share of a craft's way a pilot aims ahead of it (combatpilots.js), where a mode says how good pilots are
+    this.leadShare = null;
+    // and how far one misjudges where a craft will be
+    this.aimError = null;
+    // how craft without a person fly over it (groundflight.js), from the first that does
+    this.groundFlight = null;
     this.time = 0;
     // console cheats: whether this battle takes them, and who has which one on
     this.cheats = false;
@@ -2524,6 +2675,7 @@ export class World {
     while (s.fighters.length > 1) {
       const f = s.fighters.pop(),
         q = new Squad(this, s.type, s.player, f.x, f.y, f.heading, true);
+      q.isBomber = s.isBomber;
       q.fighters.push(f);
       f.squad = q;
       if (!this.conquestFleet) f.member = 0;
@@ -2562,11 +2714,12 @@ export class World {
       return last;
     }
     let e;
-    type = createdTeam(type) || type;
-    if (isSquadronType(type) || type.behaviors().has('FIGHTER_LOCOMOTOR')) {
-      // Only launches from object scripts are automatic. Fleet and sandbox placement stay available.
+    const asShip = !!opts.asShip && !isSquadronType(type) && type.behaviors().has('FIGHTER_LOCOMOTOR');
+    if (!asShip) type = createdTeam(type) || type;
+    if (isSquadronType(type) || (type.behaviors().has('FIGHTER_LOCOMOTOR') && !asShip)) {
+      // Only launches from object scripts are automatic. Fleet and editor placement stay available.
       if (!this.carrierFighters && this.scripts?.current?.e) return null;
-      const limit = Math.min(opts.flightSize ?? Infinity, this.conquestFleet?.roomFor(player.team, type) ?? Infinity); // Galactic War fork: roomFor (war/bomberroom.js)
+      const limit = Math.min(opts.flightSize ?? Infinity, this.conquestFleet?.roomFor(player.team, type, player) ?? Infinity); // Galactic War fork: roomFor (war/bomberroom.js)
       if (limit <= 0) return null;
       e = new Squad(this, type, player, x, y, heading, false, opts.firstMember, limit);
       if (opts.flightSize != null) e.reserveMembers = 0;
@@ -2574,7 +2727,9 @@ export class World {
       this.squads.push(e);
       if (isSquadronType(type) && bonusSourceDefs(type, SPACE).length) this.bonusSource(type, player, e);
     } else {
-      e = new Unit(this, type, player, x, y, heading, opts.unitEra);
+      e = new Unit(this, type, player, x, y, heading, opts.unitEra, asShip);
+      e.scriptOrders = !!opts.scriptOrders;
+      e.building = opts.building || null;
       this.units.push(e);
       if (bonusSourceDefs(type, SPACE).length) this.bonusSource(type, player, e);
       this.takeBonuses(e);
@@ -2589,6 +2744,7 @@ export class World {
     // deployed like a unit) is set down where it was placed at once, as the original does.
     if (opts.hyperspace && (e.isSquad || e.isMobile) && !this.tacticalSuperweapons?.record(e)) this.startHyperspace(e);
     this.recountPop();
+    this.pilotAbilities?.equip(e);
     return e;
   }
 
@@ -2817,6 +2973,11 @@ export class World {
   }
 
   startHyperspace(e, delayFrames = null) {
+    if (this.ground) {
+      flyIn(this, e);
+      this.elevateVulnerability(e);
+      return;
+    }
     const cinematic = delayFrames !== null;
     const startFrame = cinematic ? 25 - Math.max(0, Math.round(delayFrames)) : 0;
     for (const u of e.isSquad ? e.fighters : [e]) {
@@ -2890,6 +3051,14 @@ export class World {
     }
   }
 
+  // A side is only beaten when the last of its star bases is gone: a map can give it several (a station and a
+  // drydock). While another one stands, that one becomes the main one.
+  nextStation(team, lost) {
+    const left = s =>
+      s !== lost && s.isStation && !s.dead && s.player.team === team && s.type.behaviors().has('DUMMY_STAR_BASE') && spaceVictoryRelevant(s.type);
+    return this.units.find(left) || null;
+  }
+
   recountPop() {
     for (const p of this.players) {
       p.pop = 0;
@@ -2904,6 +3073,7 @@ export class World {
     }
     for (const p of this.players) if (!(p.popCap > 0)) p.popCap = p.popExtra;
     for (const p of this.players) if (p.popCapFixed > 0) p.popCap = p.popCapFixed;
+    if (this.campaign) for (const p of this.players) p.popCap = swarmCap(this, p, p.popCap); // Galactic War fork (war/battlecontrol.js)
     if (!this.campaign) for (const p of this.players) for (const t of p.reinforcements) p.pop += spacePop(t);
     for (const s of this.squads) if (!s.dead && !s.carrier) s.player.pop += s.pop;
     if (this.cheatFlags) liftSpacePopulationCaps(this);
@@ -3174,6 +3344,7 @@ export class World {
       pool.pop();
       return null;
     }
+    if (heldBack(this, p, entry)) return null; // Galactic War fork: it waits for its commander (war/scout.js)
     if (!this.reinforcementFits(p, type) || this.conquestFleet?.blocked(p, type)) return null;
     if (this.buildGate && this.buildGate(p, type)) return null;
     at = warArrivalAt(this, p, at, st); // Galactic War fork: a war battle's reinforcements arrive in their faction's area (war/entryareas.js)
@@ -3190,10 +3361,12 @@ export class World {
         if (j >= 0) p.aiPool.splice(j, 1);
         this.onReinforce?.(p.factionName, type?.name ?? type);
         const e = this.spawn(type, p, x, y, th, { hyperspace: true });
+        if (e && entry.scout && !entry.lead) e.warScout = true; // Galactic War fork
         this.bonusArrival(p, type, e);
         reserveArrived(this, p, e); // Galactic War fork: the officer's skills (war/officertactics.js)
         this.audio.playFor(p, p.faction.str('Reinforcements_Enroute_SFXEvent'));
         this.onEvent('built', { player: p, type, entity: e });
+        st.warTry = 0; // Galactic War fork (war/arrivals.js)
         st.warJitter = undefined; // Galactic War fork: the next arrival draws its own spread (war/entryareas.js)
         st.r = this.insidePrevention(p, at) ? 1000 : 0;
         return e;
@@ -3211,8 +3384,7 @@ export class World {
     if (battlePopulationLifted(this, p)) return p.popCap;
     let fielded = p.pop;
     if (!this.campaign) for (const t of p.reinforcements) fielded -= spacePop(t);
-    // Galactic War fork: a war side's player and AI share the side's cap (war/battlecontrol.js)
-    if (this.warControl) fielded = warFielded(this, p, fielded);
+    if (this.warControls) fielded += leftToComputer(this, p); // Galactic War fork (war/battlecontrol.js)
     return p.popCap - fielded;
   }
 
@@ -3421,6 +3593,7 @@ export class World {
       padOwner = pad && pad.padOwner,
       padShown = pad && pad.obj.visible;
     this.removeUnit(old);
+    if (old.mapIndex !== undefined) this.mapGone.add(old.mapIndex);
     const st = this.spawn(next, old.player, old.x, old.y, old.heading);
     if (pad) {
       st.padOf = pad;
@@ -3453,6 +3626,8 @@ export class World {
   // A direct impact needs the armour multiplier for its particles and sound. A shield that takes
   // the entire hit returns null. A hit stopped before reaching armour uses the ordinary effects.
   damage(target, amount, opts) {
+    if (this.pilotAbilities?.blocks(target, opts)) return;
+    if (this.battleRules?.ranks && opts?.from) noteHit(this, target, amount, opts.from);
     const hook = this.onUnitHit,
       from = opts && opts.from;
     if (!hook || !from || target.dead || inJump(target) || target.invulnerable || target.limbo) return this.applyDamage(target, amount, opts);
@@ -3545,8 +3720,8 @@ export class World {
     } else if (shields && target.shield > 0 && target.maxShield > 0) {
       const k = db.damageMod(damageType, target.shieldArmor),
         d = amount * k,
-        took = Math.min(d, target.shield);
-      target.shield -= took;
+        took = target.shieldSides ? absorb(target, d, x, y, from || attacker) : Math.min(d, target.shield);
+      if (!target.shieldSides) target.shield -= took;
       if (target.shield <= 0) {
         target.shield = 0;
         target.shieldDownTimer = db.constants.num('Depleted_Shield_Disable_Time', 5);
@@ -3563,7 +3738,7 @@ export class World {
         target.shieldAt.z = target.z;
       }
       if (!(k > 0) || d <= took) {
-        if (!proj && this.viewerSees(target)) this.fx.shieldHit(x, y, z, target, fx && fx.shield, -1, Math.min(40, 6 + d * 0.5)); // Galactic War fork: size
+        if (!proj && this.viewerSees(target)) this.fx.shieldHit(x, y, z, target, fx && fx.shield, -1, '', 1, Math.min(40, 6 + d * 0.5)); // Galactic War fork: size
         return null; // A fully absorbed shot has a shield impact and no area blast.
       }
       amount = (d - took) / k;
@@ -3574,7 +3749,7 @@ export class World {
         drained = Math.min(target.energy.value, d);
       target.energy.value -= drained;
       if (drained > 0 && proj.bool('Projectile_Disables_Engines_When_Power_Drained')) {
-        const secs = proj.num('Projectile_Disable_Engines_Duration', 0);
+        const secs = this.engineCut(target, proj.num('Projectile_Disable_Engines_Duration', 0));
         if (secs > 0) addStatus(this, target, { kind: 'ENGINES_OFF', source: null, dur: secs, speed: 0 });
       }
       if (d <= drained) return;
@@ -3591,7 +3766,7 @@ export class World {
       }
     }
     const d = amount * armorMod;
-    if (!proj && this.viewerSees(target)) this.fx.hit(x, y, z, Math.min(40, 6 + d * 0.5), fx && fx.hit, -1, target); // Galactic War fork: target
+    if (!proj && this.viewerSees(target)) this.fx.hit(x, y, z, Math.min(40, 6 + d * 0.5), fx && fx.hit, -1, '', 1, target); // Galactic War fork: target
     const part = hp && hp.unit === target ? hp.route : null;
     // Galactic War fork: in a war battle a hit on a crippled part goes into the hull (war/hardpoints.js)
     if (part && part.destroyable && !part.crippled) {
@@ -3720,7 +3895,7 @@ export class World {
     hp.worldPos(_p);
     if (this.viewerSees(unit)) {
       this.fx.explosion(_p.x, _p.y, _p.z, 45, false, particleFile(hp.def.str('Death_Explosion_Particles')));
-      this.audio.play(hp.def.str('Death_Explosion_SFXEvent'), _p.x, _p.y);
+      this.audio.play(hp.def.str('Death_Explosion_SFXEvent'), _p.x, _p.y, undefined, _p.z);
     }
     for (const px of unit.proxies)
       if (px.hp === hp && !px.on) {
@@ -3841,6 +4016,7 @@ export class World {
     }
     if (this.warCommander && officerSaved(this, u, attacker)) return; // Galactic War fork: Chief Engineer (war/commanderbattle.js)
     if (this.warCommander) officerKill(this, u); // Galactic War fork: the officer's skills (war/commanderbattle.js)
+    if (u.hurtByShips) credit(this, u);
     this.removeUnit(u);
     if (u.mapIndex !== undefined && !u.squad) this.mapGone.add(u.mapIndex);
     this.respawnLater(u);
@@ -3873,13 +4049,15 @@ export class World {
         this.audio.play(
           u.type.str('Death_SFXEvent_Start_Die') || (big > 120 ? 'Unit_Star_Destroyer_Death_SFX' : 'Unit_Fighter_Death_SFX'),
           u.x,
-          u.y
+          u.y,
+          undefined,
+          u.z
         );
       }
     }
     const seen = u.l1x !== undefined;
     // A wreck tumbling away in the fog stays hidden like the ship it was.
-    if (this.viewerSees(u) && !u.warDevoured) // Galactic War fork
+    if (!u.warDevoured && !(this.wrecks && leaveWreck(this, u, ct)) && this.viewerSees(u)) // Galactic War fork: a devoured ship leaves nothing
       this.fx.deathClone(
       u,
       ct.name,
@@ -3930,7 +4108,11 @@ export class World {
         this.onEvent('died', { entity: pad });
       } else pad.obj.visible = true;
     }
-    if (u.isStation && u.player.team.station === u && !this.campaign) this.checkVictory(u.player.team);
+    if (u.isStation && u.player.team.station === u && !this.campaign) {
+      const next = this.nextStation(u.player.team, u);
+      if (next) u.player.team.station = next;
+      else this.checkVictory(u.player.team);
+    }
     this.recountPop();
   }
 
@@ -4013,6 +4195,7 @@ export class World {
         for (const t of due) t.fn();
       }
     }
+    this.pilotAbilities?.step(dt);
     if (this.beams.length) this.beams = this.beams.filter(b => b.until > this.time && !b.a.dead);
     if (this.reveals.length)
       this.reveals = this.reveals.filter(r => r.until > this.time && !(r.by && (r.by.state === 'over' || r.by.env !== r.env)));
@@ -4069,6 +4252,7 @@ export class World {
     this.moveFighters(dt);
     let at = performance.now();
     if (this.warWells) pullShips(this, dt); // Galactic War fork: a mass shadow drags ships in (war/shadowwell.js)
+    if (this.warShells) siegeShells(this, dt); // Galactic War fork: a Siege Salvo's shells land (war/siegesalvo.js)
     reaperTick(this); // Galactic War fork: the Dark Reaper's drain and shockwave (war/reaper.js)
     if (isWarMap(this.map)) separateShips(this, dt); // Galactic War fork: ships that touch push each other apart (war/separation.js)
     this.ahead?.clear();
@@ -4076,9 +4260,11 @@ export class World {
     if (this.forces.length) recheckForces(this);
     for (const s of this.squads) if (!s.dead) this.updateSquad(s, dt);
     times.squads += performance.now() - at;
+    if (this.scriptedShips?.length) stepScriptedShips(this, dt);
     at = performance.now();
     if (this.bonusHolders.length) this.tickBonuses();
     if (this.warCommander) warCommanderTick(this); // Galactic War fork: the commander's aura (war/commanderbattle.js)
+    if (isWarMap(this.map)) tellAbilityStates(this); // Galactic War fork: what abilities do to other ships, for the pages that draw it (war/abilitystate.js)
     this.projectileMods.tick(this.time, (u, pm) => {
       if (u.cmods && u.cmods.drop(pm)) u.applyBonuses();
     });
@@ -4088,6 +4274,8 @@ export class World {
       this.bonusTimer += 0.5;
       this.losingTeamBonus(0.5);
     }
+    if (this.wrecks?.length) stepWrecks(this);
+    this.ground?.site?.step(dt);
     this.updateProjectiles(dt);
     times.shots += performance.now() - at;
     at = performance.now();
@@ -4155,6 +4343,10 @@ export class World {
 
   updateHyper(u, dt) {
     const h = u.hyper;
+    if (this.ground) {
+      flyStep(this, u, dt);
+      return;
+    }
     // A mission can bring one ship in while the arriving fleet waits for Resume_Hyperspace_In.
     if (this.holdHyperspace && !h.resumes) return;
     h.f += dt * LOGIC_FPS * (h.quick || 1); // Galactic War fork: quick (war/officertactics.js)
@@ -4185,7 +4377,9 @@ export class World {
             ? u.player.faction.str('SFXEvent_Arrive_From_Hyperspace') || 'Unit_Ship_Hyperspace_Enter'
             : 'Unit_Ship_Hyperspace_Enter',
           u.x,
-          u.y
+          u.y,
+          null,
+          this.sounds?.jumpOf(u) ?? u.z
         );
     }
     h.dark = h.shown ? 1 - (h.f - HYPER.show) / (HYPER.frames - HYPER.show) : 1;
@@ -4215,10 +4409,11 @@ export class World {
       const every = Math.max(0.05, base * u.mods.shieldInterval);
       if (u.shieldTick + dt >= every) u.ionStormAt = this.ionFieldAt(u) ? this.time : -1;
       u.shieldBarDown = u.shieldDownTimer > 0 || this.inIonStorm(u);
+      if (u.isFighter && this.time - u.lastHitTime < (this.controlRules?.values.Shield_Pause || 0)) u.shieldTick = 0;
       if ((u.shieldTick += dt) >= every && u.ionUntil > this.time) u.shieldTick -= every;
       else if (u.shieldTick >= every) {
         u.shieldTick -= every;
-        let next = Math.max(0, Math.min(u.maxShield, u.shield + u.shieldRate * base * u.mods.shieldRegen * u.shieldGenerators()));
+        let next = Math.max(0, Math.min(u.maxShield, u.shield + u.shieldRate * base * u.mods.shieldRegen * u.rankShieldRegen * u.shieldGenerators()));
         if (u.shieldDownTimer > 0) next = Math.min(next, (this.depletedCap ??= db.constants.num('Depleted_Shield_Regen_Cap', 0.25)));
         const gain = next - u.shield;
         if (gain > 0 && u.energy) {
@@ -4226,7 +4421,7 @@ export class World {
           if (cost > u.energy.value) next = u.shield;
           else u.energy.value -= cost;
         }
-        u.shield = next;
+        u.shield = u.shieldSides ? recharge(u, next) : next;
       }
     }
     if (u.hpDriven) this.pullPools(u);
@@ -4249,7 +4444,7 @@ export class World {
         }
       }
     }
-    if (u.heals && u.player.id >= 0 && !u.construction) for (const h of u.heals) this.updateHeal(u, dt, h);
+    if (u.heals && u.player.id >= 0 && !u.construction) for (const h of u.heals) if (this.mayRepair(u, h)) this.updateHeal(u, dt, h);
     if (u.income && u.player.id >= 0 && !(u.income.skirmish && this.campaign)) {
       const inc = u.income;
       let v = inc.value,
@@ -4341,7 +4536,8 @@ export class World {
     // (a craft diving out of an Orbital Battlefront's space battle for the surface is flown by its dive: see
     // orbitdive.js)
     if (u.isFighter) {
-      if (!u.suspended && !u.diving) this.fighterDecisions.add(u);
+      if (u.scriptCourse) flyCourse(this, u, dt);
+      else if (!u.suspended && !u.diving) this.fighterDecisions.add(u);
     } else {
       if (u.isMobile && !u.suspended && !u.diving) this.updateShip(u, dt);
       this.updateWeapons(u, dt);
@@ -4443,11 +4639,19 @@ export class World {
         this.ionStun(o, d);
   }
 
+  // A mode's rules can shorten what an ion hit does to a craft.
+  engineCut(unit, seconds) {
+    const most = unit.isFighter ? this.controlRules?.values.Longest_Engine_Cut : undefined;
+    return most === undefined ? seconds : Math.min(seconds, most);
+  }
+
   ionStun(u, d) {
     if (u.dead || u.hyper || !u.type.behaviors().has('ION_STUN_EFFECT')) return;
     const dur = d.num('Projectile_Ion_Stun_Duration', 0);
     if (!(dur > 0)) return;
-    const until = d.bool('Projectile_Ion_Stun_Stack_Duration', false) && u.ionUntil > this.time ? u.ionUntil + dur : this.time + dur;
+    const stacked = d.bool('Projectile_Ion_Stun_Stack_Duration', false) && u.ionUntil > this.time ? u.ionUntil + dur : this.time + dur,
+      until = this.time + this.engineCut(u, stacked - this.time);
+    if (!(until > this.time)) return;
     const cut = k => 1 - Math.min(0.99, Math.max(0, d.num(k, 0)));
     addStatus(this, u, {
       kind: 'ION',
@@ -5224,7 +5428,7 @@ export class World {
     }
   }
 
-  // A sandbox team told not to engage on its own lists no enemies and fires only at what it was ordered to attack.
+  // A team told not to engage on its own lists no enemies and fires only at what it was ordered to attack.
   holdScan(u) {
     u.enemies.length = 0;
     if (u.squad) return;
@@ -5279,7 +5483,7 @@ export class World {
       u.target = null;
       return;
     }
-    const reach = u.type.num('Targeting_Max_Attack_Distance', 0) || u.maxRange,
+    const reach = u.type.num('Targeting_Max_Attack_Distance', 0) * (u.warReach || 1) || u.maxRange, // Galactic War fork: war/gunrange.js
       set = setOf(u);
     const inReach = o => dist2(u, o) <= (reach + o.hitRadius) ** 2;
     const rate = o => (set ? priorityOf(set, o.type) : 1);
@@ -5368,6 +5572,7 @@ export class World {
 
   updateShip(u, dt) {
     if (u.pilot) return u.pilot.shipStep(u, dt);
+    if (u.scriptCourse) return flyCourse(this, u, dt);
     if (this.altitude) this.altitude(u, dt);
     if (u.direct) return this.steerShip(u, dt);
     this.updateHunt(u, dt);
@@ -5377,7 +5582,9 @@ export class World {
       faceOnly = null,
       hold = false,
       chaseDistance = 0,
-      driftPace = 1; // Galactic War fork
+      driftPace = 1, // Galactic War fork
+      plan = null; // Galactic War fork: how a mega ship fights (war/helm.js)
+    const helm = helmed(this, u); // Galactic War fork
     u.facesAuto ??= !u.hardpoints.length || db.constants.bool('Auto_Rotate_For_Space_Targeting');
     if ((ord.kind === 'move' || ord.kind === 'attackmove') && ord.startAt > this.time) hold = true;
     else if (ord.kind === 'move' || ord.kind === 'attackmove') {
@@ -5385,6 +5592,13 @@ export class World {
       if (ord.kind === 'attackmove' && u.target && !u.target.dead && dist2(u, u.target) < (u.engageRange * 0.8) ** 2) {
         goal = null;
         if (u.facesAuto) faceOnly = u.target;
+        // Galactic War fork: a mega ship that stops for a fight on its way fights it as any other
+        if (helm && (plan = helmFight(this, u, u.target, u.engageRange + (u.target.hitRadius || 0)))) {
+          goal = plan.goal;
+          stopAt = plan.stopAt;
+          faceOnly = plan.face;
+          driftPace = plan.pace || 1;
+        }
       }
     } else if (ord.kind === 'attack') {
       const t = this.resolveTarget(ord.target);
@@ -5403,7 +5617,15 @@ export class World {
           dist2(u, at) <= (u.engageRange + ext) ** 2 &&
           dist2(u, at) > (u.type.num('Targeting_Min_Attack_Distance', 0) + ext) ** 2;
         if (!inReach) ord.reached = false;
-        if (inReach && !ord.reach) faceOnly = t;
+        if (helm && !ord.reach) {
+          // Galactic War fork (war/helm.js)
+          plan = helmFight(this, u, t, u.engageRange + ext);
+          goal = plan.goal;
+          stopAt = plan.stopAt;
+          faceOnly = plan.face;
+          driftPace = plan.pace || 1;
+          ord.reached = dist2(u, t) <= (u.engageRange + ext) ** 2;
+        } else if (inReach && !ord.reach) faceOnly = t;
         else if (ord.offset && !ord.reach) {
           const L = leadPoint(t, (ord.meetAt ?? this.time) - this.time),
             p = (u.slotAt ||= { x: 0, y: 0 });
@@ -5426,7 +5648,7 @@ export class World {
           ord.reached = true;
         }
         // Galactic War fork: in a war battle a ship in firing distance keeps moving (war/drift.js)
-        if (faceOnly && !ord.reach && isWarMap(this.map)) {
+        if (faceOnly && !ord.reach && !helm && isWarMap(this.map)) {
           const drift = warDrift(this, u, t, u.engageRange + ext);
           if (drift) {
             goal = drift;
@@ -5466,7 +5688,7 @@ export class World {
         u.homeOf = ord;
         u.home = { x: u.x, y: u.y };
       }
-      if (!u.target && !goal && dist2(u, u.home) > 150 * 150) {
+      if (!u.target && !goal && !helm && dist2(u, u.home) > 150 * 150) { // Galactic War fork: (!helm) a mega ship stays where it was pushed
         goal = u.home;
         stopAt = 40;
       }
@@ -5481,7 +5703,14 @@ export class World {
     u.accel = u.baseAcceleration * speedScale;
     u.deceleration = u.baseDeceleration * speedScale;
     u.cruise = maxSpeed;
+    keepPace(this, u, speedScale, dt); // Galactic War fork: a course is flown at the speed the ship has (war/pace.js)
     u.flightStop = goal ? stopAt : null;
+    // Galactic War fork: a mega ship is steered, not flown along a plotted course (war/helm.js)
+    if (helm) {
+      const h = steerMega(this, u, dt, goal, stopAt, faceOnly, hold, plan);
+      if (h) bankIntoTurn(u, h.turn, h.rate, dt);
+      return u.syncObj();
+    }
     this.flyShip(u, dt, goal, stopAt, faceOnly, hold, chaseDistance);
   }
 
@@ -5540,7 +5769,7 @@ export class World {
     } else {
       // Attack-move holds its course during combat. Recheck the remaining
       // legs when the fight ends, without playing through the paused time.
-      if (ord.kind === 'attackmove' && u.route?.order === ord && maxSpeed > 0) u.route.paused = true;
+      if (ord.kind === 'attackmove' && u.route?.order === ord && maxSpeed > 0) this.paths.pause(u, u.route, dt);
       else u.route = null;
       this.paths.forget?.(u.id);
     }
@@ -5615,12 +5844,15 @@ export class World {
 
   sideFirepower(u) {
     const S = [0, 0, 0, 0],
-      power = u.type.num('AI_Combat_Power', 0);
+      power = u.type.num('AI_Combat_Power', 0) || 1; // Galactic War fork: (|| 1) what it is set against is only its other sides
     let sum = 0;
     for (const h of u.hardpoints) if (WEAPON_HARDPOINTS.has(h.kind) && h.proj) sum += h.proj.num('AI_Combat_Power', 0);
+    // Galactic War fork: shots without a power of their own count alike (the Broadside Cruiser's missiles: 0 / 0 made it fight side on)
+    const even = !(sum > 0);
+    if (even) sum = u.hardpoints.filter(h => WEAPON_HARDPOINTS.has(h.kind) && h.proj).length || 1;
     for (const h of u.hardpoints) {
       if (!h.alive || !WEAPON_HARDPOINTS.has(h.kind) || !h.proj || !h.proj.bool('Projectile_Does_Hitpoint_Damage', true)) continue;
-      const share = power * (h.proj.num('AI_Combat_Power', 0) / sum),
+      const share = power * ((even ? 1 : h.proj.num('AI_Combat_Power', 0)) / sum),
         f = Math.cos(h.fireYaw),
         g = -Math.sin(h.fireYaw),
         lim = Math.cos((Math.min(180, h.coneWidth) / 2) * DEG);
@@ -5779,6 +6011,12 @@ export class World {
     }
   }
 
+  // Whether a heal works under the rule Ship_Repairs: without it ships are not mended, by themselves or by others.
+  mayRepair(unit, heal) {
+    if (this.controlRules?.values.Ship_Repairs !== 0) return true;
+    return heal.range > 0 ? heal.cats.some(kind => kind === 'FIGHTER' || kind === 'BOMBER') : !!unit.isFighter;
+  }
+
   updateHeal(u, dt, h = u.heal) {
     if (!runsAutomatically(h.style, 'space', HEAL_DEFAULT_STYLE)) return;
     if ((h.timer -= dt) > 0) return;
@@ -5799,7 +6037,8 @@ export class World {
       else t.health = Math.min(t.maxHealth, Math.max(0, t.health + t.maxHealth * h.percent + h.amount));
     };
     if (h.range <= 0) {
-      if (u.healthFrac < 1) {
+      if (u.healthFrac < 1 || u.healShare() < 1) {
+        // Galactic War fork: or a part of it
         mend(u);
         this.showHealFeedback(u, h.ownerLook);
       }
@@ -5920,7 +6159,7 @@ export class World {
     if (hp.targetHp) {
       // A chosen hardpoint is in reach while it lies within the weapon's range plus the target ship's radius, as in
       // the original game, so a weapon that reaches the hull also reaches a hardpoint deep inside it.
-      hp.worldPos(_p);
+      hp.gunPos(_p); // Galactic War fork
       hp.targetHp.worldPos(_p2);
       const reach = hp.range + (t.hitRadius || 0);
       if ((_p2.x - _p.x) ** 2 + (_p2.y - _p.y) ** 2 > reach * reach) hp.targetHp = null;
@@ -5944,6 +6183,7 @@ export class World {
         }
       }
     }
+    if (target && this.ground && isBehindGround(this.ground, target, rangedTargetHeight(target) || 0, unit.x, unit.y, unit.z || 0)) target = null;
     if (target) unit.aim = Math.atan2(target.y - unit.y, target.x - unit.x);
     if (weapon.pulsesLeft > 0) {
       weapon.pulseTimer -= elapsed;
@@ -5982,8 +6222,7 @@ export class World {
     }
     const { x, y, z } = _firePoint;
     if (this.launch(projectile, unit, target, null, x, y, z, weapon.damageType, weapon.inaccuracy, options)) this.spendShot(unit, weapon);
-    const sound = fireSound(unit.type, projectile);
-    if (sound && weapon.pulsesLeft === weapon.pulses && this.viewerSees(unit)) this.audio.play(sound, x, y);
+    if (weapon.pulsesLeft === weapon.pulses && this.viewerSees(unit)) this.hearWeapon(unit, weapon, x, y, z);
   }
 
   canShoot(u, w) {
@@ -5998,23 +6237,27 @@ export class World {
 
   restricted(hardpoint, target) {
     if (!hardpoint.restrict.size || target.free) return false;
+    if (this.controlRules?.values.Free_Missiles && hardpoint.unit?.isFighter && isMissileGun(hardpoint)) return false;
     if (hardpoint.restrict.has(target.sizeClass)) return true;
     for (const category of target.type.categories()) if (hardpoint.restrict.has(category)) return true;
     return false;
   }
 
-  canBear(u, hp, t) {
-    hp.worldPos(_ph);
-    return this.bearsFrom(hp, t, _ph.x, _ph.y, this.arcOf(u, hp));
+  canBear(u, hp, t, range = hp.range) {
+    hp.gunPos(_ph); // Galactic War fork
+    // Galactic War fork: out of reach (bearsFrom's own test) before the arc is worked out
+    const reach = range + t.hitRadius;
+    if (!t.free && (t.x - _ph.x) * (t.x - _ph.x) + (t.y - _ph.y) * (t.y - _ph.y) > reach * reach) return false;
+    return this.bearsFrom(hp, t, _ph.x, _ph.y, this.arcOf(u, hp), range);
   }
 
   // canBear with the hardpoint's place and firing arc already worked out: a hardpoint looking for a target asks this
   // of every enemy in reach, thousands of times a step in a big battle, and neither changes from one enemy to the next.
-  bearsFrom(hp, t, hardpointX, hardpointY, arc) {
+  bearsFrom(hp, t, hardpointX, hardpointY, arc, range = hp.range) {
     if (this.restricted(hp, t)) return false;
     const dx = t.x - hardpointX,
       dy = t.y - hardpointY;
-    const reach = hp.range + t.hitRadius;
+    const reach = range + t.hitRadius;
     if (!t.free && dx * dx + dy * dy > reach * reach) return false;
     if (hp.minRange > 0 && dx * dx + dy * dy < hp.minRange * hp.minRange) return false;
     if (this.inArc(arc, t.x, t.y, t.z || 0)) return true;
@@ -6049,8 +6292,10 @@ export class World {
   arcOf(u, hp) {
     const arc = _arc,
       h = hp.onTurret && u.turretAim ? u.heading + u.turretAim.yaw : u.heading,
-      c = Math.cos(h),
-      s = Math.sin(h),
+      pose = poseMath(u), // Galactic War fork
+      own = h === u.heading && h !== 0,
+      c = own ? pose.cosHeading : Math.cos(h),
+      s = own ? pose.sinHeading : Math.sin(h),
       turret = hp.turret >= 0,
       F = turret ? hp.attach : hp.frame,
       o = F ? null : hp.fireLocal[0] || hp.local;
@@ -6070,6 +6315,8 @@ export class World {
     arc.turretLimit = hp.turret;
     arc.coneHalf = hp.coneHalf;
     arc.coneUp = hp.coneUp;
+    arc.pose = pose;
+    arc.edges = hp[EDGES] ??= { limit: coneEdge(hp.turret), half: coneEdge(hp.coneHalf), up: coneEdge(hp.coneUp) }; // Galactic War fork
     return arc;
   }
 
@@ -6085,15 +6332,15 @@ export class World {
     // Into the unit's own frame when it is pitched or banked (a captained ship can pitch its nose in Battlefront
     // mode): undo the pitch, then the bank, as placeOnUnit applies them the other way round.
     if (arc.pitch) {
-      const cp = Math.cos(arc.pitch),
-        sp = Math.sin(arc.pitch),
+      const cp = arc.pose.cosPitch,
+        sp = arc.pose.sinPitch,
         f = ax * cp + dz * sp;
       dz = dz * cp - ax * sp;
       ax = f;
     }
     if (arc.roll) {
-      const cr = Math.cos(arc.roll),
-        sr = Math.sin(arc.roll),
+      const cr = arc.pose.cosRoll,
+        sr = arc.pose.sinRoll,
         l = ay * cr - dz * sr;
       dz = ay * sr + dz * cr;
       ay = l;
@@ -6112,6 +6359,13 @@ export class World {
       lx = ax * cf + ay * sf;
       ly = ay * cf - ax * sf;
       lz = dz;
+    }
+    // Galactic War fork: well inside or well outside the arc is told without its angles (war/posemath.js)
+    const quick = arc.turret ? (F ? insideCone(arc.edges.limit, -ly, lx) : insideCone(arc.edges.limit, lx, ly)) : insideCone(arc.edges.half, lx, ly);
+    if (quick === 0) return false;
+    if (quick > 0) {
+      const up = arc.turret ? 1 : underCone(arc.edges.up, lx, ly, lz);
+      if (up >= 0) return up > 0;
     }
     const yaw = lx || ly ? Math.atan2(ly, lx) : 0;
     if (arc.turret) return Math.abs(F ? wrapAngle(yaw + Math.PI / 2) : yaw) <= arc.turretLimit;
@@ -6199,14 +6453,17 @@ export class World {
       return null;
     const set = setOf(u),
       rank = o => (set ? priorityOf(set, o.type) : 1);
-    const had = hp.target && !hp.target.dead && hp.target !== ord && this.canBear(u, hp, hp.target) ? hp.target : null;
+    const walls = this.wrecks?.length > 0;
+    let had = hp.target && !hp.target.dead && hp.target !== ord && this.canBear(u, hp, hp.target) ? hp.target : null;
+    if (had && walls && wreckBlocks(this, hp, had)) had = null;
     if (had && (rank(had) === 1 || this.time < (hp.lookAt || 0))) return had;
     if (this.time < (hp.lookAt || 0)) return null;
     hp.lookAt = this.time + 0.5;
     let best = had,
       br = had ? rank(had) : Infinity,
-      bd = Infinity;
-    hp.worldPos(_p);
+      bd = Infinity,
+      behindWreck = null;
+    hp.gunPos(_p); // Galactic War fork
     const px = _p.x,
       py = _p.y,
       range = hp.range,
@@ -6223,17 +6480,25 @@ export class World {
       // The held target stays unless something ranks above it; among fresh picks the nearest of the best rank wins.
       if (r < 0 || (best && (r > br || (r === br && (best === had || d >= bd))))) continue;
       if (!this.bearsFrom(hp, o, px, py, arc)) continue;
+      if (walls && wreckBlocks(this, hp, o)) {
+        behindWreck ||= o;
+        continue;
+      }
       best = o;
       br = r;
       bd = d;
     }
-    return best;
+    return best || behindWreck;
   }
 
   // Where a hardpoint's shot starts: its fire bones where the drawn model holds them (turret turned, hull banked).
   // With Randomize_Between_Fire_Bones (the default) anywhere in the box the two bones span, otherwise from one bone
   // or the other, as in the original game.
   firePoint(u, hp, out) {
+    if (hp.turretPivot?.muzzle) {
+      const from = hp.turretPivot.muzzle(out); // Galactic War fork: each barrel in turn (war/gunturrets.js)
+      return placeOnUnit(u, from.x, from.y, from.z, out);
+    }
     const bones = hp.fireLocal,
       boneA = bones[0] || hp.local || _origin,
       boneB = bones[1];
@@ -6252,14 +6517,28 @@ export class World {
   fireHardpoint(unit, hardpoint, cone = false) {
     const { x, y, z } = this.firePoint(unit, hardpoint, _firePoint);
     const target = hardpoint.target;
+    if (this.ground && !unit.isFighter && isBehindGround(this.ground, target, rangedTargetHeight(target) || 0, x, y, z)) return false;
     const targetPart = hardpoint.targetHp || (cone && target.hpDriven ? this.hardpointInArc(target, unit, hardpoint) : null);
-    const options = { range: hardpoint.range, damage: hardpoint.projDamage };
+    const options = { range: this.flightRange(unit, hardpoint, target), damage: hardpoint.projDamage };
     if (hardpoint.forward) options.forward = unit.heading + hardpoint.facing;
     else if (cone) options.hp = hardpoint;
     if (hardpoint.appearanceDelay) options.delayedHardpoint = hardpoint;
     if (!this.launch(hardpoint.proj, unit, target, targetPart, x, y, z, hardpoint.damageType, hardpoint.inaccuracy, options)) return false;
-    if (!hardpoint.appearanceDelay && this.audible(x, y, unit.player)) this.audio.playFrom(unit, weaponFireSound(unit.type, hardpoint), x, y);
+    if (!hardpoint.appearanceDelay) this.hearHardpoint(unit, hardpoint, x, y, z);
     return true;
+  }
+
+  // The shot of a gun is heard: as the data has it, or by the rules of a mode's own (battlesounds.js).
+  hearWeapon(unit, weapon, x, y, z) {
+    if (this.sounds) return this.sounds.play(unit, weapon, x, y, z);
+    const sound = fireSound(unit.type, weapon.proj);
+    if (sound) this.audio.play(sound, x, y);
+  }
+
+  hearHardpoint(unit, hardpoint, x, y, z) {
+    if (!this.audible(x, y, unit.player)) return;
+    if (this.sounds) this.sounds.playFrom(unit, hardpoint, x, y, z);
+    else this.audio.playFrom(unit, weaponFireSound(unit.type, hardpoint), x, y, this.trueSizes?.hearing(unit));
   }
 
   fixedScatter(u) {
@@ -6271,12 +6550,18 @@ export class World {
   }
 
   launch(proj, shooter, target, targetHp, x, y, z, damageType, inaccuracy, opts = null) {
-    const speed = proj.num('Max_Speed', 20) * LOGIC_FPS;
+    const sight = isMissileGun((proj.asGun ??= { proj })) ? sightOf(this.controlRules?.values, shooter, proj, target) : null,
+      flies = sight || torpedoAtShip(this.controlRules?.values, shooter, proj, target),
+      warBolts = !flies && !opts?.aimed && this.warCraft?.bolts && !isMissileGun(proj.asGun) ? this.warCraft.bolts(shooter, target) : 1, // Galactic War fork: war/craftspeed.js
+      speed = (flies?.speed || boltSpeed(this.controlRules?.values, shooter, proj)) * (opts?.pace || 1) * warBolts;
     if (!(speed > 0)) return;
     if (!targetHp && target.hpDriven) targetHp = this.pickHardpoint(target, x, y, shooter);
     const cat = categoryOf(proj),
       tp = targetHp ? targetHp.worldPos(_p2) : { x: target.x, y: target.y, z: rangedTargetHeight(target) };
     let lead = leadOf(_p3, x, y, z, target, tp.x, tp.y, tp.z, speed);
+    // (pilots of a low level aim short of where a person will be)
+    const share = lead && this.leadShare && shooter.isFighter && target.isFighter ? this.leadShare(shooter, target) : 1;
+    if (share < 1) for (const axis of ['x', 'y', 'z']) lead[axis] = tp[axis] + (lead[axis] - tp[axis]) * share;
     if (
       lead &&
       !(Math.hypot(lead.x - tp.x, lead.y - tp.y, lead.z - tp.z) <= proj.num('Projectile_Max_Flight_Distance', 2000) + (target.hitRadius || 0))
@@ -6313,6 +6598,8 @@ export class World {
       if (!aim.x && !aim.y && !aim.z) return false;
       if (!this.inConeFrom(shooter, x, y, z, aim.x, aim.y, aim.z, opts.cone.yaw, opts.cone.pitch, Infinity)) return false;
     }
+    const error = this.aimError && shooter.isFighter && target.isFighter ? this.aimError(shooter, target, proj) : 0;
+    if (error) for (const axis of ['x', 'y', 'z']) aim[axis] += (lead[axis] - tp[axis]) * error;
     let dx = aim.x - x,
       dy = aim.y - y,
       dz = aim.z - z;
@@ -6328,6 +6615,8 @@ export class World {
       dx = direction.x;
       dy = direction.y;
       dz = direction.z;
+    } else if (opts?.aimed) {
+      ({ x: dx, y: dy, z: dz } = opts.aimed);
     } else if (opts && opts.forward !== undefined) {
       dx = Math.cos(opts.forward);
       dy = Math.sin(opts.forward);
@@ -6338,6 +6627,7 @@ export class World {
     const col = proj.vec('Projectile_Laser_Color', [255, 255, 255, 255]);
     const customRender = (proj._cr ??= proj.num('Projectile_Custom_Render', 0));
     const homing = cat === CAT.MISSILE;
+    const drawnSize = (opts?.size || 1) * (this.trueSizes ? this.trueSizes.shotSize(shooter, proj) : 1) * boltSize(this.controlRules?.values, shooter, proj);
     const reach = ((opts && opts.range) || proj.num('Projectile_Max_Flight_Distance', 2000)) + (target.hitRadius || 0) + Math.abs(tp.z - z);
     const mult = shooter.bonus.damage * shooter.mods.damageDealt * (opts && opts.mult ? opts.mult : 1);
     const projectile = {
@@ -6379,10 +6669,11 @@ export class World {
       shields: proj.bool('Projectile_Does_Shield_Damage', true),
       hull: proj.bool('Projectile_Does_Hitpoint_Damage', true),
       homing,
-      turn: proj.num('Max_Rate_Of_Turn', 0) * LOGIC_FPS * DEG,
+      sight,
+      turn: flies?.turn || proj.num('Max_Rate_Of_Turn', 0) * LOGIC_FPS * DEG,
       scan: proj.num('Projectile_Max_Scan_Range', 0),
-      width: proj.num('Projectile_Width', customRender ? 1 : 3),
-      length: proj.num('Projectile_Length', customRender ? 4 : 10),
+      width: proj.num('Projectile_Width', customRender ? 1 : 3) * drawnSize,
+      length: proj.num('Projectile_Length', customRender ? 4 : 10) * drawnSize,
       fx: projectileEffects(proj),
       r: col[0] / 255,
       g: col[1] / 255,
@@ -6398,6 +6689,7 @@ export class World {
     if (hardpoint) this.pendingShots.push({ projectile, hardpoint, due: this.time + hardpoint.appearanceDelay });
     else this.showProjectile(projectile);
     if (shooter.revealsFiring && !shooter.isSpecialWeapon) this.firedOn(shooter, target);
+    this.pilotAbilities?.fired(shooter);
     return true;
   }
 
@@ -6419,10 +6711,8 @@ export class World {
         continue;
       }
       const { projectile, hardpoint } = pending;
-      const { x, y } = projectile;
-      const unit = hardpoint.unit;
       this.showProjectile(projectile);
-      if (this.audible(x, y, unit.player)) this.audio.playFrom(unit, weaponFireSound(unit.type, hardpoint), x, y);
+      this.hearHardpoint(hardpoint.unit, hardpoint, projectile.x, projectile.y, projectile.z);
     }
     this.pendingShots.length = remaining;
   }
@@ -6587,14 +6877,14 @@ export class World {
     if (damageDelay > 0) delay = damageDelay;
     if (delay > 0) {
       const options = damageDelay > 0
-        ? { damageType, hp, attacker: owner, from, shields, hull, proj }
+        ? { damageType, hp, attacker: owner, from, shields, hull, proj, blast: true }
         : { damageType: proj.str('Internal_Damage_Type').trim() || 'Damage_Normal' };
       this.delayed(delay, o.x, o.y, o.z, () => {
         if (!o.dead) this.damage(o, amount, { ...options, x: o.x, y: o.y, z: o.z });
       });
       return;
     }
-    this.damage(o, amount, { damageType, hp, attacker: owner, from, shields, hull, x: o.x, y: o.y, z: o.z, proj });
+    this.damage(o, amount, { damageType, hp, attacker: owner, from, shields, hull, x: o.x, y: o.y, z: o.z, proj, blast: true });
   }
 
   detonate(proj, owner, x, y, z, scale = 1, big = false) {
@@ -6607,7 +6897,7 @@ export class World {
     if (shown && healing) this.fx.made?.(detonationParticle, x, y, z);
     else if (shown) this.fx.explosion(x, y, z, Math.min(600, range * 0.8), big || range > 300, detonationParticle);
     const sfx = proj.str('Projectile_SFXEvent_Detonate') || (healing ? '' : 'Unit_Star_Destroyer_Death_SFX');
-    if (sfx && shown) this.audio.play(sfx, x, y);
+    if (sfx && shown) this.audio.play(sfx, x, y, undefined, z);
     this.areaDamage(x, y, range, dmg, proj.str('Damage_Type'), owner, {
       shields: proj.bool('Projectile_Does_Shield_Damage', true),
       hull: proj.bool('Projectile_Does_Hitpoint_Damage', true),
@@ -6770,14 +7060,16 @@ export class World {
           flown = (store.flown[row] += step),
           reach = store.reach[row],
           struck = this.shotStrike(store.team[row], x0, y0, z0, x1, y1, z1, step);
-        if (struck < 0 && !(reach > 0 ? flown >= reach : store.life[row] > 0 && age >= store.life[row])) {
+        const stopped = this.ground || this.wrecks?.length ? this.stoppedAt(struck, x0, y0, z0, x1, y1, z1) : -1;
+        if (struck < 0 && stopped < 0 && !(reach > 0 ? flown >= reach : store.life[row] > 0 && age >= store.life[row])) {
           this.shotRows[n] = row;
           ps[n++] = ps[i];
           continue;
         }
         const p = ps[i];
-        if (struck >= 0) this.shotStruck(p, struck, x0, y0, z0);
-        if (this.shotFliesOn(p, struck < 0)) {
+        if (stopped >= 0) stopShot(this, p, x0, y0, z0, stopped);
+        else if (struck >= 0) this.shotStruck(p, struck, x0, y0, z0);
+        if (this.shotFliesOn(p, struck < 0 && stopped < 0)) {
           this.shotRows[n] = row;
           ps[n++] = p;
         } else {
@@ -6790,6 +7082,7 @@ export class World {
       let keep = true;
       const step = p.speed * dt;
       p.age += dt;
+      if (p.sight) keepInSight(this, p);
       const t = p.target;
       if (p.point) {
         const dx = p.point.x - p.x,
@@ -6821,7 +7114,7 @@ export class World {
         } else store.release(row);
         continue;
       }
-      if (p.homing && (!t || t.dead || inJump(t))) {
+      if (p.homing && !p.sight && (!t || t.dead || inJump(t))) {
         p.target = p.targetHp = null;
         if (p.scan > 0) {
           p.target = this.seekTarget(p);
@@ -6897,8 +7190,12 @@ export class World {
         p.flown += step;
       }
       if (keep && p.cat !== CAT.STATIC_BOMB) {
-        const struck = this.shotStrike(p.team, x0, y0, z0, p.x, p.y, p.z, step);
-        if (struck >= 0) {
+        const struck = this.shotStrike(p.team, x0, y0, z0, p.x, p.y, p.z, step),
+          stopped = this.ground || this.wrecks?.length ? this.stoppedAt(struck, x0, y0, z0, p.x, p.y, p.z) : -1;
+        if (stopped >= 0) {
+          stopShot(this, p, x0, y0, z0, stopped);
+          keep = false;
+        } else if (struck >= 0) {
           this.shotStruck(p, struck, x0, y0, z0);
           keep = false;
         }
@@ -6981,18 +7278,32 @@ export class World {
     return hit;
   }
 
+  // Where along its step a wreck or the ground stops a shot before it reaches the unit it would strike, or -1.
+  stoppedAt(struck, x0, y0, z0, x1, y1, z1) {
+    const wreck = this.wrecks?.length ? this.wreckInFront(struck, x0, y0, z0, x1, y1, z1) : -1;
+    if (!this.ground) return wreck;
+    const met = groundInFront(this.ground, struck >= 0 ? this.strikeAlong : -1, x0, y0, z0, x1, y1, z1);
+    return wreck >= 0 && (met < 0 || wreck < met) ? wreck : met;
+  }
+
+  wreckInFront(struck, x0, y0, z0, x1, y1, z1) {
+    const along = wreckStrike(this, x0, y0, z0, x1, y1, z1);
+    return struck >= 0 && this.strikeAlong <= along ? -1 : along;
+  }
+
   // Only the direct impact chooses particles and sound. Splash damage can reach many additional parts.
   projectileImpact(shot, target, armor, x, y, z) {
     const absorbed = armor === null;
     const reduced = !absorbed && armor <= ARMOR_REDUCED_HIT;
-    const effects = shot.fx;
+    const effects = shot.fx,
+      growth = shot.from?.isFighter ? 0 : this.trueSizes && shot.from ? this.trueSizes.hearing(shot.from) : 1;
     if (this.viewerSees(target)) {
       if (absorbed) {
-        if (effects.shield) this.fx.shieldHit(x, y, z, target, effects.shield, effects.shieldDetail, Math.min(40, 6 + shot.damage * 0.5)); // Galactic War fork: size
+        if (effects.shield) this.fx.shieldHit(x, y, z, target, effects.shield, effects.shieldDetail, shot.def.name, growth, Math.min(40, 6 + shot.damage * 0.5)); // Galactic War fork: size
       } else {
         const armored = reduced && effects.armored;
         const file = armored || effects.hit;
-        if (file) this.fx.hit(x, y, z, Math.min(40, 6 + shot.damage * (armor ?? 1) * 0.5), file, armored ? effects.armoredDetail : effects.hitDetail, target); // Galactic War fork: target
+        if (file) this.fx.hit(x, y, z, Math.min(40, 6 + shot.damage * (armor ?? 1) * 0.5), file, armored ? effects.armoredDetail : effects.hitDetail, shot.def.name, growth, target); // Galactic War fork: target
       }
       const extra = absorbed
         ? (target.type._shieldHits ??= target.type.list('Shield_Hit_Particles').map(particleFile))
@@ -7001,7 +7312,7 @@ export class World {
       if (particle) this.fx.made?.(particle, x, y, z);
     }
     const sound = (reduced && effects.armoredSound) || effects.sound;
-    if (sound && this.audible(x, y, shot.owner)) this.audio.play(sound, x, y);
+    if (sound && this.audible(x, y, shot.owner)) this.audio.play(sound, x, y, undefined, z);
   }
 
   shotStruck(p, struck, x0, y0, z0) {
@@ -7054,12 +7365,12 @@ export class World {
       const explosion = particleFile(p.def.list('Death_Explosions')[0]);
       if (explosion) this.fx.explosion(p.x, p.y, p.z, p.blastRange, false, explosion);
       const sound = p.def.str('Death_SFXEvent_Start_Die');
-      if (sound && this.audible(p.x, p.y, p.owner)) this.audio.play(sound, p.x, p.y);
+      if (sound && this.audible(p.x, p.y, p.owner)) this.audio.play(sound, p.x, p.y, undefined, p.z);
     }
     if (!keep && p.reach !== undefined && !p.hitDone) {
       if (p.end && !p.hidden) {
         this.fx.hit(p.x, p.y, p.z, 8, p.end, p.fx.endDetail);
-        if (p.fx.sound && this.audible(p.x, p.y, p.owner)) this.audio.play(p.fx.sound, p.x, p.y);
+        if (p.fx.sound && this.audible(p.x, p.y, p.owner)) this.audio.play(p.fx.sound, p.x, p.y, undefined, p.z);
       }
       if (p.blastRange > 0 && p.blastDamage > 0)
         this.areaDamage(p.x, p.y, p.blastRange, p.blastDamage * p.mult, p.damageType, p.owner, {
@@ -7726,7 +8037,7 @@ export class World {
       s.scanTimer = 0;
       s.homeOf = null;
     }
-    // A sandbox team held from engaging on its own keeps only a target it was ordered to attack.
+    // A team held from engaging on its own keeps only a target it was ordered to attack.
     if (ord.kind !== 'attack' && this.calmTeams?.has(s.player.team)) {
       tgt = s.target = s.fireTarget = null;
     }
@@ -8413,6 +8724,7 @@ export class World {
       const o = s && s.order;
       wantIfHit = o && o.kind === 'guard' && o.target ? Math.min(low, top * 0.5) : low;
     }
+    let lowRoom = 0; // how near the ground its pilot wants to fly, in a battle over land
     // Battlefront mode hooks: a detour around a hangar wins over the evade jink; the obstacle probe in the move
     // step still overrides both.
     const around = this.detour ? this.detour(u, gx, gy, gz !== gz ? gzDefault : gz) : null;
@@ -8427,10 +8739,23 @@ export class World {
         gy = E.y;
         gz = E.z;
         want = E.v;
+        if (E.k) k = E.k;
+        if (E.fire) fireAt = E.fire;
+        lowRoom = E.low || 0;
       }
     }
     st.fireAt = fireAt;
-    this.fighterMoves.request(u, gx, gy, gz, gzDefault, want, wantIfHit, k, !(mode === 'idle' && !tgt), lead === u);
+    let loops = !(mode === 'idle' && !tgt),
+      leastZ = NaN;
+    if (this.ground) {
+      const way = (this.groundFlight ||= new GroundFlight(this)).guide(u, gx, gy, gz !== gz ? gzDefault : gz, lowRoom);
+      gx = way.x;
+      gy = way.y;
+      gz = way.z;
+      leastZ = way.least;
+      loops &&= way.canLoop && !st.leaving;
+    }
+    this.fighterMoves.request(u, gx, gy, gz, gzDefault, want, wantIfHit, k, loops, lead === u, leastZ);
   }
 
   // Every fighter that decided where to go this step moves together (on the job threads when there are any),
@@ -8456,8 +8781,12 @@ export class World {
     if (fighter.cloaked || fighter.holdFire) return;
     // A fighter can carry a separate launcher or ion guns alongside its own weapon.
     if (fighter.hardpoints.length) this.updateFighterHardpoints(fighter, elapsed, target);
-    const weapon = fighter.weapon;
-    if (!weapon) return;
+    if (fighter.launcher) this.fireFighterWeapon(fighter, fighter.launcher, elapsed, target);
+    if (fighter.weapon) this.fireFighterWeapon(fighter, fighter.weapon, elapsed, target);
+  }
+
+  fireFighterWeapon(fighter, weapon, elapsed, target) {
+    const state = fighter.fstate;
     if (weapon.pulsesLeft > 0) {
       weapon.pulseTimer -= elapsed;
       if (weapon.pulseTimer > 0) return;
@@ -8472,18 +8801,46 @@ export class World {
     if (weapon.cooldown > 0 || !target || target.dead || state.mode === 'break') return;
     const nearest = target.isSquad ? this.nearestOf(target, fighter) : target;
     if (!nearest) return;
-    const reach = weapon.range + nearest.hitRadius;
+    const reach = this.reachOf(fighter, weapon, nearest) + nearest.hitRadius;
     if (!nearest.free && dist2(fighter, nearest) > reach * reach) return;
-    if (!this.canShoot(fighter, weapon)) return;
+    if (!this.canShoot(fighter, weapon) || this.isHiddenFrom(fighter, nearest) || this.holdShot?.(fighter, weapon, nearest)) return;
     weapon.pulsesLeft = weapon.pulses;
-    if (this.fireFighter(fighter, weapon, target, true)) this.pulseDone(fighter, weapon);
-    else weapon.pulsesLeft = 0;
+    if (this.fireFighter(fighter, weapon, target, true)) {
+      if (weapon !== fighter.launcher) for (let bolt = 1; bolt < fighter.linked && !nearest.dead; bolt++) this.fireFighter(fighter, weapon, target, false);
+      this.pulseDone(fighter, weapon);
+    } else weapon.pulsesLeft = 0;
+  }
+
+  // Whether the land below a battle is between a craft and its target, so that a shot would only hit that.
+  isHiddenFrom(fighter, target) {
+    return !!this.ground && isBehindGround(this.ground, target, rangedTargetHeight(target) || 0, fighter.x, fighter.y, fighter.z || 0);
   }
 
   pulseDone(u, w) {
     w.pulsesLeft--;
     if (w.pulsesLeft > 0) w.pulseTimer = w.pulseDelay;
-    else w.cooldown = ((w.recharge + Math.floor(simRandom() * 11) / LOGIC_FPS) * u.mods.weaponDelay) / u.bonus.fireRate;
+    else w.cooldown = ((w.recharge + Math.floor(simRandom() * (w.isSteady ? 2 : 11)) / LOGIC_FPS) * u.mods.weaponDelay * this.paceOf(u, w)) / u.bonus.fireRate;
+  }
+
+  // From how far off the hull of a target a craft fires a gun or launcher, and how far the shot flies: computer pilots may
+  // fire missiles from farther than their launcher reaches. At a big ship that counts from the part they go for.
+  reachOf(fighter, weapon, target) {
+    const farther = fighter.fstate?.missileReach;
+    if (!(farther > weapon.range) || !isMissileGun(weapon)) return weapon.range;
+    const { squad } = fighter,
+      part = target && !target.isFighter && squad?.target === target ? squad.aim : null;
+    return part ? Math.max(farther, farther + Math.sqrt(dist2(target, fighter)) - Math.sqrt(dist2(part, fighter)) - target.hitRadius) : farther;
+  }
+
+  flightRange(fighter, weapon, target) {
+    const reach = this.reachOf(fighter, weapon, target);
+    return reach > weapon.range ? reach * MISSILE_FLIES_ON : weapon.range;
+  }
+
+  // How much longer a computer pilot waits between two shots than its craft has to.
+  paceOf(fighter, weapon) {
+    const state = fighter.fstate;
+    return state ? (isMissileGun(weapon) ? state.missileDelay : state.fireDelay) : 1;
   }
 
   fireConeOf(u) {
@@ -8497,7 +8854,7 @@ export class World {
     const weapon = fighter.weapon;
     if (target.cloaked && target.player !== fighter.player) return false;
     if ((weapon.forward ??= fighter.type.bool('Fires_Forward'))) return true;
-    const speed = weapon.proj.num('Max_Speed', 20) * LOGIC_FPS;
+    const speed = boltSpeed(this.controlRules?.values, fighter, weapon.proj) * (this.warCraft?.bolts && !isMissileGun(weapon) ? this.warCraft.bolts(fighter, target) : 1); // Galactic War fork
     if (!(speed > 0)) return false;
     const lead = leadOf(_p3, fighter.x, fighter.y, fighter.z, target, target.x, target.y, rangedTargetHeight(target) || 0, speed);
     if (!lead || (!lead.x && !lead.y && !lead.z)) return false;
@@ -8517,7 +8874,8 @@ export class World {
         if (hardpoint.cooldown > 0 || fighter.fstate.mode === 'break') continue;
       }
       if (target?.isSquad) target = this.nearestOf(target, fighter);
-      if (!target || target.dead || !this.canBear(fighter, hardpoint, target)) continue;
+      if (!target || target.dead || !this.canBear(fighter, hardpoint, target, this.reachOf(fighter, hardpoint, target))) continue;
+      if (!hardpoint.pulsesLeft && (this.isHiddenFrom(fighter, target) || this.holdShot?.(fighter, hardpoint, target))) continue;
       hardpoint.target = target;
       hardpoint.targetHp = fighter.squad?.target === target && fighter.squad.aimHp?.alive ? fighter.squad.aimHp : null;
       // Check the predicted impact point against the firing bone on every pulse.
@@ -8526,7 +8884,7 @@ export class World {
       if (--hardpoint.pulsesLeft > 0) hardpoint.pulseTimer = hardpoint.pulseDelay * modeDelay(hardpoint, abilities);
       else {
         const recharge = rand(hardpoint.rechargeMin, hardpoint.rechargeMax);
-        hardpoint.cooldown = (recharge * fighter.mods.weaponDelay * rechargeDelay(hardpoint, abilities)) / fighter.bonus.fireRate;
+        hardpoint.cooldown = (recharge * fighter.mods.weaponDelay * rechargeDelay(hardpoint, abilities) * this.paceOf(fighter, hardpoint)) / fighter.bonus.fireRate;
       }
     }
   }
@@ -8542,12 +8900,12 @@ export class World {
     const squadron = fighter.squad;
     const hardpoint = squadron?.target === target && squadron.aimHp?.alive ? squadron.aimHp : null;
     const options = weaponShotOptions(weapon, muzzle);
+    if (fighter.fstate?.missileReach > weapon.range) options.range = Math.max(options.range, this.flightRange(fighter, weapon, target));
     if ((weapon.forward ??= fighter.type.bool('Fires_Forward'))) options.forward = fighter.heading;
     else options.cone = this.fireConeOf(fighter);
     if (!this.launch(projectile, fighter, target, hardpoint, x, y, z, weapon.damageType, weapon.inaccuracy, options)) return false;
     this.spendShot(fighter, weapon);
-    const sound = fireSound(fighter.type, projectile);
-    if (sound && first && this.viewerSees(fighter)) this.audio.play(sound, x, y);
+    if (first && this.viewerSees(fighter)) this.hearWeapon(fighter, weapon, x, y, z);
     return true;
   }
 }

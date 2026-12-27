@@ -1,11 +1,12 @@
 // Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { fastForwardToggle } from './galacticspeed.js';
+import { describeType, linesBelow, loadDescriptions } from './descriptions.js';
 import { db, loadFileList } from '../gamedata.js';
 import { fetchText, fetchBinary } from '../vfs.js';
 import { BinkPlayer } from '../bink.js';
 import { movieDefinitions } from './galacticmovies.js';
 import { parseXML } from '../xml.js';
-import { loadALO, parseALO } from '../alo.js';
+import { loadALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
 import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, warmIcons, iconAdditiveUrl, tintCanvas, atlasLayer, iconSource } from '../icons.js';
 import { fontPixels } from '../fontpolicy.js';
@@ -23,11 +24,13 @@ import { playerSpecial } from './superweapon.js';
 import { SuperLaserSwitch } from './superlaserswitch.js';
 import { withKey, keysOf, keyName, onBindingsChange, tacticalKeys } from './keybinds.js';
 import { TooltipGate } from './tooltipgate.js';
-import { loadBarSkins, textureKey, decodeSkinIcons } from './barskins.js';
+import { offerReserve } from './reservechoice.js';
+import { loadBarSkins, textureKey, componentTextures, prepareBar, faceplateMeshes, faceplateTexture } from './barskins.js';
 import { isWarHero, warHeroFace } from './war/commanderbattle.js'; // Galactic War fork
 import { isWarBattle } from './war/battlemap.js'; // Galactic War fork
 import { isSuperweapon } from './war/ai/megaships.js'; // Galactic War fork
-import { tipForEntity, tipKey, tipLine } from './war/commanderhover.js'; // Galactic War fork: decision 168
+import { namedMember } from './war/herotype.js'; // Galactic War fork: a hero's squadron has the hero's name (decision 299)
+import { portraitFit, tipForEntity, roleLine, tipKey, tipLine, tipType } from './war/commanderhover.js'; // Galactic War fork: decision 168
 
 const BAR_H = 330,
   BAR_W = 1080;
@@ -106,7 +109,8 @@ const ABILITY_ICONS = {
   MISSILE_SHIELD: 'i_sa_missile_jammer',
   CONCENTRATE_FIRE: 'i_sa_all_ships_concentrate_fire',
   DEVOUR: 'i_sa_drain_life', // Galactic War fork: Darth Nihilus (war/devour.js)
-  MASS_SHADOW: 'i_sa_weaken_enemy' // Galactic War fork (war/shadowwell.js)
+  MASS_SHADOW: 'i_sa_weaken_enemy', // Galactic War fork (war/shadowwell.js)
+  SIEGE_SALVO: 'i_sa_barrage_area' // Galactic War fork (war/siegesalvo.js)
 };
 const abilityIcon = (kind, override) =>
   (override && iconUrl(override)) ||
@@ -407,47 +411,49 @@ async function tacticalShell(model, comps) {
   };
 }
 
-export async function loadFactionModel(base, faction, name) {
-  const file = base?.skins?.get(String(faction || '').toUpperCase())?.models.get(name.toUpperCase());
-  const buf = file ? await fetchBinary('Data/Art/Models/' + file, { keep: false }).catch(() => null) : null;
-  return buf ? parseALO(buf) : null;
+const barOfFaction = (base, faction) => base?.skins?.get(String(faction || '').toUpperCase()) || null;
+
+export async function loadFactionModel(base, faction, control) {
+  const bar = barOfFaction(base, faction),
+    file = bar?.models.get(control);
+  if (!file) return null;
+  const model = await loadALO(file).catch(() => null);
+  if (!model) console.warn('command bars:', bar.name, 'names a model that was not found:', file);
+  return model;
 }
 
-const variants = new Map();
+async function factionHud(base, bar, faction) {
+  const comps = new Map(base.comps);
+  for (const component of bar.components) comps.set(component.attrs.Name.toUpperCase(), component);
+  await prepareBar(bar);
+  const [shell, reinforce] = await Promise.all([
+    loadFactionModel(base, faction, 'I_TACTICAL_CONTROLS'),
+    loadFactionModel(base, faction, 'I_MAIN_REINFORCE')
+  ]);
+  return {
+    ...base,
+    bar,
+    comps,
+    ...(shell ? await tacticalShell(shell, comps) : {}),
+    ...(reinforce ? { reinforce: uiMeshes(reinforce) } : {})
+  };
+}
+
+// one for each bar, which several factions can share
+const factionHuds = new Map();
 export async function loadHudAssets(faction = '') {
-  const base = await loadBaseHud();
-  const key = String(faction || '').toUpperCase(),
-    skin = base?.skins?.get(key);
-  if (!skin || (!skin.models.size && !skin.xml.length)) return base;
-  if (!variants.has(key))
-    variants.set(
-      key,
-      (async () => {
-        const comps = new Map(base.comps);
-        for (const xml of await Promise.all(skin.xml.map(f => fetchText('Data/XML/' + f).catch(() => null))))
-          if (xml)
-            for (const top of parseXML(xml).children) for (const c of top.children) if (c.attrs.Name) comps.set(c.attrs.Name.toUpperCase(), c);
-        const named = [];
-        for (const c of comps.values())
-          for (const k of c.children) if (/Texture_Name|Overlay_Name/i.test(k.tag)) named.push(...k.text.trim().split(/\s+/));
-        await decodeSkinIcons(skin, named);
-        const [shell, reinforce] = await Promise.all([
-          loadFactionModel(base, key, 'I_TACTICAL_CONTROLS'),
-          loadFactionModel(base, key, 'I_MAIN_REINFORCE')
-        ]);
-        return {
-          ...base,
-          comps,
-          ...(shell ? await tacticalShell(shell, comps) : {}),
-          ...(reinforce ? { reinforce: uiMeshes(reinforce) } : {}),
-          faction: key
-        };
-      })().catch(e => {
+  const base = await loadBaseHud(),
+    bar = barOfFaction(base, faction);
+  if (!bar) return base;
+  if (!factionHuds.has(bar))
+    factionHuds.set(
+      bar,
+      factionHud(base, bar, faction).catch(e => {
         console.warn('command bar of', faction, e);
         return base;
       })
     );
-  return variants.get(key);
+  return factionHuds.get(bar);
 }
 
 let pending = null;
@@ -495,16 +501,17 @@ async function buildBaseHud() {
   if (padShell) assets.padMenu = uiMeshes(padShell);
   if (evil && good && evilTex && goodTex)
     assets.heroes = { evil: { meshes: uiMeshes(evil), tex: evilTex }, good: { meshes: uiMeshes(good), tex: goodTex } };
-  const names = [];
-  for (const c of comps.values())
-    for (const k of c.children) if (/Texture_Name|Overlay_Name/i.test(k.tag)) names.push(...k.text.trim().split(/\s+/));
+  const names = componentTextures(comps.values());
   for (const t of db.types.values()) {
     const n = t.str('Icon_Name');
     if (n) names.push(n);
   }
   for (const n of Object.values(ABILITY_ICONS)) names.push(n + '.tga');
   await warmIcons(names);
-  assets.skins = await loadBarSkins().catch(() => new Map());
+  assets.skins = await loadBarSkins().catch(e => {
+    console.warn('command bars', e);
+    return new Map();
+  });
   return assets;
 }
 
@@ -575,6 +582,7 @@ export const exactViewport = () => ({
 export class CommandBar {
   constructor(game, ui, data) {
     this.game = game;
+    loadDescriptions();
     this.ui = ui;
     this.world = game.world;
     this.player = game.human;
@@ -586,7 +594,7 @@ export class CommandBar {
     this.rshell = data.reinforce;
     this.padShell = data.padMenu || null;
     this.heroShells = data.heroes || null;
-    this.skin = data.skins?.get(String(this.player?.factionName || '').toUpperCase()) || null;
+    this.skin = barOfFaction(data, this.player?.factionName);
     this.root = document.getElementById('cmdbar');
     this.root.replaceChildren();
     this.sig = '';
@@ -660,13 +668,13 @@ export class CommandBar {
     const n = this.textureName(name, prop, index);
     return this.skinIcon(n) || iconUrl(n);
   }
+  // a texture's picture and size: the bar's own, or the one in the command bar texture
+  picture(name) {
+    const own = this.skinIcon(name);
+    return own ? { url: own, rect: this.skin.rects.get(textureKey(name)), ownArt: true } : { url: iconUrl(name), rect: iconCanvasRect(name) };
+  }
   skinIcon(name) {
     return (name && this.skin?.icons.get(textureKey(name))) || '';
-  }
-  skinTexture(name) {
-    // a .tga name loads the .tga when the game has one and the .dds of the same name when it does not (as in the
-    // original game), so mods that ship their bar art only as a .tga still get their faceplate
-    return this.skin?.files.get(textureKey(name)) || name;
   }
   rect(name) {
     const m = this.shell.get(name.toUpperCase());
@@ -1077,26 +1085,20 @@ export class CommandBar {
     return t;
   }
 
-  async drawFaceplate({ exclude = [], splitTop = false } = {}) {
-    const f = this.player.factionName.toUpperCase();
-    const altOf = n => {
-      const m = /_ALT(\d+)$/.exec(n);
-      return m ? +m[1] : -1;
-    };
-    const visible = [...this.shell].filter(([n, m]) => !exclude.includes(n) && !m.hidden && m.texture && m.indices.length >= 3);
-    const mine =
-      (this.skin && visible.find(([n, m]) => altOf(n) >= 0 && this.skin.files.has(textureKey(m.texture)))) ||
-      visible.find(([n]) => altOf(n) >= 0 && n.includes(f));
-    const alt = mine ? altOf(mine[0]) : Math.min(...visible.map(([n]) => altOf(n)).filter(n => n >= 0), 0);
-    const pick = visible
-      .filter(([n]) => altOf(n) < 0 || altOf(n) === alt)
-      .map(([, m]) => m)
+  async drawFaceplate({ control = 'I_TACTICAL_CONTROLS', exclude = [], splitTop = false } = {}) {
+    const visible = [...this.shell].filter(([name, mesh]) => !exclude.includes(name) && !mesh.hidden && mesh.texture && mesh.indices.length >= 3);
+    const shown = faceplateMeshes(this.skin, this.player.factionName, visible);
+    const ownFaceplate = this.skin?.faceplates.get(control),
+      replaced = ownFaceplate && faceplateTexture(shown);
+    const textureOf = ({ texture }) => (replaced && textureKey(texture) === replaced ? ownFaceplate : texture);
+    const pick = shown
+      .map(([, mesh]) => mesh)
       .sort((p, q) => (p.depth ?? 0) - (q.depth ?? 0) || q.rect.w * q.rect.h - p.rect.w * p.rect.h);
     const W = Math.max(BAR_W, ...pick.map(m => Math.ceil(m.rect.x + m.rect.w))),
       H = Math.max(BAR_H, ...pick.map(m => Math.ceil(m.rect.y + m.rect.h)));
     const version = (this._plateVersion = (this._plateVersion || 0) + 1);
     const images = new Map();
-    for (const mesh of pick) images.set(mesh, await loadTextureCanvas(this.skinTexture(mesh.texture)).catch(() => null));
+    for (const mesh of pick) images.set(mesh, await loadTextureCanvas(textureOf(mesh)).catch(() => null));
     if (version !== this._plateVersion) return;
     // The engine draws the faceplate meshes straight to the screen, so each screen pixel samples the art once. Paint
     // the plate one canvas pixel to one device pixel at the plate's own sub-pixel offset, then move the canvas onto
@@ -1323,7 +1325,7 @@ export class CommandBar {
     root.appendChild(mm);
     const scan = this.shell.get('RADAR');
     if (scan && scan.texture)
-      loadTextureCanvas(this.skinTexture(scan.texture)).then(cv => {
+      loadTextureCanvas(this.skin?.radarScan || scan.texture).then(cv => {
         if (!cv) return;
         const o = this.place(el('scan', root), 'radar');
         o.style.backgroundImage = css(cv.toDataURL());
@@ -1674,9 +1676,12 @@ export class CommandBar {
   }
 
   showInfo(type, { builder = null, pinned = false, flagship = false, unitName = '', description = '', commander = null } = {}) {
-    const key =
-      type.name + '|' + (builder ? builder.id : '') + (flagship ? '|flagship' : '') + (unitName ? '|' + unitName : '') + (description ? '|d:' + description : '') + tipKey(commander); // Galactic War fork: a hero's own text, avatar and rank
+    const tech = (builder?.player || this.player)?.techLevel,
+      written = describeType(type, tech)?.join('\n'),
+      below = linesBelow(type, tech).join('\n'),
+      key = type.name + '|' + (builder ? builder.id : '') + (flagship ? '|flagship' : '') + (unitName ? '|' + unitName : '') + (written ? '|' + written : '') + (below ? '|' + below : '') + (description ? '|d:' + description : '') + tipKey(commander); // Galactic War fork: a hero's own text, avatar and rank
     this.infoPinned = pinned;
+    description ||= commander?.about || ''; // Galactic War fork: decision 299
     const box = this.info;
     if (this.infoKey === key) {
       box.classList.remove('hidden');
@@ -1695,16 +1700,16 @@ export class CommandBar {
       return c && c.has(k) ? c : type;
     };
     const craft = db.type(type.list('Squadron_Units')[0]);
-    const name = (craft && db.t(craft.str('Text_ID'))) || db.t(src('Text_ID').str('Text_ID')) || type.name.replace(/_/g, ' ');
+    const name = (craft && !namedMember(type) && db.t(craft.str('Text_ID'))) || db.t(src('Text_ID').str('Text_ID')) || type.name.replace(/_/g, ' ');
     const cls = db.t(src('Encyclopedia_Unit_Class').str('Encyclopedia_Unit_Class'));
-    const text =
-      description ||
+    const ownText = () =>
       src('Encyclopedia_Text')
-      .list('Encyclopedia_Text')
-      .map(id => db.text.get(id.toUpperCase()))
-      .filter(s => s !== undefined)
-      .join('\n')
-      .replace(/\\n/g, '\n');
+        .list('Encyclopedia_Text')
+        .map(id => db.text.get(id.toUpperCase()))
+        .filter(s => s !== undefined)
+        .join('\n')
+        .replace(/\\n/g, '\n');
+    const text = [description || written || ownText(), below].filter(Boolean).join('\n \n');
     const icons = k =>
       src(k)
         .list(k)
@@ -1729,14 +1734,16 @@ export class CommandBar {
     this.layoutUnitCard(q('.unit-card'), {
       portrait: iconNameFor(type),
       population: pop,
-      heading: flagship ? name + ' - ' + db.t('TEXT_FLAGSHIP') : name,
-      subtitle: commander ? tipLine(commander) : unitName ? `"${unitName}"` : cls,
+      heading: commander ? tipLine(commander) : flagship ? name + ' - ' + db.t('TEXT_FLAGSHIP') : name,
+      subtitle: commander ? roleLine(commander, name, classColumns(abilities.length)) : unitName ? `"${unitName}"` : cls,
       cost: builder ? cost : undefined,
       abilities,
       text
     });
     // Galactic War fork: the commander's avatar in place of the ship portrait (decision 168)
     if (commander) Object.assign(q('.eicon').style, { backgroundImage: css(commander.face), backgroundSize: 'cover', backgroundPosition: 'center', borderRadius: '50%' });
+    const fit = portraitFit(type, commander, pop); // a hero's portrait clear of the population number (decision 299)
+    if (fit.scale !== 1) q('.eicon').style.transform = `translateX(${fit.shift}px) scale(${fit.scale})`;
     const fill = (sel, label, list) => {
       const d = q(sel);
       d.style.display = list.length ? '' : 'none';
@@ -1970,8 +1977,8 @@ export class CommandBar {
       this.hoverTip = shown
         ? {
             id: shown,
-            key: shown.type.name + (options.flagship ? '|flagship' : '') + '|' + options.unitName + '|' + options.description + tipKey(options.commander),
-            show: () => this.showInfo(shown.type, options)
+            key: tipType(shown).name + (options.flagship ? '|flagship' : '') + '|' + options.unitName + '|' + options.description + tipKey(options.commander),
+            show: () => this.showInfo(tipType(shown), options)
           }
         : null;
     }
@@ -2091,7 +2098,7 @@ export class CommandBar {
     this.setReadout(this.tPlanet, 'Text_Planet_tactical', battlePlanetName(game));
     this.setReadout(this.tTech, 'Text_Tactical_Tech', this.techReadoutShown() ? `${db.t('TEXT_TECH') || 'Tech:'} ${shown}` : '');
     // Galactic War fork: stop before the population icon (placed in the HUD setup) rather than run under it
-    this.setReadout(this.tPop, 'Text_Planetary_Pop', `${p.pop}/${p.popCap}`, this.popTextRoom);
+    this.setReadout(this.tPop, 'Text_Planetary_Pop', `${Math.round(p.pop)}/${p.popCap}`, this.popTextRoom);
     this.bPause.classList.toggle('sel', game.paused);
     this.bFast.classList.toggle('sel', game.speed > 1);
     const reinforcing = game.reinforcementsEnabled?.[String(p.factionName || '').toUpperCase()] !== false;
@@ -2445,7 +2452,7 @@ export class CommandBar {
       // Galactic War fork: the commander's flagship is a hero by its entity, not its type (war/commanderbattle.js)
       const war = isWarHero(e);
       if (e.dead || e.hyper || e.player.id < 0 || !(war || isHero(type) || owner.bool('Is_Named_Hero') || (atWar && isSuperweapon(type)))) return;
-      const h = war ? { e, type, face: warHeroFace(w, e) } : { e, type };
+      const h = war ? { e, type, face: warHeroFace(w, e), commander: tipForEntity(w.warCommander, e) } : { e, type };
       if (e.player === p) (war ? mine.unshift(h) : mine.push(h));
       else if (e.player.team === p.team) allies.push(h);
       else theirs.push(h);
@@ -2462,7 +2469,15 @@ export class CommandBar {
   }
 
   heroHover(h, on) {
-    if (on) this.tipOn('hero' + h.e.id, h.type);
+    // Galactic War fork: a commander's portrait tells who they are, a player on the other side too (war/commanderhover.js)
+    const c = on && h.commander;
+    if (c)
+      this.tipTarget = {
+        id: 'hero' + h.e.id,
+        key: h.type.name + tipKey(c),
+        show: () => this.showInfo(h.type, { unitName: h.e.unitName || '', description: h.e.unitDescription || '', commander: c })
+      };
+    else if (on) this.tipOn('hero' + h.e.id, h.type);
     else this.hideInfo();
   }
 
@@ -2571,7 +2586,7 @@ export class CommandBar {
     const bar = this.heroBars[side],
       shell = this.heroShells[side],
       good = side === 'good';
-    const sig = list.map(h => h.e.id + (h.face ? ':' + h.face.length + h.face.slice(-24) : '')).join(); // Galactic War fork: a portrait change redraws
+    const sig = list.map(h => h.e.id + (h.face ? ':' + h.face.length + h.face.slice(-24) : '') + (h.dim ? '-' : '')).join(); // Galactic War fork: a portrait change redraws
     if (sig !== bar.sig) {
       bar.sig = sig;
       bar.el.replaceChildren();
@@ -2619,6 +2634,7 @@ export class CommandBar {
         const d = document.createElement('div');
         d.className = 'heroslot' + (good && h.e.player === this.player ? ' mine' : '');
         d.style.cssText = `${edge}:${X(m.origin.x) - m.rect.w / 2}px;top:${-m.origin.y - m.rect.h / 2}px;width:${m.rect.w}px;height:${m.rect.h}px`;
+        if (h.dim) d.style.opacity = 0.45; // Galactic War fork: an enemy out of sight (war/sightings.js)
         d.innerHTML = '<i class="ring"></i><i class="face"></i><i class="over"></i><i class="hp"><b></b></i>';
         const [ring, face, over, hp] = d.children;
         const inset = ((1 - scale) / 2) * 100,
@@ -2646,11 +2662,11 @@ export class CommandBar {
         });
         hp.style.backgroundImage = css(this.tex('hero_hb_' + side + '00', 'Bar_Texture_Name'));
         // The encyclopedia popup the unit buttons show, not a native title, for every hero icon, own or not.
-        d.setAttribute('aria-label', db.t(h.type.str('Text_ID')) || h.type.name.replace(/_/g, ' '));
+        d.setAttribute('aria-label', h.commander?.name || db.t(h.type.str('Text_ID')) || h.type.name.replace(/_/g, ' '));
         d.onmouseenter = () => this.heroHover(d._h, true);
         d.onmouseleave = () => this.heroHover(d._h, false);
         d.onmousedown = ev => ev.stopPropagation();
-        if (good && h.e.player === this.player) {
+        if ((good || h.sighted) && h.e.player === this.player) {
           const c = this.comp(id);
           d.onmouseenter = () => {
             this.game.audio.play(c.val('Mouse_Over_SFX'));
@@ -2723,7 +2739,7 @@ export class CommandBar {
       cv.style.cssText = `position:absolute;left:0;top:0;width:${Math.ceil(R.w)}px;height:${Math.ceil(R.h)}px`;
       frames.set(rows, cv);
       const frame = cv;
-      this.frameArt ||= loadTextureCanvas(mesh.texture);
+      this.frameArt ||= loadTextureCanvas(this.skin?.reinforcements || mesh.texture);
       this.frameArt.then(img => {
         if (img) drawMesh(frame.getContext('2d'), img, mesh, (x, y) => [(x + ox) * 3, (oy - y) * 3]);
       });
@@ -2754,6 +2770,7 @@ export class CommandBar {
       s.style.setProperty('--over', css(iconAdditiveUrl('i_button_unit_frame_select.tga')));
       s.innerHTML = `<span>${n > 1 ? n : ''}</span>`;
       s.onmouseenter = () => this.tipOn('rein' + i, t);
+      offerReserve(this.ui, s, t, full(t));
       if (full(t)) {
         // The slot's Disabled_Texture_Name is drawn over the icon, as the original does.
         const slot = `r_${String(r).padStart(2, '0')}${String(c).padStart(2, '0')}`;

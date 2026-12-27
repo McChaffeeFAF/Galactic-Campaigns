@@ -8,19 +8,13 @@
 // ground forces and buildings go, control changes, and the story hears of it.
 import { db } from '../../gamedata.js';
 import { applyInvasionResult } from '../invasion.js';
-import { enemy, hidden } from '../galacticrelation.js';
+import { allied, enemy, hidden } from '../galacticrelation.js';
 import { shroudBinds } from './shroudtaint.js';
 
 /** How often the orbit of every planet is looked at, in galactic seconds. */
 export const CAPTURE_CHECK_SECONDS = 2;
 
 const key = x => String(x || '').toUpperCase();
-const allied = (a, b) =>
-  key(a) === key(b) ||
-  !!db
-    .faction(a)
-    ?.list('Allies')
-    .some(n => key(n) === key(b));
 
 /** The one hostile side holding a planet's orbit alone, or null. */
 export function captor(g, p, zones = null) {

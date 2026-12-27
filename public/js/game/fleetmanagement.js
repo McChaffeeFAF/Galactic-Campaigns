@@ -2,6 +2,7 @@
 import { embarkGround, landFriendly } from './invasion.js';
 import { db } from '../gamedata.js';
 import { isHumanFaction } from './galaxy.js';
+import { allied } from './galacticrelation.js';
 
 export const pathfinderCell = () => '0000';
 export const pathfinderAuto = () => Math.trunc(db.constants?.num('Pathfinder_Slot_Index', 999) ?? 999) === -1;
@@ -30,10 +31,18 @@ const spaceSuperweapon = record =>
     ?.list('SpaceBehavior')
     .some(b => b.toUpperCase() === 'TACTICAL_SUPER_WEAPON') ?? false;
 
+/** Galactic War fork: a commander moves nothing but a ship of theirs into the scout's place, and out of it (decision 394). */
+function placeScout(c, source, target) {
+  const [u] = source.records || [];
+  if (source.kind !== 'fleet' || target.kind !== 'fleet' || !u || !c.owns(u)) return false;
+  if (target.pf && !target.slot) return c.setScout(u);
+  return !target.slot && c.isScout(u) && c.setScout(null);
+}
+
 export function dropOverviewUnits(game, source, target) {
   if (!source || !target || game.busy || game.over || game.controlsLocked) return false;
   // Galactic War fork: the sandbox commander's fleet is never split, and the AI's ships aren't theirs (war/commander.js)
-  if (game.commander) return false;
+  if (game.commander) return placeScout(game.commander, source, target);
   const g = game.galaxy,
     owner = game.me,
     p = g.planets[target.planet];
@@ -51,7 +60,7 @@ export function dropOverviewUnits(game, source, target) {
     return !!fleet;
   }
   if (source.kind !== 'fleet' || !source.fleet || source.fleet.owner !== owner) return false;
-  if (p.owner === owner) return landFriendly(g, source.fleet, p.index, { records: source.records });
+  if (allied(owner, p.owner)) return landFriendly(g, source.fleet, p.index, { records: source.records });
   return !!game.land(source.fleet, p.index, { records: source.records });
 }
 export function reachableFleetPlanets(g, from) {

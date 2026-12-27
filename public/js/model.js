@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { diag } from './diag.js';
 import * as THREE from '../vendor/three/build/three.module.js';
 import { loadALO } from './alo.js';
@@ -9,6 +10,7 @@ import { fetchBinary } from './vfs.js';
 import { planetEnvironment } from './planetlighting.js';
 import { env as gpuEnv } from './gpu/env.js';
 import { skyAtlas } from './skyreflect.js';
+import { hullMetal, hullSky } from './game/war/pbr.js'; // Galactic War fork
 import { loadModEffect, modEffectNow, effectUniforms } from './d3d9/material.js';
 
 const noShadow = new THREE.DepthTexture(1, 1);
@@ -744,6 +746,8 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
   const detail = gfx.shader | 0;
   if (shader.includes('bump') && p.NormalTexture && detail >= 2) defines.BUMP = 1;
   if (shader.includes('reflect') && detail >= 1) defines.REFLECT = 1;
+  const hull = defines.BUMP && !defines.REFLECT && !unlit && !alpha && !SPEC_GLOW.test(shader) && !/asteroid/i.test(p.BaseTexture || ''); // Galactic War fork
+  if (hull) defines.HULL = 1;
   const specGlow = SPEC_GLOW.test(shader) && !unlit;
   if (detail < 1) {
   } else if (specGlow) defines.SPECGLOW = 1;
@@ -784,7 +788,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
       emissive: { value: specGlow && !defines.SPECGLOW ? new THREE.Color(0, 0, 0) : c3(p.Emissive, 0) },
       diffuse: { value: diffuse },
       specular: { value: c3(p.Specular, 1) },
-      shininess: { value: p.Shininess ?? 32 },
+      shininess: { value: hull ? hullMetal(p.BaseTexture) : (p.Shininess ?? 32) }, // (hull: Galactic War fork, war/pbr.js)
       opacity: { value: 1 },
       tint: { value: new THREE.Vector4(1, 1, 1, 0) },
       alphaRef: { value: -1 },
@@ -798,7 +802,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
       ...(nebula ? { nebulaWave: { value: new THREE.Vector3(p.DistortionScale ?? 0, p.SFreq ?? 0, p.TFreq ?? 0) } } : {}),
       ...(rocky ? { detailScale: { value: 0.09 } } : {}),
       ...(skydome ? skydomeUniforms(p) : {}),
-      ...(defines.REFLECT ? { skyAtlas } : {}),
+      ...(defines.REFLECT ? { skyAtlas } : hull ? { skyAtlas: hullSky } : {}),
       ...(skinned ? { boneMatrices: { value: IDENTITY_BONES } } : {})
     },
     side: (additive || alpha) && !/nebula/.test(shader) ? THREE.FrontSide : THREE.DoubleSide,
@@ -806,7 +810,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
     depthWrite: !(additive || alpha),
     blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending
   });
-  if (defines.REFLECT) m.clone = keepSkyAtlas;
+  if (defines.REFLECT || hull) m.clone = keepSkyAtlas; // (hull: Galactic War fork)
   if (additive) {
     m.blendSrc = THREE.OneFactor;
     m.blendDst = THREE.OneFactor;
@@ -915,12 +919,14 @@ const DEPTH_FUNCTIONS = [null, THREE.NeverDepth, THREE.LessDepth, THREE.EqualDep
 const STENCIL_FUNCTIONS = [null, THREE.NeverStencilFunc, THREE.LessStencilFunc, THREE.EqualStencilFunc, THREE.LessEqualStencilFunc, THREE.GreaterStencilFunc, THREE.NotEqualStencilFunc, THREE.GreaterEqualStencilFunc, THREE.AlwaysStencilFunc];
 const STENCIL_OPERATIONS = [null, THREE.KeepStencilOp, THREE.ZeroStencilOp, THREE.ReplaceStencilOp, THREE.IncrementStencilOp, THREE.DecrementStencilOp, THREE.InvertStencilOp, THREE.IncrementWrapStencilOp, THREE.DecrementWrapStencilOp];
 // D3DRENDERSTATETYPE
-const RS = { zEnable: 7, zFunc: 23, stencilEnable: 52, stencilFail: 53, stencilZFail: 54, stencilPass: 55, stencilFunc: 56, stencilRef: 57, stencilMask: 58, stencilWriteMask: 59, colorWriteEnable: 168 };
+const RS = { zEnable: 7, cullMode: 22, zFunc: 23, stencilEnable: 52, stencilFail: 53, stencilZFail: 54, stencilPass: 55, stencilFunc: 56, stencilRef: 57, stencilMask: 58, stencilWriteMask: 59, colorWriteEnable: 168 };
 
 // The depth, colour write and stencil states a pass sets as plain values.
-function applyEffectStates(m, compiled) {
+export function applyEffectStates(m, compiled) {
   const states = compiled.renderStates;
   const has = number => states.has(number);
+  // (3 culls the back, which is what a pass that sets nothing gets)
+  if (has(RS.cullMode)) m.userData.bothSides = states.get(RS.cullMode) !== 3;
   if (has(RS.zEnable)) m.depthTest = !!states.get(RS.zEnable);
   if (has(RS.zFunc)) m.depthFunc = DEPTH_FUNCTIONS[states.get(RS.zFunc)] ?? m.depthFunc;
   if (has(RS.colorWriteEnable)) m.colorWrite = (states.get(RS.colorWriteEnable) & 7) !== 0;
@@ -1564,7 +1570,9 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
     o.userData.rest = sharedRest ? sharedRest[i].rest : { p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() };
     o.visible = b.visible;
     inst.bones.push(o);
-    inst.boneByName.set(b.name.toUpperCase(), o);
+    // of bones with the same name the first counts, as in the original game
+    const key = b.name.toUpperCase();
+    if (!inst.boneByName.has(key)) inst.boneByName.set(key, o);
     if (b.billboard) inst.billboards.push({ bone: o, mode: b.billboard });
   });
   model.bones.forEach((b, i) => (b.parent >= 0 ? inst.bones[b.parent] : inst.root).add(inst.bones[i]));
@@ -1602,7 +1610,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
     } else if (altOf && altOf[1] !== '0' && !showHidden && !alts) continue;
     const group = new PartGroup();
     group.name = mesh.name;
-    group.visible = !mesh.hidden || showHidden;
+    group.visible = (!mesh.hidden && !mesh.veil) || showHidden; // Galactic War fork: (veil, war/hulltone.js)
     if (alts && altOf && !alt) {
       ((inst.alts ||= [])[+altOf[1]] ||= []).push(group);
       if (altOf[1] !== '0') group.visible = false;

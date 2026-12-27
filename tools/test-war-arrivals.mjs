@@ -4,6 +4,7 @@
 // with --mod <path> or SWR_TEST_MOD, else vanilla. Runs headless.
 import assert from 'node:assert/strict';
 import { T, arrive, battle, run } from './war-spacing-scene.mjs';
+import { RESERVE_WAIT, warNearestArrival, warOnField, warReservesComing } from '../public/js/game/war/arrivals.js';
 import { SPACING, boxAt, boxesMeet, placedHull, takesRoom, unitBox } from '../public/js/game/war/hulls.js';
 
 const ISD = T('Star_Destroyer'),
@@ -103,6 +104,49 @@ const n = (t, k) => Array(k).fill(t);
     true,
     "the player's own call-in is refused too"
   );
+  {
+    const free = warNearestArrival(w, rebel, NEB, neb.x, neb.y, 0),
+      off = Math.round(Math.hypot(free.x - neb.x, free.y - neb.y));
+    assert.equal(
+      w.cantReinforce(rebel, free.x, free.y, 0, NEB, 0),
+      null,
+      "decision 375: a player's call comes in at the nearest free spot"
+    );
+    assert(off >= 400 && off <= 2500, `${off} away`);
+    assert.deepEqual(warNearestArrival(w, rebel, NEB, free.x, free.y, 0), free, 'a free spot is kept');
+  }
   console.log(`ok   no arrival on or within ${SPACING.exclusion} of an enemy capital ship, mega ship or structure`);
+}
+// ---- decision 371: a side whose entry area the enemy sits on comes in elsewhere, and hasn't lost while it can --------------------------
+{
+  const g = await battle({ sides: [n(MC, 40), n(ISD, 6)], station: STATION, fleet: true }),
+    { w, teams } = g,
+    [rebel] = teams[0].players,
+    area = w.warEntryAreas.find(a => a.team === 0);
+  arrive(w);
+  const foes = w.units.filter(u => u.isMobile && !u.isFighter && !u.squad && u.player.team === teams[1]);
+  foes.forEach((u, i) => Object.assign(u, { x: area.x + (i % 3) * 2500 - 2500, y: area.y + Math.floor(i / 3) * 2500 - 1250 }));
+  for (const u of w.units) if (u.player.team === teams[0]) u.dead = true;
+  for (const q of w.squads) if (q.player.team === teams[0]) q.dead = true;
+  w.recountPop();
+  const waiting = rebel.reinforcements.length;
+  assert(waiting > 5, `a reserve waits (${waiting})`);
+  assert(warReservesComing(w, teams[0]), 'not beaten while its reserve can come');
+  const st = { r: 0 };
+  let e = null,
+    tries = 0;
+  for (; !e && tries < 400; tries++) e = w.reinforceStep(rebel, [rebel.aiPool.find(r => r.type === MC)], g.book.anchors[0], st);
+  assert(e, 'a reserve ship finds another way in');
+  assert(tries < 100, `within three seconds of trying (${tries} tries)`);
+  const { tx, ty } = e.hyper;
+  assert(tx > w.min.x && tx < w.max.x && ty > w.min.y && ty < w.max.y, 'on the map');
+  // it doesn't go on for ever: with no ship getting in, the side has lost after a minute
+  w.time += RESERVE_WAIT + 1;
+  assert.equal(warReservesComing(w, teams[0]), false, 'a minute without one ends it');
+  warOnField(w, teams[0]);
+  assert(warReservesComing(w, teams[0]), 'counted anew once a ship was on the field');
+  rebel.reinforcements.length = 0;
+  assert.equal(warReservesComing(w, teams[0]), false, 'and without a reserve it is beaten at once');
+  console.log(`ok   ${waiting} ships waited behind an enemy fleet on their entry area; the first came in elsewhere after ${tries} tries`);
 }
 process.exit(0);

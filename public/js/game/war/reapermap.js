@@ -1,8 +1,10 @@
 // Galactic War fork (GPL-3.0-or-later): the Dark Reaper on the galaxy map: the size of its model there, and the pink ring round
 // each world its aura reaches (war/reaper.js, DESIGN.md §6 decision 256). Everyone sees the ring.
 import * as THREE from 'three';
+import { db } from '../../gamedata.js';
 import { REAPER } from './heroshipdata.js';
 import { VONG_MAP_SCALE } from './vongdata.js';
+import { fleetModel } from './starmap.js';
 
 /** The scale of a fleet's own model where that is a ship's battle model, or null. */
 export const warFleetScale = file => {
@@ -10,10 +12,13 @@ export const warFleetScale = file => {
   return name === REAPER.model.toUpperCase() ? REAPER.mapScale : (VONG_MAP_SCALE[name] ?? null);
 };
 
+/** The marker of a fleet with no model of its own. */
+const commonFleetModel = () => db.type('Galactic_Fleet')?.str('Galactic_Model_Name') || 'w_planet_fleet.alo';
+
 /** Whether a fleet's model was loaded before a ship with a model of ours there joined it, or after one that has left. */
-export function staleFleetModel(f, file) {
-  const ours = name => (warFleetScale(name) === null ? '' : String(name).toUpperCase());
-  return ours(f.units.map(u => u.type.str('Galactic_Fleet_Override_Model_Name')).find(Boolean)) !== ours(file);
+export function staleFleetModel(g, f, file) {
+  const now = fleetModel(g, f);
+  return now ? now.toUpperCase() !== String(file).toUpperCase() : f.units.length > 0 && file !== commonFleetModel();
 }
 
 // The model is a few dozen pixels wide there and its own lights are lost, so its heart gets a glow that isn't: part of the model,

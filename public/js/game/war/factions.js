@@ -14,6 +14,16 @@ import { placeStartingForce } from '../galaxy.js';
 /** Factions the war takes off the map, and who gets what they held. */
 export const WAR_REMOVED_FACTIONS = ['Warlords', 'Republic', 'Cartels', 'Rebel'];
 export const WAR_INDEPENDENTS = 'Independents';
+/** The war's own faction colours (decision 338): the mod gives the Independents the very yellow of the Zann Consortium. */
+export const WAR_COLOURS = { Independents: '255, 92, 200, 255' };
+export function applyWarColours(db, colours = WAR_COLOURS) {
+  for (const [name, colour] of Object.entries(colours)) {
+    const f = db.faction(name);
+    if (!f) continue;
+    for (const k of ['color', 'display_font_color']) f.props.set(k, [colour]);
+    for (const c of ['_raw', '_num', '_list', '_bool']) delete f[c];
+  }
+}
 /**
  * The removed factions' heroes and who inherits them (decision 51): the Warlords' go to the Empire,
  * the Republic Pretenders' to the Rebels, the Hutt Cartels' to the Underworld. Remake's story

@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { speedTime } from './pathcore.js';
 
 // Route times are in seconds. Frame zero is the first update of this course.
@@ -15,24 +16,47 @@ function brake(last, previous, deceleration, idleSpeed) {
   last.t += Math.max(0, (speed - last.speed) / deceleration - brakingDistance / speed);
 }
 
-function speedChange(start, end, acceleration, deceleration, alignment) {
+function speedChange(start, end, acceleration, deceleration, alignment, resumed) {
   if (Math.abs(end.speed - start.speed) < minimumSpeed || Math.cos(end.h - start.h) < alignment) return;
   const speedingUp = end.speed > start.speed;
   const distance = Math.hypot(end.x - start.x, end.y - start.y);
   const changing = Math.abs(end.speed ** 2 - start.speed ** 2) / (2 * (speedingUp ? acceleration : deceleration));
   if (changing + acceleration / (framesPerSecond ** 2) >= distance) return;
+  // Galactic War fork: the way through a bend is longer than the straight line, and the ship faces along the bend. The point was set
+  // on the straight line, and all the time left over went to the short piece it cuts off: the curve there ran back on itself, and
+  // the ship faced backwards for a few frames. In a bend the piece lies along the ship's heading and takes just the time it needs.
   const fraction = (speedingUp ? changing : distance - changing) / distance;
-  const cruise = (distance - changing) / Math.max(start.speed, end.speed);
-  return {
+  const fastest = Math.max(start.speed, end.speed), cruise = (distance - changing) / fastest;
+  const straight = {
     x: start.x + (end.x - start.x) * fraction, y: start.y + (end.y - start.y) * fraction,
-    h: start.h, speed: Math.max(start.speed, end.speed), t: speedingUp ? end.t - cruise : start.t + cruise
+    h: start.h, speed: fastest, t: speedingUp ? end.t - cruise : start.t + cruise
   };
+  const from = speedingUp ? start : end;
+  if (Math.cos(Math.atan2(end.y - start.y, end.x - start.x) - from.h) <= Math.SQRT1_2) return straight;
+  const time = changing / ((start.speed + end.speed) / 2), way = speedingUp ? changing : -changing;
+  const bend = {
+    x: from.x + Math.cos(from.h) * way, y: from.y + Math.sin(from.h) * way,
+    h: from.h, speed: fastest, t: speedingUp ? start.t + time : end.t - time
+  };
+  if (!resumed) return bend;
+  // Each of the two leaves the time that is over to one of its pieces. A leg taken up again after a fight can have much of it, and at
+  // full speed it threw the ship off its course there. The point is taken whose pieces come closest to the speed they are flown at.
+  return misfit(start, bend, end) <= misfit(start, straight, end) ? bend : straight;
+}
+
+// How far the worse of a leg's two pieces is from the time it takes at its speed, as a factor.
+function misfit(start, point, end) {
+  const off = (a, b) => {
+    const time = Math.hypot(b.x - a.x, b.y - a.y) / ((a.speed + b.speed) / 2), given = b.t - a.t;
+    return given > 0 ? Math.max(given / time, time / given) : Infinity;
+  };
+  return Math.max(off(start, point), off(point, end));
 }
 
 // When a route comes later than the moment it was planned for, the ship has flown on, and its first points can lie beside or
 // behind it. The bends before the first straight leg move along with the ship, and that
-// leg makes up the difference. Null when the route is too short for that.
-export function continueFrom(points, asked, unit) {
+// leg makes up the difference: it must be more than room times as long. Null when the route is too short for that.
+export function continueFrom(points, asked, unit, room = 2) {
   const x = unit.x - asked.x, y = unit.y - asked.y;
   const flown = Math.hypot(x, y);
   if (flown < 0.01) return points;
@@ -40,7 +64,7 @@ export function continueFrom(points, asked, unit) {
   const cos = Math.cos(turned), sin = Math.sin(turned);
   const lengths = points.map((point, i) => Math.hypot(point.x - (points[i - 1] || asked).x, point.y - (points[i - 1] || asked).y));
   const straight = (point, i) => Math.abs(wrap(point.h - (points[i - 1]?.h ?? asked.heading))) < 0.01;
-  const longEnough = (point, i) => !point.turn && lengths[i] > 2 * flown;
+  const longEnough = (point, i) => !point.turn && lengths[i] > room * flown;
   let leg = points.findIndex((point, i) => longEnough(point, i) && straight(point, i));
   if (leg < 0) leg = points.findIndex(longEnough);
   if (leg < 0) return null;
@@ -76,6 +100,65 @@ export function regainSpeed(points, asked, unit) {
   return [upToSpeed, ...delayed(upToSpeed.t + speedTime(cruise, endSpeed, distance - gaining, accel, deceleration))];
 }
 
+// A ship leaves its course for a fight: it slows down, drifts on and can turn to face its enemy. Afterwards it gets up to
+// speed, turns back, and flies the rest of the course from there like a route that came late. Held is where it left the
+// course. Null when the rest is too short for that, or asks for another speed than the ship can have.
+export function continueAfterFight(points, held, unit, now) {
+  const { accel, turnRate } = unit;
+  const legs = [];
+  const reached = point => !point.turn && Math.hypot(point.x - held.x, point.y - held.y) < 0.01;
+  while (points.length > 1 && reached(points[0])) points = points.slice(1);
+  const next = points[0];
+  let from = held, { x, y, heading, speed } = unit, t = now;
+  const add = (distance, duration, turn = false) => {
+    x += Math.cos(heading) * distance;
+    y += Math.sin(heading) * distance;
+    t += duration;
+    legs.push({ x, y, h: heading, speed, t, turn });
+  };
+  if (next.turn) {
+    // It can still be moving where it should turn on the spot. It then turns as it flies.
+    points = points.slice(1);
+    const [point] = points;
+    if (!point || point.speed < speed) return null;
+    const distance = Math.hypot(point.x - held.x, point.y - held.y);
+    from = { ...held, heading: next.h, speed, time: point.t - speedTime(speed, point.speed, distance, accel, accel) };
+  } else if (next.speed && Math.abs(wrap(next.h - held.heading)) > 0.01) {
+    // Bends are flown at one speed.
+    from = { ...held, speed: next.speed, time: next.t - Math.hypot(next.x - held.x, next.y - held.y) / next.speed };
+  }
+  // A tractor beam or lost engines can have made it slower than this course is. The margin is for rounding in bends.
+  const fastest = 1.01 * (unit.cruise || unit.maxSpeed);
+  if (speed - from.speed > minimumSpeed || from.speed > fastest || points.some(point => point.speed > fastest)) return null;
+  const turnBack = () => {
+    const back = wrap(from.heading - heading);
+    if (Math.abs(back) <= 0.01) return;
+    const standing = speed <= minimumSpeed;
+    const steps = standing ? 1 : Math.ceil(Math.abs(back) / 0.25), angle = back / steps;
+    const chord = (2 * speed / turnRate) * Math.sin(Math.abs(angle) / 2);
+    for (let i = 0; i < steps; i++) {
+      heading += angle / 2;
+      x += Math.cos(heading) * chord;
+      y += Math.sin(heading) * chord;
+      heading += angle / 2;
+      add(0, Math.abs(angle) / turnRate, standing);
+    }
+  };
+  // Standing still and facing away, it turns first: getting up to speed would take it further away.
+  if (speed <= minimumSpeed && Math.cos(from.heading - heading) < 0) turnBack();
+  const gained = from.speed - speed;
+  if (gained > minimumSpeed) {
+    const distance = (from.speed ** 2 - speed ** 2) / (2 * accel);
+    speed = from.speed;
+    add(distance, gained / accel);
+  }
+  turnBack();
+  // The ship can be well beside its course now, so the leg that brings it back must be longer than for a late route.
+  const rest = continueFrom(points, from, { x, y, heading }, 4);
+  if (!rest) return null;
+  return [...legs, ...rest.map(point => ({ ...point, t: point.t + t - from.time }))];
+}
+
 export function startFlight(unit, route, now, settings) {
   const first = { x: unit.x, y: unit.y, h: unit.heading, speed: unit.speed, t: 0 };
   const keys = [first];
@@ -99,7 +182,7 @@ export function startFlight(unit, route, now, settings) {
         key.y = previous.y;
       }
       if (i === route.pts.length - 1) brake(key, previous, deceleration, idleSpeed);
-      const change = speedChange(previous, key, unit.accel, deceleration, alignment);
+      const change = speedChange(previous, key, unit.accel, deceleration, alignment, !!route.held);
       if (change) keys.push(change);
       keys.push(key);
     }
@@ -146,6 +229,8 @@ function coast(flight) {
   if (flight.coast) return flight.coast;
   const first = flight.keys[0];
   const pose = { x: first.x, y: first.y, heading: first.h, speed: first.speed };
+  // Galactic War fork: a ship already at rest has no direction of its own: it keeps the last point's, not the course's first
+  if (flight.finish > 0) pose.heading = flight.keys[flight.keys.length - 1].h;
   if (flight.finish > 0) sample(flight.keys, 0, flight.finish - 1, pose);
   pose.x += Math.cos(pose.heading) * pose.speed / framesPerSecond;
   pose.y += Math.sin(pose.heading) * pose.speed / framesPerSecond;

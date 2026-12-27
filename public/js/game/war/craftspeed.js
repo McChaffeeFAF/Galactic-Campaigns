@@ -6,13 +6,16 @@
 // battle, in both modes, a craft flies at the larger of `mult` times its own top speed and `floor` times the median
 // capital ship's, and Battlefront's pace is `pace` (1: none), for the AI's craft and the player's own alike.
 // With `turn`, the turn rate rises by the same factor, so a craft keeps its turn circle (wider circles had bombers
-// overshoot their runs). Transports and landing craft (Max_Speed below `transport`) keep their speed. Off a war
+// overshoot their runs). A bolt from one craft at another flies `bolts` times as fast (decision 417): at the old speed a quick craft had
+// turned out of its way before it came. Not for a craft a person flies, nor at one. Transports and landing craft (Max_Speed below `transport`) keep their speed. Off a war
 // battle nothing changes.
 import { db } from '../../gamedata.js';
 import { isWarBattle } from './battlemap.js';
 
+const flown = u => !!(u.pilot || u.squad?.pilot);
+
 /** The one place to tune it. */
-export const WAR_CRAFT_SPEED = { pace: 1, mult: 1.25, floor: 1.5, transport: 1, turn: true };
+export const WAR_CRAFT_SPEED = { pace: 1, mult: 1.25, floor: 1.5, transport: 1, turn: true, bolts: 2 };
 
 const BIG = new Set(['CAPITAL', 'SUPER']);
 let cap = null,
@@ -46,5 +49,6 @@ export function craftSpeedFactor(type, sizeClass, rules = WAR_CRAFT_SPEED) {
 export function warCraftSpeedFor(setup, sizeClass, rules = WAR_CRAFT_SPEED) {
   if (!isWarBattle(setup)) return null;
   const k = type => craftSpeedFactor(type, sizeClass, rules);
-  return { pace: rules.pace, top: (type, base) => base * k(type), turn: rules.turn ? (type, base) => base * k(type) : null };
+  const bolts = (from, at) => (from?.isFighter && at?.isFighter && !flown(from) && !flown(at) ? rules.bolts : 1);
+  return { bolts, pace: rules.pace, top: (type, base) => base * k(type), turn: rules.turn ? (type, base) => base * k(type) : null };
 }

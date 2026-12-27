@@ -6,7 +6,7 @@ import { gfx } from './gfx.js';
 import { decodeDXT, decodeRGTC } from './ddsdecode.js';
 import { buildMips, mipsFit } from './ddsmips.js';
 import { decodePNG, isPNG } from './png.js';
-import { hullFile, hullPicture } from './game/war/hulltone.js'; // Galactic War fork
+import { hullFile, hullPicture, hullSpare } from './game/war/hulltone.js'; // Galactic War fork
 
 const FOURCC = s => s.charCodeAt(0) | (s.charCodeAt(1) << 8) | (s.charCodeAt(2) << 16) | (s.charCodeAt(3) << 24);
 const DXT1 = FOURCC('DXT1'),
@@ -393,7 +393,7 @@ export function loadTexture(name, { repeat = true } = {}) {
 function picture(name, repeat) {
   // Galactic War fork: some ships' hulls are repainted as they load (war/hulltone.js)
   return fetchBinary('Data/Art/Textures/' + fileOf(hullFile(name)), { keep: false }).then(async buf => {
-    if (!buf) return missingTexture();
+    if (!buf) return hullSpare(name) ? picture(hullSpare(name), repeat) : missingTexture(); // Galactic War fork
     let real;
     try {
       const parsed = buf ? await wholeBlocks(detail(await hullPicture(name, await parseAnyTexture(buf)))) : null;
@@ -689,8 +689,11 @@ export function textureBytes() {
   return n;
 }
 
+const textureFile = name => fetchBinary('Data/Art/Textures/' + fileOf(name));
+// Whether there is a file for the texture `name`, one that can be read or not.
+export const textureFound = async name => !!(await textureFile(name));
 export async function loadDDS(name) {
-  const buf = await fetchBinary('Data/Art/Textures/' + fileOf(name));
+  const buf = await textureFile(name);
   if (!buf) return null;
   try {
     return await parseAnyTexture(buf);

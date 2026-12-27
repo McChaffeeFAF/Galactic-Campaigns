@@ -210,11 +210,11 @@ assert.ok(warMultiSpace(game.battles, corellia.index, 'RebelAlliance', 'Empire')
 assert.equal(ai.centerpoint.battles, 2, 'and so with three sides');
 game.battles.space(far.index, 'RebelAlliance', 'Empire');
 assert.equal(ai.centerpoint.battles, 2, 'elsewhere it is nothing to it');
-assert.equal(+centerpointRisk(ai).toFixed(2), 0.15);
-// as designed: 56% by the fifth
+assert.equal(+centerpointRisk(ai).toFixed(2), 0.25);
+// as designed: 78% by the fifth
 let whole = 1;
 for (let n = 0; n < 5; n++) whole *= 1 - Math.min(1, C.first + C.step * n);
-assert.equal(Math.round((1 - whole) * 100), 56);
+assert.equal(Math.round((1 - whole) * 100), 78);
 
 // ---- the computer --------------------------------------------------------------------------------------------------------
 ai.centerpoint = undefined;

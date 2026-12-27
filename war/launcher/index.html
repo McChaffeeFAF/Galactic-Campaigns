@@ -1,0 +1,106 @@
+<!doctype html>
+<!-- Galactic War fork (GPL-3.0-or-later): the launcher's page (war/launcher.mjs) -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="launcher-key" content="%KEY%" />
+    <title>Galactic Campaigns</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="launcher.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Galactic Campaigns</h1>
+      <label>Your name <input id="name" maxlength="24" placeholder="Player" autocomplete="off" /></label>
+    </header>
+    <p id="trouble" class="note bad" role="alert" hidden></p>
+    <section id="hosting" class="card live" hidden aria-live="polite">
+      <div class="row">
+        <div>
+          <h2 id="hTitle"></h2>
+          <p id="hState" class="dim"></p>
+        </div>
+        <div class="buttons">
+          <a id="hPlay" class="button main" target="_blank" rel="opener">Enter the war</a>
+          <button id="hStop">Save and stop</button>
+        </div>
+      </div>
+      <dl id="hFacts">
+        <dt>Code</dt>
+        <dd><code id="hCode"></code> <button id="hCopy" class="small">Copy</button></dd>
+        <dt>Playing</dt>
+        <dd id="hNames"></dd>
+      </dl>
+    </section>
+    <nav role="tablist">
+      <button role="tab" data-tab="join">Join a war</button>
+      <button role="tab" data-tab="host">Host a war</button>
+      <button role="tab" data-tab="alone">Play alone</button>
+      <button role="tab" data-tab="settings">Settings</button>
+    </nav>
+    <main>
+      <section id="join" role="tabpanel">
+        <p id="joinNote" class="note" hidden></p>
+        <table id="games">
+          <thead>
+            <tr>
+              <th>War</th>
+              <th>Host</th>
+              <th>Era</th>
+              <th>Players</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <form id="byCode" class="row">
+          <label class="grow"
+            >Have a code from a friend? <input id="code" autocomplete="off" spellcheck="false" placeholder="16 letters and digits"
+          /></label>
+          <button>Join by code</button>
+        </form>
+        <p class="dim">A war runs on its host’s computer, and the host decides everything in it. Join hosts you trust.</p>
+      </section>
+      <section id="host" role="tabpanel" hidden>
+        <form id="hostForm">
+          <label
+            >War
+            <select id="war"></select
+          ></label>
+          <label>Title <input id="title" maxlength="48" autocomplete="off" /></label>
+          <label
+            >Password <input id="password" type="password" maxlength="64" autocomplete="new-password" placeholder="None: anyone may join"
+          /></label>
+          <label class="check" id="openRow" hidden><input id="open" type="checkbox" /> It needs no password any more</label>
+          <label>Players at once <input id="slots" type="number" min="1" max="32" value="12" /></label>
+          <label class="check"
+            ><input id="listed" type="checkbox" checked /> Show it in everyone’s list. Otherwise friends need its code.</label
+          >
+          <button class="main">Host it</button>
+          <p id="hostNote" class="dim"></p>
+        </form>
+      </section>
+      <section id="alone" role="tabpanel" hidden>
+        <p>A war of your own on this computer, saved in your browser. The computer commands everyone else.</p>
+        <a id="solo" class="button main" target="_blank" rel="opener">Start</a>
+      </section>
+      <section id="settings" role="tabpanel" hidden>
+        <form id="setForm">
+          <label>Empire at War <input id="setGame" autocomplete="off" spellcheck="false" /></label>
+          <label>Remake Reforged 5.21 <input id="setMod" autocomplete="off" spellcheck="false" /></label>
+          <label>Relay <input id="setRelay" autocomplete="off" spellcheck="false" placeholder="https://" /></label>
+          <label class="check"
+            ><input id="setDirect" type="checkbox" /> Connect players directly to this computer where that works: faster, and spares the
+            relay. You and a player who is let in can then learn each other's internet address. From your next war on.</label
+          >
+          <button>Save</button>
+        </form>
+        <p class="dim">Leave a folder empty to have it found in Steam. Your wars are kept in <code id="where"></code></p>
+        <p class="dim">Versions: game <code id="vGame"></code>, mod <code id="vMod"></code>. Everyone in a war needs the same ones.</p>
+        <button id="quit">Quit the launcher</button>
+      </section>
+    </main>
+    <script type="module" src="launcher.js"></script>
+  </body>
+</html>

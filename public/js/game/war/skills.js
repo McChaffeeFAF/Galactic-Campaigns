@@ -116,9 +116,8 @@ export const TREES = {
         { name: 'Backup generators', text: '5% stronger shields', fx: { shield: 0.05 } },
         {
           name: 'Field yards',
-          text: "Your fleet's repairs on the galaxy map are 15% faster and cheaper",
-          fx: { yardRepair: 0.15 },
-          needs: 'repairs on the galaxy map'
+          text: 'Refits for your fleet cost 15% less',
+          fx: { refitCost: 0.15 }
         }
       ],
       [
@@ -296,9 +295,8 @@ export const TREES = {
         { name: 'Deep hangars', text: 'In battle, lost fighters and bombers are replaced 20% faster', fx: { hangar: 0.2 } },
         {
           name: 'Supply train',
-          text: 'Your fleet slowly repairs while traveling or waiting, up to 75% hull',
-          fx: { train: 1 },
-          needs: 'repairs on the galaxy map'
+          text: 'When you leave a yard, the ships you ordered there are still finished, and fly to your fleet',
+          fx: { train: 1 }
         }
       ],
       [

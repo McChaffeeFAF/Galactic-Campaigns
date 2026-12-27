@@ -289,6 +289,27 @@ function sectorFleet(g, ai, side, home, n = 10) {
 }
 
 {
+  // decision 409: an attack that is losing gets a sector fleet, in a hosted war also while a player is fighting there
+  const go = (running, seats, station = false) => {
+    const g = galaxy();
+    const { ai, side, think } = stand(g);
+    const { fleet } = sectorFleet(g, ai, side, 1, 6); // (not full enough to raid)
+    park(g, 'Empire', 3, station ? 15 : 10);
+    park(g, 'RebelAlliance', 3, station ? 12 : 14);
+    if (station) Object.assign(g.planets[3], { station: T('Outpost', { AI_Combat_Power: 80 }), spaceLevel: 1 });
+    const zone = { id: 'z', p: 3, attacker: 'Empire', defender: 'RebelAlliance', ...(running && { running: { nids: [] } }) };
+    ai.game.warZones = { zones: new Map([[zone.id, zone]]), at: p => (p === 3 ? zone : null) };
+    if (seats) ai.game.seats = new Map();
+    think();
+    return fleet.task?.kind === 'defend' && fleet.task.target === 3;
+  };
+  assert.equal(go(false, false), true, 'a battle that waits');
+  assert.equal(go(true, true), true, 'one being fought in a hosted war');
+  assert.equal(go(true, false), false, "one on the player's own page takes nobody in");
+  assert.equal(go(true, true, true), true, "the enemy's station counts against the attack, not for it");
+}
+
+{
   // a sector fleet doesn't raid beyond one jump of its sector, however weak the planet
   const g = galaxy();
   const { ai, side, think } = stand(g);

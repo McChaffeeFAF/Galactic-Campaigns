@@ -1,5 +1,7 @@
 // Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { restoreMissionCounters, startAtMission } from './storymissions.js';
+import { useMadeTypes } from './madetypes.js';
+import { foughtBattle } from './battlereport.js';
 import { provideBonus } from './bonusmissions.js';
 import { expansion } from '../edition.js';
 import { topUpGalacticCredits, battlePopulationFree } from './cheats.js';
@@ -37,12 +39,18 @@ import { loadALA, animName, AnimState } from '../ala.js';
 import { fontFamily, loadGameFonts } from '../fonts.js';
 import { fontPixels } from '../fontpolicy.js';
 import { gfx, pixelRatio, gammaOn, frameCap, FrameGate } from '../gfx.js';
-import { loadCampaignData, startingGalaxy, snapshotGalaxy, applyGalaxy, stampIds, PLANET_RADIUS, isHumanFaction, onOrbit, placeStartingForce, nameGalacticUnits } from './galaxy.js';
+import { loadCampaignData, findCampaign, missingCampaignText, MissingCampaignError, startingGalaxy, snapshotGalaxy, applyGalaxy, stampIds, PLANET_RADIUS, isHumanFaction, onOrbit, placeStartingForce, nameGalacticUnits } from './galaxy.js';
 import { CampaignEvents } from './campaignview.js';
 import { GalacticNet, orders, runCommand, galaxyHash, recordRef, fromRecordRef } from './galacticnet.js';
 import { MpBattles } from './galacticmpbattle.js';
 import { seedSim, simSeed, simRandomState, setSimRandomState } from './simrandom.js';
 import { startUnitNames, unitNameField } from './unitnames.js';
+import { describeUnits } from './descriptions.js';
+import { battleRulesFor } from './gamemodes.js';
+import { TerritoryBorders } from './territoryborders.js';
+import { joinCaptured } from './capturedships.js';
+import { lateFleetRules, lateFleets, takeLateFleets } from './latefleets.js';
+import { dropUnusedRecords, keptField, takeKept } from './shiprecords.js';
 import { openDialog } from './dialogs.js';
 import { STRATEGIC_FRAMES } from './galacticspeed.js';
 import { embarkGround, canLand, landFriendly, invasionForces, applyInvasionResult, spaceBattleType, carriedCompany, companySpaceForm, onLanded } from './invasion.js';
@@ -50,8 +58,9 @@ import { battleUnits, battleGid } from './battleunits.js';
 import { orderMove, stepFleets, LOGIC_FPS, baseSpeed, blocks, bribeQuote, pullIn } from './fleets.js';
 import { canBribe } from './galacticbribe.js';
 import { mayBypass, purse } from './war/bypass.js'; // Galactic War fork
+import { drawWay, heldBack } from './war/wayfinding.js'; // Galactic War fork
 import { reachableFleetPlanets, transferFleetUnits, dropOverviewUnits, aiPathfinder } from './fleetmanagement.js';
-import { humanReach, allied as routeAllied } from './humanroute.js';
+import { humanReach } from './humanroute.js';
 import { iconCanvasRect, iconAtlas, drawIcon, atlasLayer, tintCanvas } from '../icons.js';
 import { loadHudAssets } from './hud.js';
 import { GalacticBar, loadGalacticHudAssets } from './galactichud.js';
@@ -62,7 +71,7 @@ import { stepCorruption, executeCorruption, choicesOf } from './galacticcorrupti
 import { CorruptionVisuals } from './corruptionvisuals.js';
 import { slotFor, activateSlot, isHero, SLOTS } from './abilityslots.js';
 import { isRaidForce, raidCapable, RAID_SLOT } from './raid.js';
-import { relation, hidden } from './galacticrelation.js';
+import { relation, hidden, allied } from './galacticrelation.js';
 import { orbitPanes, paneRole } from './orbitpanes.js'; // Galactic War fork: paneRole
 import { TooltipGate } from './tooltipgate.js';
 import { Pointers } from './pointers.js';
@@ -85,6 +94,7 @@ import { PlanetInfo } from './planetinfo.js';
 import { ScriptUI } from './scriptui.js';
 import { openPauseShell } from './pauseshell.js';
 import { GalacticStoryHost } from './galacticstory.js';
+import { modePage } from './modshare.js';
 import { storyMoviesDone } from './storyrewards.js';
 import { constructStory } from './galacticbattleevents.js';
 import { GalacticScreenText } from './galacticscreentext.js';
@@ -96,18 +106,23 @@ import { Menus } from './menus.js';
 import { stepIncome, orbitFleets, cycleNumber, creditCap } from './galacticeconomy.js';
 import { GalacticAI } from './galacticai.js';
 import { prepareWarGalaxy, finishWarStory } from './war/warsetup.js';
+import { shipRulesOf, stepRepairs } from './war/repairs.js'; // Galactic War fork
 import { installWarNotices } from './war/notices.js'; // Galactic War fork
 import { stepCapture } from './war/capture.js';
 import { WarAI } from './war/ai/warai.js';
 import { Commander } from './war/commander.js';
+import { commanderStates } from './war/commanders.js'; // Galactic War fork
+import { openWarSeat } from './war/seatlink.js'; // Galactic War fork
 import { takeBattleXP } from './war/commanderkit.js'; // Galactic War fork
 import { raidDrops, useOfficerPower } from './war/officergalaxy.js'; // Galactic War fork
 import { drawCommanderBadge } from './war/commanderui.js'; // Galactic War fork
-import { installSandboxZones, drawZoneMark, zoneCountdowns } from './war/sandboxzones.js'; // Galactic War fork
+import { playersAmong } from './war/commanderhover.js'; // Galactic War fork
+import { heroesBottom } from './war/topleft.js'; // Galactic War fork
+import { installSandboxZones, drawZoneMark, storyTextBottom, zoneCountdowns } from './war/sandboxzones.js'; // Galactic War fork
 import { warBattleControl } from './war/battlecontrol.js'; // Galactic War fork
 import { tipForRecord, tipKey } from './war/commanderhover.js'; // Galactic War fork: decision 168
 import { warSoundAllowed } from './war/sounds.js'; // Galactic War fork
-import { warMultiSides, warRetreatLosers } from './war/multiside.js'; // Galactic War fork
+import { foughtBetween, warMultiSides, warRetreatLosers } from './war/multiside.js'; // Galactic War fork
 import { reapSetup } from './war/reaper.js'; // Galactic War fork
 import { centerpointBattle } from './war/centerpoint.js'; // Galactic War fork
 import { drawStationMark, stationSetup } from './war/centerpointmap.js'; // Galactic War fork
@@ -116,6 +131,7 @@ import { shroudOwns, shroudSetup } from './war/shroud.js'; // Galactic War fork
 import { SHROUD_COLOURS, drawShroud, drawShroudEyes } from './war/shroudmap.js'; // Galactic War fork
 import { isSuperweapon } from './war/ai/megaships.js'; // Galactic War fork
 import { drawReapMark, staleFleetModel, warFleetGlow, warFleetScale } from './war/reapermap.js'; // Galactic War fork
+import { dressStar, fleetModel, isStarModel } from './war/starmap.js'; // Galactic War fork
 import { applyWarBattlefront } from './war/battlefront.js'; // Galactic War fork
 import { GalacticBattles } from './galacticbattles.js';
 import { packContrast, orbitBombingRun } from './galacticautoresolve.js';
@@ -148,7 +164,7 @@ import { stepPolitics, onControllerChange, politicalGroups, surfaceReachable } f
 import { stepDetection } from './galacticdetect.js';
 import { stageStart } from './transit.js';
 import { startStrategicMusic } from './galacticmusic.js';
-import { stepDualFlash, stepPlanetControlFlashes, drawPlanetFlash } from './tutorialrewards.js';
+import { flashSpawned, stepDualFlash, stepPlanetControlFlashes, drawPlanetFlash } from './tutorialrewards.js';
 import { TacticalMovies } from './tacticalmovies.js';
 import { pressed, held, edgePan, mouseBind, scrollRate, galacticZoomStep, fastScrollFactor } from './keybinds.js';
 import { DoubleClick } from './doubleclick.js';
@@ -260,6 +276,9 @@ function needsTacticalContext(equations, name, memo) {
 // the screen height map labels are sized for, in real pixels
 const nameTextHeight = () => Math.round(uiTextHeight() * textPixelRatio());
 
+const GOOD_NEWS = [0, 193, 91],
+  BAD_NEWS = [255, 80, 60];
+
 export class GalacticGame {
   constructor(setup, { audio, progress }) {
     this.setup = setup;
@@ -333,7 +352,7 @@ export class GalacticGame {
     this.unsubscribeLanguage?.();
     this.speechStoryDone?.();
     for (const off of this.offGalaxyEvents || []) off();
-    for (const part of [this.story, this.ai, this.storyDialog, this.galacticLog, this.locationUI, this.movies, this.storyMovie, this.scriptUI, this.screenText]) {
+    for (const part of [this.story, this.ai, this.storyDialog, this.galacticLog, this.locationUI, this.movies, this.storyMovie, this.scriptUI, this.screenText, this.modeDisplay, this.modeScreens]) {
       try {
         part?.dispose?.();
       } catch (e) {
@@ -353,7 +372,8 @@ export class GalacticGame {
   }
 
   async start() {
-    const replica = this.setup.net && this.setup.net.me !== 0;
+    if (this.setup.warHost) await openWarSeat(this); // Galactic War fork: somebody's hosted war (this.warLink)
+    const replica = !!this.warLink || (this.setup.net && this.setup.net.me !== 0);
     if (this.setup.net && !replica) this.campaignEvents = new CampaignEvents();
     const P = this.progress,
       C = db.constants;
@@ -363,14 +383,9 @@ export class GalacticGame {
     const data = (this.data = await loadCampaignData());
     await loadBlackMarket();
     if (this.setup.net) seedSim(this.setup.seed >>> 0);
-    const want = String(this.setup.campaign || '').toUpperCase();
-    let camp =
-      data.campaigns.get(want) ||
-      [...data.campaigns.values()].find(c => c.name.toUpperCase().includes(want)) ||
-      [...data.campaigns.values()][0];
-    // the first campaign in the files can be an empty menu page, so a report has to show it was not the one asked for
-    if (want && camp && !camp.name.toUpperCase().includes(want))
-      console.warn(`Campaign ${this.setup.campaign} is not in this game data, ${camp.name} started instead`);
+    let camp = findCampaign(data, this.setup.campaign);
+    // never another campaign in its place: the first one in a mod's files can be an empty menu page
+    if (!camp && this.setup.campaign) throw new MissingCampaignError(this.setup.campaign);
     const side = db.faction(this.setup.faction);
     if (camp && side && !this.setup.net) {
       const set = camp.str('Campaign_Set').toUpperCase();
@@ -380,6 +395,10 @@ export class GalacticGame {
         ) || camp;
     }
     if (!camp) throw new Error('this game data has no campaign');
+    // what mods change about space battles that also counts on the map (battlerules.js). In multiplayer the host's rules
+    // count for everyone: a guest gets them with the galaxy (campaignreplica.js).
+    this.shipRules = this.setup.net && this.setup.net.me !== 0 ? null : await battleRulesFor('space');
+    useMadeTypes(this.setup.restore?.madeTypes);
     const g = (this.galaxy = startingGalaxy(data, camp));
     if (this.setup.restore) applyGalaxy(g, this.setup.restore);
     else if (this.setup.campaignSettings) applyCampaignSettings(g, this.setup.campaignSettings, camp.str('Starting_Active_Player'));
@@ -409,7 +428,7 @@ export class GalacticGame {
     this.victory = new GalacticVictory(this);
     // Galactic War fork: the war ends by its own rule (war/warend.js); heroes sent away for a time still come back
     if (g.warSandbox) this.victory.update = () => stepHeroRespawns(this);
-    this.me = this.setup.net ? this.localFaction : db.faction(g.active)?.name || g.players[0]?.faction;
+    this.me = this.warLink?.faction || (this.setup.net ? this.localFaction : db.faction(g.active)?.name || g.players[0]?.faction); // Galactic War fork: warLink
     stepVisibility(g, this.me);
     this.filters = g.displayFilters || 0;
 
@@ -531,6 +550,7 @@ export class GalacticGame {
       }
     }
     this.buildRoutes();
+    this.borders = await TerritoryBorders.for(this);
     await this.buildNames();
     P('Fleets', 0.95);
     this.fleetViews = new Map();
@@ -611,11 +631,14 @@ export class GalacticGame {
         document.body.classList.add('letterboxed');
       }
     }
+    this.shipRules = shipRulesOf(this.galaxy, this.shipRules); // Galactic War fork: lasting damage (war/repairs.js)
+    if (!replica) dropUnusedRecords(this.galaxy, this.shipRules);
     this.story = replica ? GalacticStoryHost.viewer(this) : await GalacticStoryHost.create(this, { warm: false });
     if (g.scriptUISaved && this.scriptUI) this.scriptUI.restore(g.scriptUISaved);
     if (g.screenTextSaved && this.screenText) this.screenText.restore(g.screenTextSaved);
     // Galactic War fork: in the war sandbox the Global AI runs every side but the player's
-    if (g.warSandbox) {
+    if (this.warLink) this.warLink.install(); // the war runs on its host
+    else if (g.warSandbox) {
       // the player is a commander with one fleet, and the Global AI runs their faction too (war/commander.js)
       if (!this.setup.net) {
         g.humans = [];
@@ -634,12 +657,13 @@ export class GalacticGame {
     this.pendingBattle = new PendingBattle(this);
     this.autosave = new GalacticAutosave(this);
     for (const p of hs?.autoresolveLocked || []) this.pendingBattle.disable(p, true);
+    this.story?.mods?.begin();
     // a campaign started from the mission list begins at that mission's own way in
     if (!replica && !this.setup.restore && this.setup.storyMission) await startAtMission(this, this.setup.storyMission);
     if (!replica && this.setup.restore) restoreMissionCounters(this.story);
     if (!replica && hs?.battles) this.battles.restore(hs.battles);
     // Galactic War fork: the sandbox holds AI battles as conflict zones the commander can join (war/sandboxzones.js)
-    if (this.commander) installSandboxZones(this);
+    if (this.commander && !this.warLink) installSandboxZones(this);
     if (!replica && this.setup.result) {
       this.applyResult(this.setup.result);
       this.galacticBattleChanged();
@@ -667,6 +691,7 @@ export class GalacticGame {
         setSimRandomState(random);
       await this.startNet();
     }
+    this.warLink?.begin(); // Galactic War fork
     this.last = performance.now();
     requestAnimationFrame(this.frame);
   }
@@ -719,10 +744,18 @@ export class GalacticGame {
     };
   }
 
+  // Returns false when the campaign is not in the game data: this galaxy then goes on.
   onLoadCampaign(setup) {
+    if (!setup.campaign || !findCampaign(this.data, setup.campaign)) {
+      const text = missingCampaignText(setup.campaign || 'without a name');
+      console.warn(text);
+      if (this.menus) this.menus.inform(text);
+      else this.message(text);
+      return false;
+    }
     if (this.setup.net) {
       this.mpLoad(setup);
-      return;
+      return true;
     }
     this.overview?.cancelDrag();
     this.unsubscribeLanguage?.();
@@ -731,22 +764,21 @@ export class GalacticGame {
     this.ai?.dispose();
     this.storyDialog?.dispose();
     this.galacticLog?.dispose();
+    this.modeDisplay?.dispose();
+    this.modeScreens?.dispose();
+    this.modShare?.dispose();
     this.pointers?.set(null);
     this.audio?.speech?.clear(false);
     this.movies?.dispose();
     this.storyMovie?.dispose();
     stageStart({ ...setup, players: [], teamFactions: [] });
+    return true;
   }
 
   mpLoad(request) {
     const key = x => String(x || '').toUpperCase(),
       data = this.data,
-      want = key(request.campaign);
-    const camp = data.campaigns.get(want) || [...data.campaigns.values()].find(c => key(c.name).includes(want));
-    if (!camp) {
-      this.message(`The campaign ${request.campaign} is not in the game data.`);
-      return;
-    }
+      camp = findCampaign(data, request.campaign);
     const set = key(camp.str('Campaign_Set')),
       variants = [...data.campaigns.values()].filter(c => key(c.str('Campaign_Set')) === set);
     const variant = f => variants.find(c => key(c.str('Starting_Active_Player')) === key(f));
@@ -1039,7 +1071,7 @@ export class GalacticGame {
     this.movies?.setPaused(this.uiPauseReasons.size > 0);
   }
   pauseGalactic(on) {
-    if (this.setup.net) return;
+    if (this.setup.net || this.warLink) return; // Galactic War fork: a hosted war goes on
     this.setFastForward(false);
     pauseGalactic(this, on);
   }
@@ -1124,9 +1156,16 @@ export class GalacticGame {
       }
     });
   }
-  message(text) {
-    if (this.galacticLog) this.galacticLog.message(text);
+  message(text, options) {
+    if (this.galacticLog) this.galacticLog.message(text, options);
     else console.info('[galaxy]', text);
+  }
+  // What a galaxy script does with a click on its screen (galaxyscripts.js). The rest is in modshare.js.
+  runModeInput(mode, number, values, faction, person) {
+    this.story?.mods?.input(mode, number, values, faction, person);
+  }
+  showModeLine(text, good) {
+    this.message(text, good === undefined ? undefined : { color: good ? GOOD_NEWS : BAD_NEWS });
   }
   showScreenText(request) {
     this.screenText?.show(request);
@@ -1248,12 +1287,6 @@ export class GalacticGame {
       b = connectionOwner(g, g.planets[r.b]),
       f = a && db.faction(a);
     const line = this.data.lines.get(String(r.type.str('Visible_Line_Name') || 'Default').toUpperCase()) || this.data.lines.get('DEFAULT');
-    const allied = (owner, viewer) =>
-      owner?.toUpperCase() === viewer?.toUpperCase() ||
-      db
-        .faction(owner)
-        ?.list('Allies')
-        .some(n => n.toUpperCase() === viewer?.toUpperCase());
     const simplified = this.simplifiedFactionColors ?? this.setup.simplifiedFactionColors ?? false;
     let style = routeStyle(a, b, f, db.constants, this.me, simplified, allied);
     if (!line?.sub('Settings_For_Faction').some(n => n.attrs.Name?.toUpperCase() === style.toUpperCase()))
@@ -1700,11 +1733,11 @@ export class GalacticGame {
       keep = [],
       first = new Map();
     // Galactic War fork: by the commander's record ids, as the galaxy rebuilt after a battle merges before the Commander exists
-    const commanderNids = new Set(g.warSandbox?.commander?.nids || []),
-      commanders = f => this.commander?.isFleet(f) || f.units.some(u => commanderNids.has(u.nid));
+    const states = commanderStates(g),
+      whose = f => states.findIndex(s => f.units.some(u => s.nids?.includes(u.nid)));
     for (const f of g.fleets) {
       // Galactic War fork: the sandbox commander's fleet never merges with the AI's (war/commander.js)
-      const id = f.planet >= 0 && !f.leg ? f.planet + '|' + f.owner + '|' + (f.slot ?? 0) + (commanders(f) ? '|commander' : '') : null,
+      const id = f.planet >= 0 && !f.leg ? f.planet + '|' + f.owner + '|' + (f.slot ?? 0) + (whose(f) >= 0 ? '|commander' + whose(f) : '') : null,
         into = id !== null && first.get(id);
       if (into) {
         into.units.push(...f.units);
@@ -1794,18 +1827,23 @@ export class GalacticGame {
     this.hudTimer = 0;
   }
 
+  heroRespawned(planet, fleet) {
+    flashSpawned(this, planet, fleet);
+  }
+
   async fleetView(f) {
     if (this.fleetViews.has(f) || this.fleetLoading.has(f)) return;
     this.fleetLoading.add(f);
     try {
       const box = db.type('Galactic_Fleet');
-      const override = f.units.map(u => u.type.str('Galactic_Fleet_Override_Model_Name')).find(Boolean);
+      const override = fleetModel(this.galaxy, f); // Galactic War fork: a Death Star's own (war/starmap.js)
       const file = override || (box && box.str('Galactic_Model_Name')) || 'w_planet_fleet.alo';
       const fac = db.faction(f.owner),
         col = fac ? this.fleetLineColor(f.owner, f) : [1, 1, 1]; // Galactic War fork: the colour of the fleet's icon at a planet (decision 163)
       const inst = await loadModel(file, { teamColor: new THREE.Color(...col) }).catch(() => null);
       if (!inst || !this.galaxy.fleets.includes(f)) return;
       inst.root.scale.setScalar(warFleetScale(file) ?? (box ? box.num('Scale_Factor', 1) : 1)); // Galactic War fork: a battle's model on the map
+      if (isStarModel(this.galaxy, f, file)) dressStar(inst); // Galactic War fork
       warFleetGlow(file, inst.root); // Galactic War fork: a Dark Reaper's heart (war/reapermap.js)
       this.scene.add(inst.root);
       this.fleetViews.set(f, { inst, tint: col.join(), file });
@@ -1821,8 +1859,8 @@ export class GalacticGame {
     const r = v.inst.root;
     r.visible = visibleTransit(this.galaxy, f, this.me);
     if (f.leg) {
-      // Galactic War fork: a Dark Reaper joined or left this fleet at the world it now leaves: the other model (war/reapermap.js)
-      if (v.orbit !== undefined && staleFleetModel(f, v.file)) {
+      // Galactic War fork: a Dark Reaper or a Death Star joined or left this fleet at the world it now leaves: the other model (war/reapermap.js)
+      if (v.orbit !== undefined && staleFleetModel(this.galaxy, f, v.file)) {
         this.scene.remove(r);
         this.fleetViews.delete(f);
         this.fleetView(f);
@@ -1831,6 +1869,7 @@ export class GalacticGame {
       const [x, y, z] = f.leg.dir;
       r.position.set(...f.pos);
       r.rotation.set(Math.atan2(z, Math.hypot(x, y)), 0, Math.atan2(y, x) - Math.PI / 2, 'ZYX');
+      if (v.inst.facing) r.quaternion.copy(v.inst.facing); // Galactic War fork: a Death Star shows its dish (war/starmap.js)
       v.orbit = undefined;
     } else if (f.planet >= 0 && v.orbit !== f.planet) {
       const p = this.galaxy.planets[f.planet].pos;
@@ -1930,7 +1969,7 @@ export class GalacticGame {
     for (const p of this.galaxy.planets) {
       const v = intelligence(this.galaxy, p);
       if (p.background || p.destroyed || !v?.discovered || !p.type.bool('Planet_Surface_Accessible', true)) continue;
-      const units = v.groundCount ? p.garrison.filter(u => u.owner === p.owner) : [];
+      const units = v.groundCount ? p.garrison.filter(u => allied(u.owner, p.owner)) : p.garrison.filter(u => u.owner === this.me);
       const target = this.dragFleet?.planet === p.index && canLand(this.galaxy, this.dragFleet, p.index);
       if (!units.length && !target) continue;
       const point = this.overlayPoint(p.pos, 0, this.groundComp.offset[1], ui);
@@ -2146,7 +2185,7 @@ export class GalacticGame {
       }
       if (e.button !== 0 || this.busy) return;
       const ground = this.pickStack(this.lastSurfaceSpots, e.clientX, e.clientY);
-      if (ground && !routeAllied(this.galaxy.planets[ground.p].owner, this.me)) this.audio?.play('GUI_Bad_Sound');
+      if (ground && !allied(this.galaxy.planets[ground.p].owner, this.me)) this.audio?.play('GUI_Bad_Sound');
       else if (ground) {
         this.dragGround = ground.p;
         this.dragReach = reachableFleetPlanets(this.galaxy, ground.p);
@@ -2244,11 +2283,12 @@ export class GalacticGame {
         const click = !!this.stackDown && !this.stackMoved && Math.hypot(e.clientX - this.stackDown.x, e.clientY - this.stackDown.y) <= 12;
         this.stackDown = null;
         const combine = this.fleetCombine !== false,
-          ownSurface = !overRadar && surface && f.planet === surface.p && routeAllied(this.galaxy.planets[surface.p].owner, f.owner),
+          ownSurface = !overRadar && surface && f.planet === surface.p && allied(this.galaxy.planets[surface.p].owner, f.owner),
           sameOrbit = !overRadar && orbit && f.planet === orbit.p && !!orbit.f && orbit.f !== f;
         if (click && !this.inputBlocked('TUTORIAL_CLICK_PLANET')) this.select(f.planet);
         else if (special?.warRaid) useOfficerPower(this.commander, 'raid', special.p); // Galactic War fork: Raid
         else if (!combine && !special && (ownSurface || sameOrbit)) this.audio?.play('GUI_Bad_Sound');
+        else if (heldBack(this, f, special?.p ?? (!overRadar && surface ? surface.p : (orbit?.p ?? to)))) {} // Galactic War fork: no way there, or orders left behind (war/wayfinding.js)
         else if (this.net) {
           const g = this.galaxy;
           if (special)
@@ -2521,7 +2561,7 @@ export class GalacticGame {
       tips.hover({
         id: 'hero:' + hero.id,
         key: 'hero:' + hero.type.name + (hero.description ? '|' + hero.description : '') + tipKey(hero.commander), // Galactic War fork: the commander's own text, avatar and rank (decision 168)
-        show: () => encyclopedia.showType(hero.type, false, undefined, hero.description, hero.commander)
+        show: () => encyclopedia.showType(hero.type, false, undefined, [], hero.description, hero.commander)
       });
       return;
     }
@@ -2545,11 +2585,12 @@ export class GalacticGame {
       shown = view?.slot.record;
     if (shown && !view.slot.el.hidden && this.overview && !this.overview.root.hidden) {
       const type = shown.carries || shown.type,
+        about = describeUnits(this.galaxy, shown, this.shipRules?.ranks?.levels),
         cmd = tipForRecord(this.commander, shown); // Galactic War fork: decision 168
       tips.hover({
         id: 'overview:' + view.slot.name,
-        key: 'overview:' + type.name + (shown.unitDescription ? '|' + shown.unitDescription : '') + tipKey(cmd), // Galactic War fork: decisions 152, 168
-        show: () => encyclopedia.showType(type, false, undefined, shown.unitDescription || '', cmd)
+        key: ['overview:' + type.name + (shown.unitDescription ? '|' + shown.unitDescription : '') + tipKey(cmd), ...about].join('\n'), // Galactic War fork: decisions 152, 168
+        show: () => encyclopedia.showType(type, false, undefined, about, shown.unitDescription || '', cmd)
       });
       return;
     }
@@ -3214,6 +3255,7 @@ export class GalacticGame {
     if (!mine) this.audio?.play('GUI_Common_Chat_Receive');
   }
   async openChat() {
+    if (this.net?.chat) return this.net.chat.open(); // Galactic War fork: a hosted war's channels (war/warchat.js)
     if (this.chatDlg) {
       this.chatDlg.edit('IDC_IME_EDITBOX')?.focus();
       return;
@@ -3424,6 +3466,7 @@ export class GalacticGame {
       fade: C.num('GMC_Battle_Fade_Time', 0.75)
     };
     if (this.orbitalWanted(this.battle)) this.orbitalForces(this.battle);
+    else if (mode === 'land' && !options.linked) this.battle.allies = this.garrisonAllies(planet, attacker, defender);
     this.select(-1);
     if (this.mpBattles) this.mpBattles.begin(this.battle);
     if (!this.fadeEl) {
@@ -3474,7 +3517,7 @@ export class GalacticGame {
 
   tacticalTreasury(b) {
     const out = {};
-    for (const side of [b.attacker, b.defender]) {
+    for (const side of [b.attacker, b.defender, ...(b.allies || [])]) {
       const player = this.galaxy.players.find(p => p.faction === side);
       if (!player) continue;
       const id = String(side).toUpperCase(),
@@ -3535,7 +3578,14 @@ export class GalacticGame {
         difficulty: this.setup.difficulty || 'medium',
         aiPlayerType: this.battleAIPlayerType(computerFaction)
       };
-    if (!this.net || !(b.humans || []).length) return [human, cpu];
+    // an ally's troops on the planet fight on the defender's team, led by their own player
+    const allies = b.allies || [];
+    if (!this.net || !(b.humans || []).length)
+      return [
+        human,
+        cpu,
+        ...allies.map(faction => ({ ...cpu, team: 1, faction, aiPlayerType: this.battleAIPlayerType(faction) }))
+      ];
     const side = (f, team) =>
       this.isHuman(f)
         ? { human: true, team, auto: true, color: team ? '#e0352b' : '#3686f2', faction: f }
@@ -3548,7 +3598,7 @@ export class GalacticGame {
             aiPlayerType: this.battleAIPlayerType(f),
             faction: f
           };
-    return [side(b.attacker, 0), side(b.defender, 1)];
+    return [side(b.attacker, 0), side(b.defender, 1), ...allies.map(faction => side(faction, 1))];
   }
 
   // Combine an incoming fleet battle with an invasion only when the two sides
@@ -3617,41 +3667,52 @@ export class GalacticGame {
     return land;
   }
 
+  // One of the galaxy's units as a space battle has it.
+  battleUnit(u, gid, pathfinder) {
+    const type = spaceBattleType(u),
+      company = carriedCompany(u);
+    return {
+      gid,
+      nid: u.nid,
+      type: type.name,
+      ...unitNameField(u),
+      ...(type === u.type ? keptField(u) : {}),
+      ...(company && (companySpaceForm(company) === type || ridesFlagship(company)) ? { company: company.name } : {}),
+      pathfinder
+    };
+  }
+
+  // The units one side has in a space battle: `unit` is what goes into the setup and `record` the galaxy's own.
+  battleRoster(b, owner) {
+    const g = this.galaxy;
+    stampIds(g);
+    // each ship fights for its own owner, which a script may have made other than its fleet's (galacticowner.js)
+    const here = g.fleets.filter(f => f.planet === b.p && !f.leg),
+      mine = (u, f) => shipOwner(u, f) === owner,
+      lead = aiPathfinder(
+        g,
+        owner,
+        here.flatMap(f => f.units.filter(u => mine(u, f)))
+      );
+    return g.fleets.flatMap((f, fi) =>
+      here.includes(f)
+        ? f.units.flatMap((u, ui) => {
+            if (!mine(u, f)) return [];
+            return { record: u, unit: this.battleUnit(u, fi + ':' + ui, !!u.pathfinder || u === lead) };
+          })
+        : []
+    );
+  }
+
   battleSetup() {
     const g = this.galaxy,
       b = this.battle,
       pl = g.planets[b.p];
     if (b.orbital) return this.orbitalBattleSetup();
     if (b.mode === 'land') return this.landBattleSetup();
-    // every unit has its id before the roster names it (battleunits.js)
+    // every unit has its id before the galaxy is kept for the way back (battleunits.js)
     stampIds(g);
-    // each ship fights for its own owner, which a script may have made other than its fleet's (galacticowner.js)
-    const units = owner => {
-      const here = g.fleets.filter(f => f.planet === b.p && !f.leg),
-        mine = (u, f) => shipOwner(u, f) === owner,
-        lead = aiPathfinder(
-          g,
-          owner,
-          here.flatMap(f => f.units.filter(u => mine(u, f)))
-        );
-      return g.fleets.flatMap((f, fi) =>
-        here.includes(f)
-          ? f.units.flatMap((u, ui) => {
-              if (!mine(u, f)) return [];
-              const type = spaceBattleType(u),
-                company = carriedCompany(u);
-              return {
-                gid: fi + ':' + ui,
-                nid: u.nid,
-                type: type.name,
-                ...unitNameField(u),
-                ...(company && (companySpaceForm(company) === type || ridesFlagship(company)) ? { company: company.name } : {}),
-                pathfinder: !!u.pathfinder || u === lead
-              };
-            })
-          : []
-      );
-    };
+    const units = owner => this.battleRoster(b, owner).map(({ record, unit }) => ({ ...unit, ...b.preparing?.choiceFor(record) }));
     const myTeam = this.net && (b.humans || []).length ? 0 : b.attacker === this.me ? 0 : 1;
     const storyPlots = this.battleStoryPlots(b, pl);
     tacticalMapLoad(this.story, pl, 'space');
@@ -3702,7 +3763,8 @@ export class GalacticGame {
           units: units(b.defender),
           station: pl.station && (pl.stationOwner || pl.owner) === b.defender ? pl.station.name : null,
           orbital: pl.orbitalStructures.flatMap((s, i) => (s.owner === b.defender ? [{ gid: 'o:' + i, nid: s.nid, type: s.type.name, ...unitNameField(s) }] : []))
-        }
+        },
+        ...lateFleets(this, b, (f, fi) => f.units.flatMap((u, ui) => (shipOwner(u, f) === f.owner ? this.battleUnit(u, fi + ':' + ui, false) : [])))
       }
     }, units))))));
   }
@@ -3755,10 +3817,11 @@ export class GalacticGame {
     const gids = battleUnits(this.galaxy, r.unitIds);
     if (r.mode !== 'land') this.victory.superweaponBattle(r, gids); // Galactic War fork: these two by id as well
     this.victory.tacticalDeaths(r, gids);
+    takeLateFleets(this, r, gids);
     const story = this.story,
       context = story && this.galaxy.planets[r.planet] ? story.battleContext(this.galaxy.planets[r.planet], r.sides) : null,
       tally = this.battleTally(r, gids);
-    const told = (planet, dead, winnerIndex, space) => {
+    const told = (planet, dead, winnerIndex, space, ships) => {
       if (r.sides && planet) this.ai?.plans?.conflict?.(planet, r.sides, space, false);
       if (!story) return;
       try {
@@ -3767,7 +3830,9 @@ export class GalacticGame {
         });
         story.objectCache = null;
         story.reasonCache.clear();
-        if (r.sides) story.battleFinished(planet, r.sides, [], winnerIndex, space, context);
+        // Galactic War fork: a third team that won is heard in the attacker's place (war/multiside.js foughtBetween)
+        const [between, won] = foughtBetween(r, winnerIndex);
+        if (r.sides) story.battleFinished(planet, between, [], won, space, context, ships);
       } catch (error) {
         console.error(error);
         story.errors.set('Battle result', String(error.message || error));
@@ -3790,7 +3855,7 @@ export class GalacticGame {
         );
         const lost = gid => gid !== undefined && !alive.has(gid);
         pl.garrison.forEach((u, i) => {
-          if (u.owner === defender && lost(battleGid(gids, u, 'g:' + i))) dead.push([u, defender, attacker]);
+          if ((gids ? u.owner !== attacker : u.owner === defender) && lost(battleGid(gids, u, 'g:' + i))) dead.push([u, u.owner, attacker]);
         });
         pl.groundStructures.forEach((u, i) => {
           if (u.owner === defender && lost(battleGid(gids, u, 's:' + i))) dead.push([u, defender, attacker]);
@@ -3815,7 +3880,8 @@ export class GalacticGame {
       const gid = battleGid(gids, u, fi + ':' + ui);
       return gid !== undefined && !alive.has(gid) && this.shipInBattle(u, f, r);
     };
-    const lost = [];
+    const lost = [],
+      ships = story?.mods && r.sides ? foughtBattle(g, r, (u, fi, ui) => battleGid(gids, u, fi + ':' + ui)) : undefined;
     if (story && r.sides)
       g.fleets.forEach((f, fi) => {
         if (f.planet === r.planet && !f.leg && this.inBattle(f, r))
@@ -3824,6 +3890,8 @@ export class GalacticGame {
             if (shipLost(u, f, fi, ui)) lost.push([u, owner, r.sides.find(o => o !== owner) ?? r.sides[1]]);
           });
       });
+    if (r.warTeams && r.sides) this.ai?.battleAlso?.(r.warTeams.map(t => t.factions), r.warWinner, foughtBetween(r, 0)[0]); // Galactic War fork: an era's battles won (war/ai/goals.js)
+    this.shipsPromoted(takeKept(g, r, gids, this.shipRules));
     const sunk = [];
     g.fleets.forEach((f, fi) => {
       if (f.planet === r.planet && !f.leg)
@@ -3834,6 +3902,7 @@ export class GalacticGame {
         });
     });
     g.fleets = g.fleets.filter(f => f.units.length);
+    joinCaptured(g, pl, r, this.shipRules);
     // A victory a story script hands out (16) costs the loser the ships it still had on the field; what it had
     // waiting leaves the planet like the reserves of a destroyed side, and a defending station does not outlive the
     // attacker's win.
@@ -3876,7 +3945,7 @@ export class GalacticGame {
     pl.orbitalStructures = pl.orbitalStructures.filter(u => !wrecked.includes(u));
     for (const u of wrecked) lost.push([u, u.owner, r.sides?.find(o => o !== u.owner) ?? killer]);
     if (r.planetDestroyed) destroyPlanet(this, pl, false);
-    told(pl, lost, r.winner === 'attacker' ? 0 : 1, true);
+    told(pl, lost, r.winner === 'attacker' ? 0 : 1, true, ships);
     for (const u of wrecked) u.dead = true;
     // Ships lost in the battle are gone for good: story scripts holding them (a fleet from Assemble_Fleet) see them
     // as no longer valid, as after auto resolve.
@@ -3978,7 +4047,7 @@ export class GalacticGame {
       owner = fleet.owner,
       former = pl.owner;
     if (this.over || !canLand(g, fleet, p, { raid: true })) return false;
-    if (former === owner) return landFriendly(g, fleet, p, { records: units, raid: true });
+    if (allied(owner, former)) return landFriendly(g, fleet, p, { records: units, raid: true });
     if (!pl.garrison.length && !pl.groundStructures.length) {
       const ids = invasionForces(g, p, owner)
         .filter(({ gid }) => {
@@ -4006,7 +4075,8 @@ export class GalacticGame {
         return chosen.includes(this.galaxy.fleets[fi].units[ui]);
       });
     if (!troops.length) return false;
-    if (pl.owner !== fleet.owner) {
+    const friendly = allied(fleet.owner, pl.owner);
+    if (!friendly) {
       const records = troops.map(({ gid }) => {
           const [fi, ui] = gid.split(':').map(Number);
           return this.galaxy.fleets[fi].units[ui];
@@ -4019,8 +4089,8 @@ export class GalacticGame {
         return linked === 'linked';
       }
     }
-    if (pl.owner !== fleet.owner && this.story?.invasionBounced?.(pl)) return false;
-    if (pl.owner !== fleet.owner) {
+    if (!friendly && this.story?.invasionBounced?.(pl)) return false;
+    if (!friendly) {
       if (!pl.garrison.length && !pl.groundStructures.length) {
         // An undefended planet changes hands at once, as in the original game: no battle to load and no reload of the
         // galaxy, which would show the loading screen for every capture.
@@ -4047,6 +4117,12 @@ export class GalacticGame {
     return changed;
   }
 
+  // Everyone else with troops on an invaded planet: they defend it beside its owner.
+  garrisonAllies(planet, attacker, defender) {
+    const owners = new Set(planet.garrison.filter(u => !u.dead).map(u => u.owner));
+    return this.galaxy.players.map(p => p.faction).filter(faction => owners.has(faction) && faction !== attacker && faction !== defender);
+  }
+
   landBattleSetup() {
     const g = this.galaxy,
       b = this.battle,
@@ -4062,6 +4138,10 @@ export class GalacticGame {
     delete g.storyFogOff;
     const snap = snapshotGalaxy(g);
     snap.view = this.viewSnap(pl.pos[0], pl.pos[1]);
+    const garrisonOf = owner =>
+      pl.garrison.flatMap((u, i) =>
+        u.owner === owner ? [{ gid: 'g:' + i, nid: u.nid, type: u.type.name, markerId: u.markerId ?? -1, ...unitNameField(u) }] : []
+      );
     return {
       mode: 'land',
       shooter: !!(g.battleModes?.land || g.battleModes?.orbital) && !g.battleModes?.rts,
@@ -4106,9 +4186,8 @@ export class GalacticGame {
         },
         defender: {
           side: myTeam === 0 ? 1 : 0,
-          units: pl.garrison.flatMap((u, i) =>
-            u.owner === b.defender ? [{ gid: 'g:' + i, nid: u.nid, type: u.type.name, markerId: u.markerId ?? -1, ...unitNameField(u) }] : []
-          ),
+          units: garrisonOf(b.defender),
+          ...(b.allies?.length ? { allies: b.allies.map((faction, index) => ({ faction, side: index + 2, units: garrisonOf(faction) })) } : {}),
           tacticalStructures: (pl.tacticalStructures || []).map(u => ({
             type: u.type.name,
             owner: u.owner,
@@ -4121,6 +4200,11 @@ export class GalacticGame {
         }
       }
     };
+  }
+
+  // Ships of a mod with ranks rose in rank: its galaxy scripts hear of it.
+  shipsPromoted(ships) {
+    for (const [record, rank] of ships) this.story?.mods?.promoted(record, rank);
   }
 
   moveFleet(f, to, slot = null, path = null, pass = null) {
@@ -4570,6 +4654,7 @@ export class GalacticGame {
       }
       if (!at || v.pull === v.pullTo) v.anchor = null;
     }
+    this.modeDisplay?.frame();
     if (this.pendingLinkedTactical && !this.battle?.linked && !this.setup.net) {
       const request = this.pendingLinkedTactical;
       this.pendingBattle?.replaceConflict(request);
@@ -4614,6 +4699,7 @@ export class GalacticGame {
     if (running) {
       if (!this.battle && !this.net) {
         this.simulate(real * this.rate);
+        this.story?.mods?.deliver();
         if (this.over) return;
         this.autosave?.step(real);
       }
@@ -4731,6 +4817,7 @@ export class GalacticGame {
     b.t += real;
     this.fadeEl.style.opacity = Math.max(0, Math.min(1, (b.t - b.zoom) / b.fade));
     if (b.t >= b.zoom + b.fade && !b.gone) {
+      if (!this.battlePrepared(b)) return false;
       if (!b.linked && !this.mpBattles) {
         this.battleStoryPlots(b, this.galaxy.planets[b.p]);
         if (!this.storySavedForBattle(b, real)) return false;
@@ -4756,6 +4843,16 @@ export class GalacticGame {
       }
     }
     return false;
+  }
+
+  // The scripts of mods may place the ships of a space battle first (deployment.js). Battlefront battles, story missions
+  // and multiplayer battles begin as always.
+  battlePrepared(b) {
+    const mods = this.story?.mods,
+      modes = this.galaxy.battleModes;
+    // Galactic War fork: not in a war, where every fleet begins under its own cap (war/battlecontrol.js warSplit)
+    if (!mods || this.galaxy.warSandbox || this.net || this.mpBattles || b.mode !== 'space' || b.linked || b.orbital || ((modes?.space || modes?.orbital) && !modes.rts)) return true;
+    return mods.battleReady(b, owner => this.battleRoster(b, owner), this.storyMaps?.space || this.galaxy.planets[b.p].type.str('Space_Tactical_Map').trim());
   }
 
   // A battle starts the story missions waiting for one at its planet once. They fire before the story is saved for
@@ -4809,6 +4906,7 @@ export class GalacticGame {
     const storyDone = performance.now();
     this.storyStepMs = storyDone - started;
     if (!held && !this.paused && !this.busy && !this.held && !this.over) this.simulate(dt);
+    this.story?.mods?.deliver();
     this.simulationStepMs = performance.now() - storyDone;
     if (this.pendingLinkedTactical) this.startNetLinked();
     this.pendingBattle?.tick?.();
@@ -4852,6 +4950,7 @@ export class GalacticGame {
         this.ai?.update(dt);
         // Galactic War fork: a planet whose orbit a hostile side holds alone, station gone, changes hands (§4.4)
         if (this.galaxy.warNoGround) stepCapture(this, this.warZones || null);
+        stepRepairs(this); // Galactic War fork (decision 369)
         const completed = stepProduction(
           this.galaxy,
           dt,
@@ -4869,8 +4968,10 @@ export class GalacticGame {
           this.mergeFleets();
           for (const f of this.galaxy.fleets) if (!this.fleetViews.has(f)) this.fleetView(f);
           for (const done of completed) {
+            if (done.refit && !done.done) continue;
             const sound = done.type.str('SFXEvent_Build_Complete');
-            const text = (db.t(done.type.str('Text_ID')) || done.type.name) + ' produced';
+            const nameOf = type => db.t(type.str('Text_ID')) || type.name;
+            const text = done.refit ? `${nameOf(done.from)} refitted as ${nameOf(done.type)}` : nameOf(done.type) + ' produced';
             if (done.owner === (this.localFaction ?? this.me)) {
               this.eventSound(sound, { lane: done.lane }); // Galactic War fork: the commander's lane only in a war
               this.galacticLog?.locate(done.planet, text, 'production');
@@ -4888,6 +4989,11 @@ export class GalacticGame {
           if (this.story)
             for (const done of completed) {
               const planet = this.galaxy.planets[done.planet];
+              if (done.refit) {
+                const unit = done.record && this.story.object(done.record, planet, done.owner);
+                this.story.mods?.tell('On_Refit_Finished', done.done, this.story.type(done.type), this.story.player(done.owner), this.story.planet(planet), unit);
+                continue;
+              }
               this.story.noteActor?.(done.owner, [planet.type.name, done.type.name]);
               this.story.scoringCall(
                 'Galactic_Production_End_Event',
@@ -4895,6 +5001,12 @@ export class GalacticGame {
                 done.record ? this.story.object(done.record, planet, done.owner) : this.story.type(done.type)
               );
               constructStory(this.story, done.type, done.owner, planet);
+              this.story.mods?.tell(
+                'On_Unit_Built',
+                done.record ? this.story.object(done.record, planet, done.owner) : this.story.type(done.type),
+                this.story.player(done.owner),
+                this.story.planet(planet)
+              );
             }
           for (const done of completed) this.battles.dirty.add(done.planet);
         }
@@ -4904,7 +5016,7 @@ export class GalacticGame {
           this.story?.fleetEntered?.({ ...f, raid: raid ? p : undefined }, this.galaxy.planets[p]);
           delete f.raid;
           if (raid) for (const u of raid) u.raiding = true;
-          if (!raid && blocks(this.galaxy, p, f.owner, f))
+          if (!raid && !lateFleetRules(this) && blocks(this.galaxy, p, f.owner, f))
             for (const o of pullIn(this.galaxy, p, f)) this.story?.fleetEntered?.(o, this.galaxy.planets[p]);
           this.mergeFleets();
           // the fleet it merged into in its own orbital slot, not just any of the owner's fleets here
@@ -4915,7 +5027,7 @@ export class GalacticGame {
           if (f.landOn === p) {
             delete f.landOn;
             const planet = this.galaxy.planets[p];
-            if (!this.busy && planet && routeAllied(planet.owner, f.owner) && !blocks(this.galaxy, p, f.owner, f) && there.units.length)
+            if (!this.busy && planet && allied(planet.owner, f.owner) && !blocks(this.galaxy, p, f.owner, f) && there.units.length)
               this.asFaction(f.owner, () => this.land(there, p)); // every machine lands it, not just the owner's
           }
           if (raid) this.raidLanding(raid, p);
@@ -5018,6 +5130,7 @@ export class GalacticGame {
       this.orientMarker();
     }
     this.updateRoutes(real, zoom);
+    this.borders?.update(real);
     this.hover = this.mouse.in ? this.pick(this.mouse.x, this.mouse.y) : -1;
     this.updateSceneMatrices();
     this.scene.matrixWorldAutoUpdate = false;
@@ -5069,6 +5182,10 @@ export class GalacticGame {
       )};text-shadow:1px 1px 0 #000`;
       document.body.appendChild(box);
     }
+    // Galactic War fork: under the story's text, which starts in the same corner (decision 341)
+    const down = this.warZones ? Math.max(0, Math.max(storyTextBottom(this), heroesBottom() + 8) - parseFloat(box.style.top) * (innerHeight / 100)) : 0,
+      shift = down ? `translateY(${Math.round(down)}px)` : '';
+    if (box.style.transform !== shift) box.style.transform = shift;
     const signature = lines.map(l => l.text + l.color).join('|');
     if (box.dataset.sig === signature) return;
     box.dataset.sig = signature;
@@ -5479,6 +5596,9 @@ export class GalacticGame {
           this.planetControlFlashes?.get(s.p)?.get(s.displaySlot));
         this.paneTint = null;
         if (s.f && this.commander?.isFleet(s.f)) drawCommanderBadge(this, x, s.x, s.y, ui, r); // Galactic War fork: the commander's portrait
+        // Galactic War fork: and the other players' (hosted war)
+        playersAmong(this.galaxy, s.units || s.f?.units).forEach((p, n) =>
+          drawCommanderBadge(this, x, s.x, s.y, ui, r, p, n + (s.f && this.commander?.isFleet(s.f) ? 1 : 0)));
       }
     this.corruptionIcons = this.nextIcons || [];
     this.nextIcons = [];
@@ -5533,6 +5653,9 @@ export class GalacticGame {
           x.drawImage(frame, spot.x * r - (frame.width * z) / 2, spot.y * r - (frame.height * z) / 2, frame.width * z, frame.height * z);
       }
     }
+    // Galactic War fork: how far it is, or what is in the way (war/wayfinding.js)
+    if (this.dragFleet && this.mouse.in !== false && !this.radar?.contains(this.mouse.x, this.mouse.y))
+      drawWay(this, x, r, ui, this.pickStack(this.lastSpots, this.mouse.x, this.mouse.y)?.p ?? this.hover, fontFamily('EmpireAtWar-Medium'));
     if (this.dragFleet && this.mouse.in !== false && (canBribe(this.dragFleet.owner) || mayBypass(this.galaxy, this.dragFleet.owner)) /* Galactic War fork */) {
       const f = this.dragFleet,
         overRadar = this.radar?.contains(this.mouse.x, this.mouse.y);
@@ -5570,4 +5693,5 @@ export class GalacticGame {
     x.globalAlpha = 1;
   }
 }
+Object.assign(GalacticGame.prototype, modePage);
 installWarNotices(GalacticGame); // Galactic War fork: warEraBegan, warReaper and the rest (war/notices.js)

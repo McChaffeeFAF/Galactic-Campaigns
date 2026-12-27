@@ -87,6 +87,15 @@ const { BATTLE_AI, WarBattleAI, warBattleAI, chooseTarget, enemyGroups, groupSha
   c = chooseTarget(g, ctx([far]));
   assert.equal(c.kind, 'chase');
   assert.equal(c.ship, far);
+  // decision 370: with nothing else left, whoever they are, the nearest structure that holds the enemy side up
+  const yard = { id: id++, x: 9000, y: 0 },
+    post = { id: id++, x: -5000, y: 0 };
+  for (const defending of [false, true]) {
+    c = chooseTarget(g, ctx([], { remains: [yard, post], defending }));
+    assert.deepEqual([c.kind, c.unit], ['station', post], 'the nearest leftover');
+    assert.equal(chooseTarget(g, ctx([], { defending })).kind, 'none');
+    assert.notEqual(chooseTarget(g, ctx([far], { remains: [post], defending })).unit, post, 'never before a ship');
+  }
   // defending: an enemy group in the radius > a station in distress (when not in combat) > the largest enemy group
   const mine = { id: id++, x: -9000, y: 0 };
   c = chooseTarget(g, ctx([near, far], { defending: true, distressed: [mine] }));

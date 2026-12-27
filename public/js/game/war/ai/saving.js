@@ -32,6 +32,7 @@ export function putAside(ai, side, player, q, wanted, { income = playerIncome, c
   const passed = Math.max(0, ai.time - (s.counted ?? s.since ?? ai.time)),
     paid = Math.max(0, income(ai.g, side.faction)) * (1 - lost(ai.g, side.faction)); // what it really gets (decision 280)
   s.counted = ai.time;
+  s.wanted = wanted; // (what its players see, and give to: gifts.js)
   s.aside = Math.min(
     wanted,
     Math.max(0, player.credits - (q?.unpaid || 0)),

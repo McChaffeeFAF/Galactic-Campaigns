@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { keysOf, keyName } from './keybinds.js';
 import { warOwnCraft } from './war/battlefront.js'; // Galactic War fork
+import { isWarBattle } from './war/battlemap.js'; // Galactic War fork
 import { warAutoToggle } from './war/autocommand.js'; // Galactic War fork
 
 const OV = {
@@ -178,6 +179,7 @@ export class SpaceOverlord {
 
   takeable(e, me = this.ss.game.human) {
     const ss = this.ss;
+    if (this.watching) return false; // Galactic War fork
     if (!e || e.dead || e.hyper || e.player.team !== me.team || e.player.id < 0) return false;
     if (!warOwnCraft(ss.game, e, me)) return false; // Galactic War fork: only the commander's ships (decision 122)
     if (e.isSquad) {
@@ -228,7 +230,7 @@ export class SpaceOverlord {
   }
 
   keyPress(code) {
-    if (!this.on || this.blend) return false;
+    if (!this.on || this.blend || this.watching) return false; // Galactic War fork: watching
     const ss = this.ss;
     if (ss.state === 'command') {
       if (code === 'Enter' || code === 'NumpadEnter') {
@@ -252,7 +254,9 @@ export class SpaceOverlord {
     const ss = this.ss,
       r = ss.r,
       g = ss.game;
-    if (!this.on || (ss.state !== 'fly' && ss.state !== 'gun') || g.over) return;
+    // Galactic War fork: watching, and from the launch screen of a war battle (war/scout.js)
+    const first = ss.state === 'deploy' && isWarBattle(g.setup || {});
+    if (!this.on || this.blend || (ss.state !== 'fly' && ss.state !== 'gun' && !first && !this.watching) || g.over) return;
     if (g.warAuto) warAutoToggle(g); // Galactic War fork: the player commands their ships themselves here (decision 160)
     const seat = ss.state === 'gun' ? ss.gun : null,
       left = seat ? seat.ship : ss.ent,
@@ -261,7 +265,10 @@ export class SpaceOverlord {
     ss.dropRtsCams();
     this.startBlend('out', 'Tactical view', 'Command your fleet');
     if (seat) ss.leaveGun(false);
-    else {
+    else if (first && !this.watching) {
+      ss.waitWave = null;
+      ss.deploy.classList.add('hidden');
+    } else {
       ss.lift = null;
       ss.freeHome?.();
       ss.release();
@@ -279,9 +286,10 @@ export class SpaceOverlord {
     r.camera.fov = ss.camFov;
     r.camera.updateProjectionMatrix();
     const rig = r.rig;
-    if (u) {
-      rig.x = u.x;
-      rig.y = u.y;
+    const over = u || (first && g.world.units.find(o => !o.dead && o.player === g.human && !o.isFighter));
+    if (over) {
+      rig.x = over.x;
+      rig.y = over.y;
     }
     rig.dist = Math.max(rig.minDist, Math.min(rig.maxDist, OV.startDist));
     rig.clamp?.();
@@ -295,6 +303,25 @@ export class SpaceOverlord {
     } catch {}
   }
 
+  /** Galactic War fork: who only watches a hosted war's battle (decision 336) has this view and nothing else, over the ships. */
+  watch() {
+    if (this.watching) return;
+    this.watching = true;
+    this.banner.style.display = 'none';
+    this.ss.deploy.classList.add('hidden');
+    this.enterCommand();
+  }
+  overShips() {
+    const ships = this.ss.world.units.filter(u => u.isMobile && !u.isFighter && !u.dead && !u.hyper);
+    if (!ships.length) return;
+    this.centred = true;
+    const { rig } = this.ss.r;
+    rig.x = ships.reduce((n, u) => n + u.x, 0) / ships.length;
+    rig.y = ships.reduce((n, u) => n + u.y, 0) / ships.length;
+    rig.dist = rig.maxDist;
+    rig.clamp?.();
+  }
+
   leaveCommand() {
     document.body.classList.remove('ss-command');
     document.body.classList.add('space-shooter-on');
@@ -304,6 +331,7 @@ export class SpaceOverlord {
   takeOver(e) {
     const ss = this.ss;
     if (!this.takeable(e)) return;
+    if (!ss.controlRules.allows('Take_Over') || !ss.controlRules.allowsCraft(e)) return ss.say('That craft cannot be taken over', '#eef3f8', 2);
     this.startBlend('in', e.name || e.type?.name || 'Ship', 'Taking the controls');
     this.unhold(e);
     try {
@@ -384,6 +412,7 @@ export class SpaceOverlord {
       this.tickHeld();
     }
     if (!this.on || this.ss.state !== 'command') return;
+    if (this.watching && !this.centred) this.overShips(); // Galactic War fork
     this.banners(!!this.ss.pad.active);
     const t = this.blend ? null : this.entityAt(this.mouse.x, this.mouse.y);
     this.hover = t;

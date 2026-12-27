@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { protectRoom } from './roompassword.js';
 import { RelayQueue } from './relayqueue.js';
 import { LOBBY } from './deploy.js';
@@ -451,7 +452,7 @@ export class NetSession extends Emitter {
         this.roomGone();
         return;
       }
-      this.emit('away');
+      this.emit('away', e.reason); // (Galactic War fork: and why)
       const wait = Math.min(15000, 1000 * 2 ** Math.min(4, (this.retries = (this.retries || 0) + 1)));
       setTimeout(() => {
         if (!this.closing) this.open();

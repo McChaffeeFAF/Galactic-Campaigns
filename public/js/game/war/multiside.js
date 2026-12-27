@@ -31,6 +31,9 @@ import { resolveAutoBattle, autoCombatant } from '../galacticautoresolve.js';
 import { killerHits } from './killerchance.js';
 import { reapRosters } from './reaper.js';
 import { centerpointBattle } from './centerpoint.js';
+import { warCraftAlone, warOnField, warReservesComing } from './arrivals.js';
+import { sideHeld } from './scout.js';
+import { keepAfterMultiSide } from './repairs.js';
 import { isWarGalaxy } from './wargalaxy.js';
 import { galacticBounty } from '../galacticbounty.js';
 import { warAIType } from './battlecontrol.js';
@@ -94,6 +97,17 @@ export function warBattleTeams(g, p, attacker, defender, { weapons = false, pres
     else teams.push({ lead: f, factions: [f] });
   }
   return teams;
+}
+
+/**
+ * Decision 359: where a faction that comes to a running battle belongs, when the battle has the factions `known`: { beside } with one of
+ * them it fights along with, or null for a team of its own. Null when it has no quarrel there, or is a friend of both sides.
+ */
+export function lateSide(g, zone, known, faction) {
+  const team = warBattleTeams(g, zone.p, zone.attacker, zone.defender, { present: [...known, faction] }).find(t =>
+    t.factions.some(f => key(f) === key(faction))
+  );
+  return team ? { beside: team.factions.find(f => known.some(k => key(k) === key(f))) || null } : null;
 }
 
 /** Whether a battle's teams are more than upstream's two single factions. */
@@ -187,6 +201,25 @@ export function resolveMultiSide(
 }
 
 /**
+ * The result as the engine's own two-sided resolve gives it, for whoever reads one (the results window): the attacker's team
+ * against everybody else, and `winner` 0 or 1 for the two principals' teams (2 when a third team won, which is neither).
+ */
+export function asTwoSided(rosters, result, [attackerTeam, defenderTeam]) {
+  const sides = [rosters[attackerTeam] || [], rosters.flatMap((r, i) => (i === attackerTeam ? [] : r))];
+  return {
+    sides,
+    result: {
+      winner: [attackerTeam, defenderTeam, result.winner].indexOf(result.winner),
+      superweaponDestroyed: result.superweaponDestroyed,
+      sides: sides.map(r => ({
+        alive: new Set(r.filter(u => !result.lost.has(u))),
+        stations: new Map(r.filter(u => result.stations.has(u)).map(u => [u, result.stations.get(u)]))
+      }))
+    }
+  };
+}
+
+/**
  * GalacticBattles.space's war hook: resolves a war battle at p with every faction there. Returns the history row, or
  * undefined for a battle that is upstream's two single factions (or not in a war galaxy), which the engine resolves.
  */
@@ -254,6 +287,7 @@ export function warMultiSpace(battles, p, attacker, defender) {
         }
       }
   });
+  keepAfterMultiSide(rosters, result.lost, game.shipRules); // decision 369
   const fought = new Set(factions.map(key));
   for (const fleet of g.fleets)
     if (fleet.planet === p && !fleet.leg) {
@@ -285,7 +319,16 @@ export function warMultiSpace(battles, p, attacker, defender) {
     };
   battles.history.push(row);
   if (battles.history.length > 100) battles.history.shift();
-  battles.last = { sides: rosters, result, row, planet: p, space: true };
+  battles.last = {
+    ...asTwoSided(
+      rosters,
+      result,
+      [all[0], all[1]].map(t => teams.indexOf(t))
+    ),
+    row,
+    planet: p,
+    space: true
+  };
   battles.changed();
   // the story hears the battle between its two principals: the attacker won if its team did. A third team that beat them both
   // is heard in the attacker's place, or the defender would be credited with a battle it lost
@@ -298,6 +341,11 @@ export function warMultiSpace(battles, p, attacker, defender) {
     third || row.winner === 'attacker' ? 0 : 1,
     true,
     context
+  );
+  game.ai?.battleAlso?.(
+    teams.map(t => t.factions),
+    winnerTeam.lead,
+    [third ? winnerTeam.lead : attacker, defender]
   );
   game.ai?.plans?.conflict?.(planet, factions, true, false);
   if (result.superweaponDestroyed) game.victory?.declareCondition?.(3, winnerTeam.lead, 5);
@@ -380,7 +428,7 @@ export function warMultiSides(game, setup, units) {
 
 /** The player a roster entry of an added faction fights under (campaignbattle.js owner), or null. */
 export function warSidePlayer(team, u) {
-  if (!team || !u?.faction) return null;
+  if (!team || !u?.faction || u.control) return null; // (a commander's ship is their own player's, battlecontrol.js warPlayer)
   const f = u.faction;
   return team.players.find(p => p.id >= 0 && !p.human && key(p.factionName) === key(f)) || null;
 }
@@ -462,6 +510,63 @@ export function warResultFields(cb, winnerTeam, w) {
 }
 
 /**
+ * The two sides of a fought battle for those who know only two, and which of them won: its attacker and defender, or the winner and
+ * the defender when a third team beat them both (as after an autoresolve, above). `winner` is right for the first case.
+ */
+export function foughtBetween(r, winner) {
+  const team = f => r.warTeams?.find(t => t.factions.some(x => key(x) === key(f))),
+    won = r.warWinner && team(r.warWinner);
+  return won && r.sides && won !== team(r.sides[0]) && won !== team(r.sides[1]) ? [[r.warWinner, r.sides[1]], 0] : [r.sides, winner];
+}
+
+/** Who fought a battle of the history's, and who won it: { sides: [faction], won: faction or null } (war/warseats.mjs). */
+export function whoFought(row) {
+  if (!row?.attacker) return null;
+  const sides = row.warTeams?.length ? row.warTeams.flatMap(t => t.factions) : [row.attacker, row.defender],
+    won = row.warWinner ?? { attacker: row.attacker, defender: row.defender }[row.winner] ?? null;
+  return { sides: [...new Set(sides)], won };
+}
+
+/** Decision 372: how a battle a player of `faction` fought at planet p ended, from its result, once the galaxy has it. */
+export function battleAftermath(g, p, faction, r, taker = null) {
+  const sides = r.warTeams?.length ? r.warTeams.map(t => t.factions) : (r.sides || []).map(f => [f]),
+    winner = r.warWinner ?? r.sides?.[r.winner === 'attacker' ? 0 : 1] ?? null,
+    won = !!winner && (sides.find(t => t.some(f => key(f) === key(winner))) || [winner]).some(f => key(f) === key(faction)),
+    planet = g.planets[p],
+    out = (state, by = null) => ({ won, winner, state, by });
+  const foe = won && presentFactions(g, p).find(f => hostile(f, faction) && live({ units: g.fleets.filter(x => x.planet === p && !x.leg && key(x.owner) === key(f)).flatMap(x => x.units) })); // prettier-ignore
+  if (foe) return out('again', foe);
+  if (key(planet.owner) === key(faction)) return out('yours');
+  if (won && taker && key(taker) === key(faction)) return out('soon');
+  if (won && planet.station && (planet.spaceLevel || 0) > 0) return out('station', planet.stationOwner || planet.owner);
+  return out('held', planet.owner);
+}
+
+/** What a player is told of a battle of theirs that is over, worked out without them when it says `who` fought: `had` ships of theirs, `left` of them now. `side`: a name's words. */
+export function foughtText(at, had, left, who, side, after = null) {
+  const ships = n => `${n} ${n === 1 ? 'ship' : 'ships'}`,
+    names = (who?.sides || []).map(side),
+    list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)} fought. ` : '',
+    won = who?.won ? `Winner: ${side(who.won)}. ` : '';
+  // decision 429: their fleet is lost, and the others fight on
+  if (after?.fell) return `Your fleet is lost at ${at}: ${had === 1 ? 'your ship' : `all ${ships(had)}`}. The battle goes on without you.`;
+  // decision 372: a battle they commanded: who won it, and what becomes of the world
+  if (after) {
+    const by = after.by ? side(after.by) : '',
+      then =
+        {
+          yours: after.won ? `${at} is yours.` : `The world itself is still your side’s.`,
+          soon: `${at} is about to change hands to your side.`,
+          again: `More ships of ${by} are in orbit there: a new battle against them waits.`,
+          station: `${at} still belongs to ${by}: its space station stands.`,
+          held: `${at} belongs to ${by}.`
+        }[after.state] || '';
+    return `${after.won ? `Victory at ${at}!` : after.winner ? `Defeat at ${at}. Winner: ${side(after.winner)}.` : `Your battle at ${at} is over.`} ${!had ? '' : left ? `You have ${left} of ${ships(had)} left. ` : `Your ${ships(had)} there ${had === 1 ? 'was' : 'were'} lost. `}${then}`.trim(); // (had 0: they were told of their ships before)
+  }
+  return `${who ? `The battle at ${at} was settled without your orders.` : `Your battle at ${at} is over.`} ${list}${won}${left ? `You have ${left} of ${ships(had)} left.` : `Your ${ships(had)} there ${had === 1 ? 'was' : 'were'} lost.`}`;
+}
+
+/**
  * campaignCheck's war hook for a battle of three or more teams: it ends only when one team is left standing (a side
  * whose station a rule makes retreat counts as beaten). Returns true when it handled the check.
  */
@@ -474,12 +579,16 @@ export function warCampaignCheck(game, sideBeaten) {
   const standing = [cb.attacker, cb.defender, ...cb.warSides].filter(s => {
     if (s === cb.defender && stationLost) return false;
     const team = w.teams[s.team];
-    if (!sideBeaten(w, team)) return true;
+    if (warCraftAlone(w, team)) return false; // decision 376
+    if (!sideBeaten(w, team)) {
+      warOnField(w, team);
+      return true;
+    }
     if (w.conquestFleet) {
       w.conquestFleet.fill(team, game.campaignBook.anchors?.[s.team]);
-      return !sideBeaten(w, team);
+      return !sideBeaten(w, team) || warReservesComing(w, team);
     }
-    return false;
+    return sideHeld(w, team); // (an RTS battle: its commander's fleet is still outside)
   });
   if (standing.length > 1) return true;
   game.tacticalVictory.request(w.teams[(standing[0] || cb.defender).team], 11, 210);

@@ -5,7 +5,8 @@
 // from the leader (decisions 58, 59, 90). How each one fights:
 // - Palpatine stays at Coruscant. When an enemy fleet parks one jump away, or attacks (is at or
 //   on its way to) an Imperial world one jump away, he strikes it with any main fleet parked at
-//   Coruscant if their odds are good, then returns (decision 107).
+//   Coruscant if their odds are good, then returns (decision 107). With no such fleet about he takes an enemy
+//   world one jump away at the same odds, with one main fleet from Coruscant, which stays to hold it (decision 365).
 //   Once the second Death Star is built he and his escort travel with it instead (decision 58), and die with it
 //   (war/darkempire.js).
 // - Mon Mothma stays at the Rebel capital, and joins a battle within two jumps when her fleet
@@ -14,7 +15,9 @@
 //   would at once withdraw from).
 // - Tyber Zann is aggressive: he joins battles of the Underworld's within four jumps where the odds
 //   with him are at least even, choosing among them partly at random (the AI's seeded numbers, so
-//   a save replays it).
+//   a save replays it). When the front is further out than that, he moves up: he bases his fleet at the Underworld's own world
+//   nearest a battle it can win, and comes back when the capital is attacked or the world is lost (decision 362). In a hosted war
+//   he also joins a battle that is being fought already, as any ship that comes late does (decision 358).
 // - On any outing, a leader whose side's odds at the battle fall below RETREAT_ODDS goes home, as
 //   other fleets retreat.
 // Battles to join are the war's conflict zones (war/conflictzones.js), held on the server and in the
@@ -22,10 +25,10 @@
 //
 // A leader who dies leaves the escort as it is; when the story brings the leader back, the new
 // ship rejoins the fleet.
-import { db } from '../../../gamedata.js';
-import { enemy } from '../../galacticrelation.js';
+import { allied, enemy } from '../../galacticrelation.js';
 import { isHeroShip } from '../heroshipdata.js';
 import { ownReach, nextRandom } from './spending.js';
+import { shroudCaution, shroudRests, shroudShuns } from '../shroud.js';
 import { odds, STRIKE_ODDS, DEFEND_JUMPS, RETREAT_ODDS } from './fighting.js';
 
 const key = x => String(x || '').toUpperCase();
@@ -55,12 +58,6 @@ const popOf = r => (r.carries || r.type).num('Population_Value', 0);
 
 export function createLeaders(ai) {
   const g = ai.g;
-  const allied = (a, b) =>
-    key(a) === key(b) ||
-    !!db
-      .faction(a)
-      ?.list('Allies')
-      .some(n => key(n) === key(b));
 
   /** The side's leader record and its fleet, forming or re-forming the fleet as needed. */
   function ensure(side, at) {
@@ -76,13 +73,27 @@ export function createLeaders(ai) {
     }
     // built to the faction's lean, as its first main fleet is; at the capital, wherever it is now
     fleet.split ||= ai.fleetsOf(side, 'main')[0]?.split;
-    if (!fleet.task) fleet.home = ai.player(side.faction)?.home ?? fleet.home;
+    if (!fleet.task) fleet.home = based(side, fleet) ?? ai.player(side.faction)?.home ?? fleet.home;
     fleet.leaderNid = leader.nid;
     fleet.cap = ESCORT_POP + popOf(leader.record);
     // the leader belongs to the leader fleet alone
     for (const other of side.fleets.values()) if (other !== fleet) other.members.delete(leader.nid);
     fleet.members.add(leader.nid);
     return { fleet, leader };
+  }
+
+  /** The world a leader has moved up to, while it is theirs, can be reached from the capital, and that isn't attacked; else null. */
+  function based(side, fleet) {
+    if (fleet.base === undefined) return null;
+    const capital = ai.player(side.faction)?.home;
+    if (
+      key(g.planets[fleet.base]?.owner) === key(side.faction) &&
+      (capital === undefined ||
+        (ownReach(g, side.faction, capital).has(fleet.base) && !(ai.fightTools.attackers(capital, side.faction) > 0)))
+    )
+      return fleet.base;
+    delete fleet.base;
+    return null;
   }
 
   const t = () => ai.fightTools;
@@ -93,6 +104,7 @@ export function createLeaders(ai) {
     const home = fleet.home,
       v = t().view(side.faction);
     let best = null;
+    if (t().attackers(home, side.faction) > 0) return; // Coruscant itself comes first
     for (const l of g.links[home] || []) {
       const ownerName = g.planets[l.to].owner,
         owner = key(ownerName);
@@ -104,7 +116,7 @@ export function createLeaders(ai) {
       const def = Math.max(t().defence(l.to, side.faction, { reach: 0 }), attack);
       if (!best || def < best.def) best = { p: l.to, def };
     }
-    if (!best) return;
+    if (!best) return take(side, at, fleet);
     const mains = ai.fleetsOf(side, 'main').filter(f => !f.task && pos(f, at) === home);
     const mine = t().fleetPower(fleet, at) + mains.reduce((n, f) => n + t().fleetPower(f, at), 0);
     if (odds(mine, best.def) < STRIKE_ODDS) return;
@@ -112,6 +124,28 @@ export function createLeaders(ai) {
     fleet.task = { kind: 'strike', target: best.p, since: ai.time, from: home };
     for (const f of mains) if (ai.moveFleet(side, f, best.p, at)) f.task = { kind: 'defend', target: best.p, since: ai.time, from: home };
     log(side, { event: 'strike', target: g.planets[best.p].name });
+  }
+
+  /**
+   * Decision 365: Palpatine takes the enemy world beside Coruscant that he can win most surely. One main fleet parked there
+   * comes along and holds it afterwards, as after any attack of its own; the others stay with Coruscant.
+   */
+  function take(side, at, fleet) {
+    const home = fleet.home,
+      main = ai.fleetsOf(side, 'main').find(f => !f.task && pos(f, at) === home),
+      mine = t().fleetPower(fleet, at) + (main ? t().fleetPower(main, at) : 0);
+    let best = null;
+    for (const { to } of g.links[home] || []) {
+      const p = g.planets[to];
+      if (p.warPlaceholder || p.destroyed || !enemy(side.faction, p.owner) || shroudRests(ai, side, to) || shroudShuns(ai, to)) continue;
+      const def = t().defence(to, side.faction, { reach: 0 });
+      // (more careful while something is loose that every side fears, as other fleets are)
+      if (odds(mine, def) >= STRIKE_ODDS + shroudCaution(ai, to) && (!best || def < best.def)) best = { p: to, def };
+    }
+    if (!best || !ai.moveFleet(side, fleet, best.p, at)) return;
+    fleet.task = { kind: 'take', target: best.p, since: ai.time, from: home };
+    if (main && ai.moveFleet(side, main, best.p, at)) main.task = { kind: 'attack', target: best.p, since: ai.time, from: home };
+    log(side, { event: 'leader takes', target: g.planets[best.p].name });
   }
 
   /** The conflict zones a leader within `jumps` could join, with its side's odds there with and without it. */
@@ -125,11 +159,11 @@ export function createLeaders(ai) {
       leaderPow = t().fleetPower(fleet, at),
       out = [];
     for (const z of zones.zones.values()) {
-      if (z.running) continue; // (as fighting.js reinforce)
+      if (z.running && !ai.game.seats) continue; // (as fighting.js reinforce; a hosted battle takes who comes late)
       if (![z.attacker, z.defender].some(f => key(f) === key(side.faction))) continue;
       if ((reach.get(z.p) ?? 99) > jumps || z.p === here) continue;
       const { ours, theirs } = sides(side, z.p, v);
-      out.push({ z, without: odds(ours, theirs), with: odds(ours + leaderPow, theirs) });
+      out.push({ z, jumps: reach.get(z.p), without: odds(ours, theirs), with: odds(ours + leaderPow, theirs) });
     }
     return out;
   }
@@ -165,9 +199,35 @@ export function createLeaders(ai) {
 
   /** Tyber Zann takes battles within reach where the odds with him are even or better, each by a coin flip. */
   function aggressive(side, at, fleet) {
-    for (const { z, with: w } of zonesNear(side, at, fleet, ZANN_JUMPS)) {
+    const near = zonesNear(side, at, fleet, ZANN_JUMPS);
+    for (const { z, with: w } of near) {
       if (w < ZANN_ODDS) continue;
       if (nextRandom(ai.random) < ZANN_TAKES && join(side, at, fleet, z)) return;
+    }
+    if (!near.length) moveUp(side, at, fleet);
+  }
+
+  /** Bases a leader with no battle in reach at their side's quiet world nearest one further out that they could win. */
+  function moveUp(side, at, fleet) {
+    const capital = ai.player(side.faction)?.home;
+    if (capital !== undefined && t().attackers(capital, side.faction) > 0) return;
+    const reach = ownReach(g, side.faction, fleet.home);
+    const far = zonesNear(side, at, fleet, Infinity)
+      .filter(x => x.with >= ZANN_ODDS)
+      .sort((a, b) => a.jumps - b.jumps || a.z.p - b.z.p);
+    for (const { z } of far) {
+      const beside = (g.links[z.p] || [])
+        .map(l => l.to)
+        .filter(
+          p => p !== fleet.home && reach.has(p) && key(g.planets[p].owner) === key(side.faction) && !(t().attackers(p, side.faction) > 0)
+        )
+        .sort((a, b) => reach.get(a) - reach.get(b) || a - b);
+      for (const p of beside) {
+        if (!ai.moveFleet(side, fleet, p, at)) continue;
+        fleet.base = fleet.home = p;
+        log(side, { event: 'leader moves up', target: g.planets[p].name });
+        return;
+      }
     }
   }
 
@@ -186,7 +246,11 @@ export function createLeaders(ai) {
         return;
       }
     }
-    const fighting = t().attackers(here, side.faction) > 0;
+    // (a world he came to take may have a station and no ships; he goes home once it is theirs, or Coruscant is attacked)
+    const fighting =
+      task.kind === 'take'
+        ? key(g.planets[here].owner) !== key(side.faction) && !(t().attackers(task.from, side.faction) > 0)
+        : t().attackers(here, side.faction) > 0;
     if (here === task.target && fighting && ai.time - task.since < OUTING_SECONDS) return;
     if (here !== task.from) ai.moveFleet(side, fleet, task.from, at);
     fleet.task = null;

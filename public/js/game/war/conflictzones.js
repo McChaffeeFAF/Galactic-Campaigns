@@ -20,6 +20,8 @@ export const zoneKey = p => 'p' + p;
 const liveHere = (g, p) => g.fleets.filter(f => f.planet === p && !f.leg && f.units.some(u => !u.dead) && !hidden(f));
 
 export const AI_BATTLE_HOLD_SECONDS = 180;
+/** A player whose fleet comes to a waiting battle has at least this long to join it (decision 352). */
+export const JOIN_SECONDS = 60;
 
 export class ConflictZones {
   constructor(game, { holdSeconds = AI_BATTLE_HOLD_SECONDS, conflictAt } = {}) {
@@ -104,7 +106,10 @@ export class ConflictZones {
   // two sides no longer face each other (one left or died) just closes.
   tick() {
     const g = this.game.galaxy;
+    const look = !(g.time < this.greetAt);
+    if (look) this.greetAt = g.time + 1;
     for (const zone of [...this.zones.values()]) {
+      if (look || (!zone.running && !zone.players.length && g.time >= zone.until)) this.greet(zone);
       if (zone.running || zone.players.length) continue; // being fought (runningbattles.js), or a player is in it
       if (!this.stillContested(zone)) {
         this.zones.delete(zone.id);
@@ -115,6 +120,29 @@ export class ConflictZones {
       this.zones.delete(zone.id);
       this.resolved++;
       this.resolveNow(zone.p, zone.attacker, zone.defender);
+    }
+  }
+
+  /** The players whose fleet has come to a battle of theirs: each gets time to join it, once, and the other sides hear who is there. */
+  greet(zone) {
+    const { game } = this,
+      g = game.galaxy;
+    for (const c of game.seats?.values() || []) {
+      const { id } = c.state,
+        f = !zone.guests?.includes(id) && c.fleet(); // (not a ship of theirs that waits at a yard)
+      if (!f || f.leg || f.planet !== zone.p || hidden(f)) continue;
+      const foes = zone.sides.filter(t => !t.some(s => key(s) === key(c.faction)));
+      if (foes.length === zone.sides.length) continue; // not a battle of theirs
+      (zone.guests ||= []).push(id);
+      if (!zone.running) zone.until = Math.max(zone.until, g.time + JOIN_SECONDS);
+      const { name, faction } = c;
+      game.warFoe?.(g.planets[zone.p], {
+        id,
+        name,
+        faction,
+        against: foes.flat(),
+        seconds: zone.running ? 0 : Math.round(zone.until - g.time)
+      });
     }
   }
 

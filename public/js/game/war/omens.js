@@ -97,7 +97,7 @@ const MISSIONS = {
 /** How many steps the Maw's mission has. */
 export const MAW_STEPS = 4;
 /** The side a page's player is on: on the galaxy map, and in a battle. */
-export const sideOf = game => game.human?.factionName ?? game.localFaction ?? game.me;
+export const sideOf = game => (game.warLink && game.me) || (game.human?.factionName ?? game.localFaction ?? game.me); // (warLink: the start screen may change it)
 /** One tag for all steps of a mission, so that each takes the last one's place. */
 const tagOf = what => `WAR_${what.split('_')[0]}`.toUpperCase();
 const idOf = what => `WAR_${what}`.toUpperCase();
@@ -128,7 +128,7 @@ for (const [what, { title, lines }] of Object.entries(MISSIONS)) {
  * Puts a mission in the log, in place of its last step. In a networked war every side a player can join has its own, whether
  * or not somebody is there yet; else only the commander's.
  */
-export function logMission(game, what) {
+export function logMission(game, what, quiet = false) {
   const story = game.story,
     me = sideOf(game);
   if (!story?.storyGoals) return;
@@ -151,7 +151,7 @@ export function logMission(game, what) {
     };
     if (net) request.audience = side;
     story.storyGoals.unshift(request);
-    if (key(side) === key(me)) game.notifyStoryGoal?.(request);
+    if (key(side) === key(me) && !quiet) game.notifyStoryGoal?.(request);
   }
 }
 const TAGS = new Set(Object.keys(MISSIONS).map(tagOf));
@@ -221,6 +221,55 @@ export function vongText(game, what, where = []) {
       return { text: o ? `${o.who}: “${o.rid}”` : 'The Yuuzhan Vong are beaten.', movie: o?.movie };
   }
   return null;
+}
+
+/**
+ * What a piece of the war's news (notices.js) does to the missions: { what, done } or null. The host of a war keeps the outcome (warLogged), so that
+ * who joins later, or reloads, has the same log. It holds nothing before the players were told.
+ */
+function missionNews(name, args) {
+  if (name === 'warOmen') return { what: args[0] ? 'maw_' + args[0] : 'maw' };
+  if (name === 'warShroud' && args[0] === 'beaten') return { what: 'maw', done: true };
+  if (name === 'warCenterpoint' && args[0] === 'broken') return { what: 'station' };
+  if (name === 'warCenterpoint' && args[0] === 'repaired') return { what: 'station', done: true };
+  if (name === 'warVong' && args[0] === 'came') return { what: 'vong' };
+  if (name === 'warVong' && args[0] === 'beaten') return { what: 'vong', done: true };
+  return null;
+}
+/** Keeps `log`, { tag: { what, done } }, in step with the news. */
+export function warLogged(log, name, args) {
+  const m = missionNews(name, args);
+  if (!m) return;
+  const tag = tagOf(m.what);
+  if (!m.done) log[tag] = { what: m.what, done: false };
+  else if (log[tag]) log[tag].done = true;
+}
+/** That log for a save from before it was kept, from what the war itself remembers. */
+export function loggedSoFar({ centerpoint: s, vong: v }) {
+  const log = {};
+  if (s?.dark) warLogged(log, 'warCenterpoint', ['broken']);
+  if (s?.omen > 0) warLogged(log, 'warOmen', [s.omen - 1]); // (omen: how many were told)
+  if (s?.beaten) warLogged(log, 'warShroud', ['beaten']);
+  if (v?.came !== undefined) warLogged(log, 'warVong', ['came']);
+  if (v?.over !== undefined) warLogged(log, 'warVong', ['beaten']);
+  return log;
+}
+/** Brings a page's own mission log to the host's: also after news it missed, or when the host went back to another war. */
+export function matchMissions(game, log) {
+  const goals = game.story?.storyGoals;
+  if (!goals || !log) return; // (an older host keeps none)
+  for (let i = goals.length - 1; i >= 0; i--) if (TAGS.has(goals[i].tag) && !log[goals[i].tag]) goals.splice(i, 1);
+  for (const [tag, { what, done }] of Object.entries(log)) {
+    if (!MISSIONS[what]) continue;
+    const mine = goals.find(x => x.tag === tag);
+    if (mine?.name !== nameOf(what, sideOf(game)) || (mine.completed && !done)) {
+      // (nothing new for the player if it is over, or only their side has changed)
+      const same = mine && !mine.completed && mine.name.replace(/_[A-Z]+$/, '') === idOf(what);
+      logMission(game, what, done || same);
+    }
+    if (done && !goals.find(x => x.tag === tag)?.completed) endMission(game, what);
+  }
+  game.storyDialog?.refreshSummary?.();
 }
 
 /** The mission is done with: it moves to the log's completed ones. */

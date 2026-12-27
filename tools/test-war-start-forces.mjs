@@ -45,8 +45,9 @@ for (const war of [true, false]) {
   assert.equal(!!o.leg, war);
 }
 
+const game = process.env.SWR_GAME || new URL('../../Star Wars Empire at War', import.meta.url);
 const mod = process.env.SWR_REMAKE || 'C:/Program Files (x86)/Steam/steamapps/workshop/content/32470/3372762649';
-if (!existsSync(mod)) console.log('skipped the Remake part: no Remake at', mod);
+if (!existsSync(mod) || !existsSync(game)) console.log('skipped the Remake part: it needs', mod, 'and the game');
 else {
   const { bootWar } = await import('../war/headless.mjs');
   const { applyWarWeapons } = await import('../public/js/game/war/typeoverlay.js');
@@ -136,19 +137,25 @@ else {
     assert.deepEqual(at, { 1: ['1111', '0000'], 2: ['1111', '1111'], 3: ['0101', '0101'] });
   }
 
-  // the Assertor: +20% range, +10% rate; once only, and nobody else's guns
+  // the Assertor: +20% range, +10% rate; the Viscount: a third of the fire (decisions 368 and 378); once only, and nobody else's guns
   const A = db.type('Assertor_Super_Star_Destroyer'),
     gun = n => ['Fire_Range_Distance', 'Fire_Min_Recharge_Seconds', 'Fire_Pulse_Delay_Seconds'].map(k => db.hardpoint(n).num(k, 0));
-  const mine = [...new Set(A.list('HardPoints'))].filter(n => db.hardpoint(n)?.str('Fire_Projectile_Type')),
-    own = new Set(mine.map(K)),
+  const gunsOf = t => [...new Set(t.list('HardPoints'))].filter(n => db.hardpoint(n)?.str('Fire_Projectile_Type'));
+  const mine = gunsOf(A),
+    hers = gunsOf(db.type('Viscount_Star_Defender_RA')),
+    slow = hers.map(gun),
+    own = new Set([...mine, ...hers].map(K)),
     others = [...db.hardpoints.keys()].filter(n => !own.has(K(n))),
     before = mine.map(gun),
     rest = JSON.stringify(others.map(gun)),
     reach = A.num('Targeting_Max_Attack_Distance');
-  assert.equal(applyWarWeapons(db), mine.length);
+  assert.equal(applyWarWeapons(db), mine.length + hers.length);
   const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6 * Math.max(1, b), `${a} ${b}`);
   mine.forEach((n, i) => gun(n).forEach((v, k) => near(v, before[i][k] * (k ? 1 / 1.1 : 1.2))));
   near(A.num('Targeting_Max_Attack_Distance'), reach * 1.2);
+  assert.ok(hers.length > 90);
+  hers.forEach((n, i) => gun(n).forEach((v, k) => near(v, slow[i][k] * (k ? 3 : 1))));
+  assert.deepEqual(gunsOf(db.type('War_Mon_Mothma_Viscount')), hers, 'every version of her has the same guns');
   assert.equal(JSON.stringify(others.map(gun)), rest, 'no other gun changed');
   assert.equal(applyWarWeapons(db), 0);
   near(gun(mine[0])[0], before[0][0] * 1.2);

@@ -11,11 +11,17 @@
 // set-up carries the seats as campaign.warControl = { team, seats: { [key]: player id }, ai: player id }.
 //
 // Only a war battle with a commander has warControl; every other battle is the engine's as before.
+//
+// A hosted war's battle can have several commanders, on any of its sides (battleseats.js). It carries warControls instead: a list
+// with one entry for each faction that has seats, { team, faction, seats: { [commander's id]: player id }, ai: player id }.
 
 import { commanderBattleData } from './commanderbattle.js';
+import { controlsOf } from './commanders.js';
+import { markScout } from './scout.js';
+import { spacePop } from '../sim.js';
+import { coopCap } from './coop.js';
 
 const key = x => String(x || '').toUpperCase();
-const pop = t => (t.has('Space_Override_Population_Value') ? t.num('Space_Override_Population_Value', 0) : t.num('Population_Value', 0));
 
 /** The seat key of the sandbox commander's ships (one seat; the war server will key one per player). */
 export const COMMANDER_SEAT = 'commander';
@@ -35,6 +41,10 @@ export function warBattleControl(game, setup) {
   const seat = side ? setup.players.findIndex(p => p.human && p.team === side.team) : -1;
   if (seat < 0) return setup;
   for (const u of side.units) if (c.owns(u)) u.control = COMMANDER_SEAT;
+  markScout(
+    side.units.filter(u => u.control),
+    c.state.scout
+  );
   // the commander's hero, modules and aura ride the set-up as data (commanderbattle.js, decision 130)
   if (c.effects) {
     const fx = c.effects(),
@@ -44,6 +54,7 @@ export function warBattleControl(game, setup) {
       cb.warCommander = { ...data, seat };
       // the flagship takes the field first (warSplit keeps roster order within the player's part)
       const at = side.units.findIndex(u => u.gid === data.gid);
+      if (at >= 0) side.units[at].lead = true;
       if (at > 0) side.units.unshift(...side.units.splice(at, 1));
     }
   }
@@ -87,8 +98,21 @@ export function warAIType(game, faction) {
   return best;
 }
 
+/** The seats a player belongs with: its team's, and in a hosted war its faction's. */
+const controlFor = (w, p) => {
+  const t = w.teams.indexOf(p.team);
+  return controlsOf(w).find(c => c.team === t && (!c.faction || key(c.faction) === key(p.factionName)));
+};
+
 /** The player a unit of team `t` (an index) fights under in a war battle (a roster entry; none for the station), or null. */
 export function warPlayer(cb, teams, t, unit = null) {
+  if (cb?.warControls) {
+    const team = teams[t],
+      own = unit?.control && cb.warControls.find(c => c.team === t && c.seats[unit.control] !== undefined),
+      id = own ? own.seats[unit.control] : undefined;
+    // (what no commander owns is the computer's, whoever else has a seat there)
+    return team?.players.find(p => (own ? p.id === id : !p.human && key(p.factionName) === key(team.factionName))) || null;
+  }
   const wc = cb?.warControl;
   if (!wc || t !== wc.team) return null;
   const id = unit?.control && wc.seats[unit.control] !== undefined ? wc.seats[unit.control] : wc.ai;
@@ -96,40 +120,85 @@ export function warPlayer(cb, teams, t, unit = null) {
 }
 
 /** The computer player of a war battle (the planet's special weapons and the station are its), or null. */
-export function warAIPlayer(world) {
+export function warAIPlayer(world, among = null) {
+  if (world?.warControls) return among?.find(p => !p.human) || null;
   const wc = world?.warControl;
   return wc ? world.players.find(p => p.id === wc.ai) || null : null;
 }
 
 /** Whether `p` is a war battle's computer player (it never retreats the side: the player's retreat is theirs). */
-export const isWarAI = (world, p) => !!world?.warControl && !!p && p.id === world.warControl.ai;
+export const isWarAI = (world, p) => !!p && controlsOf(world).some(c => c.ai === p.id);
 
 /**
- * Splits a war side's roster against the side's cap: the player's own ships take the field first, the AI's fill
- * what is left, and each group keeps the engine's own split rules (splitForCap, passed in as split(units, cap)).
+ * Splits a war side's roster (decision 329): every commander's fleet has the faction's cap to itself, and the computer's ships
+ * share one of their own, however many fleets they come from. Each part keeps the engine's own split rules (splitForCap, passed
+ * in as split(units, cap)); the commanders' parts go first, and their squadrons take turns, for
+ * the fighter places the whole side shares.
  */
 export function warSplit(roster, cap, split) {
-  const mine = roster.filter(u => u.control),
-    rest = roster.filter(u => !u.control);
-  if (!mine.length || !rest.length) return split(roster, cap);
-  const a = split(mine, cap),
-    used = a.field.reduce((n, u) => n + pop(u.type), 0);
-  // (a cap of 0 means none: a full side passes the smallest cap, so only free craft join the AI's field)
-  const b = split(rest, cap > 0 ? Math.max(Number.EPSILON, cap - used) : cap);
-  return { field: [...a.field, ...b.field], waiting: [...a.waiting, ...b.waiting] };
+  const parts = new Map(),
+    rest = [],
+    out = { field: [], waiting: [] };
+  for (const u of roster)
+    if (!u.control) rest.push(u);
+    else if (parts.has(u.control)) parts.get(u.control).push(u);
+    else parts.set(u.control, [u]);
+  const add = (units, room) => {
+    if (!units.length) return 0;
+    const { field, waiting } = split(units, room);
+    out.field.push(...field);
+    out.waiting.push(...waiting);
+    return field.reduce((n, u) => n + spacePop(u.type), 0);
+  };
+  if (parts.size < 2) for (const units of parts.values()) add(units, cap);
+  else {
+    const isSquadron = u => u.type.list('Squadron_Units').length > 0,
+      queues = [...parts.values()].map(units => ({
+        squadrons: units.filter(isSquadron),
+        used: add(
+          units.filter(u => !isSquadron(u)),
+          cap
+        )
+      }));
+    // (a cap of 0 means none: a full fleet passes the smallest cap instead)
+    for (let i = 0; queues.some(q => i < q.squadrons.length); i++)
+      for (const q of queues) if (q.squadrons[i]) q.used += add([q.squadrons[i]], cap > 0 ? Math.max(Number.EPSILON, cap - q.used) : cap);
+  }
+  add(rest, cap);
+  return out;
 }
 
+/** Decision 364: the Vong's cap grows by `per` for each enemy commander in the battle, to `most`. */
+export const SWARM = { faction: 'VONG', per: 150, most: 650 };
 /**
- * The population a war side's player counts as fielded (sim.js popRoom): the side shares one cap, the faction's,
- * as one player had before. The AI also keeps room for the player's own waiting ships, so the player's fleet always
- * comes in first.
+ * A player's battle cap: `cap`, or more for the Vong's computer against commanders, and for that of a faction without players against
+ * those of a crowded side (world.warCoop, coop.js). When one leaves, no ship of theirs has to.
  */
-export function warFielded(world, p, fielded) {
-  const wc = world?.warControl;
-  if (!wc || world.teams.indexOf(p.team) !== wc.team) return fielded;
-  let n = 0;
-  for (const q of p.team.players) if (q.id >= 0 && key(q.factionName) === key(p.factionName)) n += q.pop;
-  if (p.id === wc.ai)
-    for (const id of Object.values(wc.seats)) for (const t of world.players.find(q => q.id === id)?.reinforcements || []) n += pop(t);
-  return n;
+export function swarmCap(world, p, cap) {
+  const swarm = key(p.factionName) === SWARM.faction,
+    raised = q => !q.human && (world.warCoop?.shares[key(q.factionName)] > 0 || key(q.factionName) === SWARM.faction);
+  if (!(cap > 0) || p.human || !(swarm || raised(p))) return cap;
+  const controls = controlsOf(world),
+    seated = q => {
+      const its = controls.filter(c => Object.hasOwn(c, 'seats') && world.teams[c.team] === q.team);
+      return !its.length || its.some(c => Object.values(c.seats).includes(q.id)); // (a spare seat is nobody's yet)
+    };
+  const against = world.players.filter(q => q.human && q.id >= 0 && q.team !== p.team && !q.warLeft && seated(q)),
+    foes = against.length;
+  if (!swarm)
+    return coopCap(
+      world.warCoop,
+      p.factionName,
+      cap,
+      against.filter(q => key(q.factionName) === world.warCoop.against).length,
+      world.players.filter(raised).length
+    );
+  return Math.max(cap, Math.min(SWARM.most, cap + SWARM.per * foes));
+}
+
+/** The population of ships that departed commanders had to leave behind: the computer's now, against its cap (battleseating.mjs). */
+export function leftToComputer(world, p) {
+  const wc = controlFor(world, p);
+  if (!wc || p.id !== wc.ai) return 0;
+  return world.players.reduce((n, q) => n + (q.warLeft && Object.values(wc.seats).includes(q.id) ? q.pop : 0), 0);
 }

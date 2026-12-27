@@ -40,7 +40,7 @@
     />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="instant.css" />
-    <link rel="stylesheet" href="sandbox.css" />
+    <link rel="stylesheet" href="modescreens.css" />
     <link rel="stylesheet" href="spectator.css" />
     <script type="importmap">
       { "imports": { "three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/examples/jsm/" } }
@@ -229,6 +229,10 @@
         </div>
         <div class="row">
           <label for="optDiscord">Show what you are playing on Discord</label><input id="optDiscord" type="checkbox" />
+        </div>
+        <!-- Galactic War fork: the player's own music mod (war/filmmusic.js) -->
+        <div class="row" hidden title="Your own copy of the Workshop mod: its film music plays wherever it has some.">
+          <label for="optFilmMusic">Play the PT/OT Music Massive Expansion</label><input id="optFilmMusic" type="checkbox" />
         </div>
         <div class="row">
           <label for="optLineMove">Send selected units to a line with a right-drag</label><input id="optLineMove" type="checkbox" />

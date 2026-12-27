@@ -164,7 +164,7 @@ export function placeCampaignSpecialWeapons(world, mapObjects, campaign, addOwne
     p => p.id >= 0 && p.faction && String(p.factionName).toUpperCase() === String(campaign.planetOwner).toUpperCase()
   );
   // Galactic War fork: a war side's planet weapons are the garrison's, so its AI's (war/battlecontrol.js)
-  let owner = (players.includes(warAIPlayer(world)) && warAIPlayer(world)) || players.find(p => p.human) || players[0];
+  let owner = (players.includes(warAIPlayer(world, players)) && warAIPlayer(world, players)) || players.find(p => p.human) || players[0];
   if (!owner && addOwner) owner = addOwner(campaign.planetOwner);
   if (!owner) return;
   const at = weaponSource(mapObjects);

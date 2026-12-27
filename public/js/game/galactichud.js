@@ -20,10 +20,12 @@ import {
 } from './galacticproduction.js';
 import { laneOrders } from './war/lanes.js'; // Galactic War fork: the commander's own build lane (decision 119)
 import { commanderFace } from './war/avatar.js'; // Galactic War fork: the commander's portrait (decision 130)
-import { tipForRecord } from './war/commanderhover.js'; // Galactic War fork: avatar and rank in the hover box (decision 168)
+import { sightedHeroes } from './war/sightings.js'; // Galactic War fork
+import { playerHeroes, tipForRecord } from './war/commanderhover.js'; // Galactic War fork: avatar and rank in the hover box (decision 168)
 import { isSuperweapon } from './war/ai/megaships.js'; // Galactic War fork: superweapons beside the heroes
 import { isWarGalaxy } from './war/wargalaxy.js'; // Galactic War fork
 import { namedMember } from './war/herotype.js'; // Galactic War fork: a squadron's named hero
+import { clearOfHeroes } from './war/topleft.js'; // Galactic War fork
 import { stationHero } from './war/centerpointmap.js'; // Galactic War fork
 
 const css = url => (url ? `url("${url}")` : 'none');
@@ -50,21 +52,22 @@ export function cyclePipArt(pip) {
     flash: (pip.val('Flash_Texture_Name') || pip.val('Selected_Texture_Name') || '').trim().split(/\s+/)[0]
   };
 }
-export function addPipFlash(el, flash) {
-  if (!flash || !iconCanvasRect(flash)) return;
+export function addPipFlash(el, flash, urlOf = iconUrl) {
+  const url = urlOf(flash);
+  if (!url) return;
   const f = document.createElement('div');
   f.className = 'pip-flash';
   f.hidden = true;
-  f.style.backgroundImage = css(iconUrl(flash));
+  f.style.backgroundImage = css(url);
   el.appendChild(f);
 }
-export function paintCyclePips(pips, textures, level, paused) {
+export function paintCyclePips(pips, textures, level, paused, urlOf = iconUrl) {
   pips.forEach((el, i) => {
     const lit = i <= level ? '1' : '0';
     let changed = false;
     if (el.dataset.lit !== lit) {
       el.dataset.lit = lit;
-      el.style.backgroundImage = css(iconUrl(textures[Number(lit)] || textures[0]));
+      el.style.backgroundImage = css(urlOf(textures[Number(lit)] || textures[0]));
       changed = true;
     }
     const flash = el.firstChild,
@@ -102,7 +105,7 @@ export class GalacticBar extends CommandBar {
   }
 
   drawFaceplate() {
-    return super.drawFaceplate({ exclude: ['RADAR_GALACTIC'], splitTop: true }).then(() => {
+    return super.drawFaceplate({ control: 'I_GALACTIC_CONTROLS', exclude: ['RADAR_GALACTIC'], splitTop: true }).then(() => {
       if (!this.game.ended) this.resize();
     });
   }
@@ -349,7 +352,7 @@ export class GalacticBar extends CommandBar {
   cancelItem(item) {
     const game = this.game;
     if (!item) return;
-    if (game.net) {
+    if (game.net && !game.commander) { // Galactic War fork: a commander's own cancel is below
       game.order(orders.cancel(game.galaxy, game.selected, item));
       return;
     }
@@ -385,7 +388,7 @@ export class GalacticBar extends CommandBar {
   }
 
   glyph(texture, control, x, y) {
-    const r = iconCanvasRect(texture);
+    const { url, rect: r } = this.picture(texture);
     if (!r) return null;
     const el = document.createElement('div');
     el.className = 'hicon';
@@ -395,7 +398,7 @@ export class GalacticBar extends CommandBar {
       bottom: y - r.h / 2 + 'px',
       width: r.w + 'px',
       height: r.h + 'px',
-      backgroundImage: css(iconUrl(texture))
+      backgroundImage: css(url)
     });
     this.root.appendChild(el);
     return el;
@@ -421,7 +424,7 @@ export class GalacticBar extends CommandBar {
       const el = this.glyph(this.pipTextures[0], 'FIGHT_BAR_G', x + i * gap[0] + at[0], y + i * (gap[1] || 0) + (at[1] || 0));
       if (!el) continue;
       el.dataset.lit = '0';
-      addPipFlash(el, flash);
+      addPipFlash(el, flash, texture => this.picture(texture).url);
       this.pips.push(el);
     }
   }
@@ -429,7 +432,7 @@ export class GalacticBar extends CommandBar {
   updatePips() {
     const level = cyclePipLevel(this.game.galaxy);
     if (!this.pips?.length || level < 0) return;
-    paintCyclePips(this.pips, this.pipTextures, level, this.game.userPaused);
+    paintCyclePips(this.pips, this.pipTextures, level, this.game.userPaused, texture => this.picture(texture).url);
   }
 
   // As in the engine, the ground tab is disabled (and the space tab chosen) for a planet whose surface cannot be reached.
@@ -445,16 +448,17 @@ export class GalacticBar extends CommandBar {
         c = this.comp(name),
         m = this.shell.get(name.toUpperCase());
       const state = this.tabDisabled(kind) ? 'disabled' : kind === this.tab ? 'selected' : this.tabHover === kind ? 'over' : 'normal';
+      // a tab without a picture of its own for a state keeps its usual one
       const prop =
         state === 'disabled' && c?.val('Disabled_Texture_Name')
           ? 'Disabled_Texture_Name'
-          : state === 'selected'
+          : state === 'selected' && c?.val('Selected_Texture_Name')?.trim()
           ? 'Selected_Texture_Name'
           : state === 'over' && c?.val('Mouse_Over_Texture_Name')
             ? 'Mouse_Over_Texture_Name'
             : 'Icon_Texture_Name';
       const texture = c?.val(prop).trim().split(/\s+/)[0],
-        r = texture && iconCanvasRect(texture);
+        { url, rect: r } = this.picture(texture);
       img.hidden = !r || !m || !truth(c?.val('Swap_Texture'));
       if (img.hidden) continue;
       const offsetTag = { Mouse_Over_Texture_Name: 'Mouse_Over_Offset', Disabled_Texture_Name: 'Disabled_Offset' }[prop] || 'Icon_Offset';
@@ -470,7 +474,7 @@ export class GalacticBar extends CommandBar {
       const key = texture + '|' + Object.values(place).join('|');
       if (img._tabKey === key) continue;
       img._tabKey = key;
-      img.src = iconUrl(texture);
+      img.src = url;
       Object.assign(img.style, place);
       // the tab picture redrawn at the device pixels it lands on (pixelsnap.js); again after a resize (snapAllArt)
       snapPictures(img);
@@ -539,6 +543,8 @@ export class GalacticBar extends CommandBar {
     // Galactic War fork: Centerpoint Station, for the side that holds Corellia (decision 262)
     const station = stationHero(this.game);
     if (station) list.unshift({ ...station, e: { ...station.e, player: this.player } });
+    // Galactic War fork: a hosted war's other players, to find their fleets by (decision 339)
+    for (const h of playerHeroes(this.game).reverse()) list.unshift({ ...h, e: { ...h.e, player: this.player } });
     // Galactic War fork: the commander's flagship leads the row with their portrait (war/commander.js, war/avatar.js)
     const C = this.game.commander,
       flag = C?.flagshipRecord();
@@ -555,7 +561,12 @@ export class GalacticBar extends CommandBar {
     }
     this.heroRow('good', list.slice(0, 11));
     this.heroBars.good.el.classList.add('nohp');
-    this.heroBars.evil.el.style.display = 'none';
+    // Galactic War fork: the enemy's heroes and players, where they are or were last seen (war/sightings.js)
+    const foes = isWarGalaxy(g) ? sightedHeroes(this.game, this.player).slice(0, 11) : [];
+    this.heroRow('evil', foes);
+    // (the news line starts below them)
+    if (isWarGalaxy(g)) clearOfHeroes(this.game.screenText);
+    this.heroBars.evil.el.classList.add('nohp');
   }
 
   heroClick(h) {
@@ -603,7 +614,7 @@ export class GalacticBar extends CommandBar {
     }
     this.updatePips();
     this.setReadout('Text_Credits', '$ ' + groupedCredits(C ? C.state.credits : player?.credits || 0));
-    this.setReadout('Text_Day_Credits', '$ ' + rounded(C ? C.allowance() : playerIncome(g, game.me)));
+    this.setReadout('Text_Day_Credits', '$ ' + rounded(C ? C.nextPay() : playerIncome(g, game.me)));
     this.setReadout('Text_Day_Counter', db.t('TEXT_CYCLES') + ': ' + cycleNumber(g));
     this.setReadout(
       'Text_Tech_Level',

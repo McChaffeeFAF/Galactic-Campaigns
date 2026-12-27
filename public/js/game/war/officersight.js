@@ -1,6 +1,7 @@
 // Galactic War fork (GPL-3.0-or-later): what the officer's skills let them see on the galaxy map, and what the enemy AI sees of
 // their fleet (docs/galactic-war/SKILLS.md). Reads the commander's saved state (g.warSandbox.commander), so the map's fog
 // (galacticfog.js) and the Global AI (ai/fighting.js) can ask without the Commander.
+import { commanderNids, commanderStates } from './commanders.js';
 import { VIS } from '../galacticfog.js';
 import { enemy } from '../galacticrelation.js';
 import { skillEffects } from './skills.js';
@@ -116,25 +117,31 @@ export function chartedWorlds(g, s) {
  * How a side of the Global AI sees the officer's ships, when not as they are: { nids, factor, silent }, else null. False signals: at
  * a share of their strength, until that side has fought the officer. Silent running: not while they are a jump away.
  */
-export function officerEyes(g, side) {
-  const s = g.warSandbox?.commander;
+export function officerEyes(g, side, s = g.warSandbox?.commander) {
   if (!s?.nids?.length || !side || !enemy(s.faction, side)) return null;
   const fx = skillEffects(s),
     factor = fx.falseSize && !s.known?.includes(key(side)) ? fx.falseSize : 1;
   return factor === 1 && !fx.silent ? null : { nids: new Set(s.nids), factor, silent: !!fx.silent };
 }
 
+/** The same for every officer in the war that side sees otherwise than they are. */
+export const allEyes = (g, side) =>
+  commanderStates(g)
+    .map(s => officerEyes(g, side, s))
+    .filter(Boolean);
+
 /** A side that fought the officer knows the fleet's real size from now on. */
 export function officerFought(s, owners) {
   for (const o of owners || []) if (enemy(s.faction, o) && !s.known?.includes(key(o))) s.known = [...(s.known || []), key(o)];
 }
 
-/** Battle Plan: every enemy force at a planet, [{ owner, ships: [[type, count]], pop, station }]. */
+/** Battle Plan: every enemy force at a planet, [{ owner, ships: [[type, count]], pop, aiPop (without the commanders' fleets), station }]. */
 export function enemyForces(g, p, faction) {
   const planet = g.planets[p],
     out = new Map(),
+    led = commanderNids(g),
     of = owner => {
-      if (!out.has(key(owner))) out.set(key(owner), { owner, ships: new Map(), pop: 0, station: null });
+      if (!out.has(key(owner))) out.set(key(owner), { owner, ships: new Map(), pop: 0, aiPop: 0, station: null });
       return out.get(key(owner));
     };
   for (const f of g.fleets)
@@ -145,6 +152,7 @@ export function enemyForces(g, p, faction) {
           o = of(f.owner);
         o.ships.set(t, (o.ships.get(t) || 0) + 1);
         o.pop += t.num('Population_Value', 0);
+        if (!led.has(u.nid)) o.aiPop += t.num('Population_Value', 0);
       }
   if (planet?.station && enemy(faction, planet.stationOwner || planet.owner))
     of(planet.stationOwner || planet.owner).station = planet.station;

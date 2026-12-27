@@ -18,7 +18,12 @@ const PART = 20000;
 const ROOM = /^[A-Za-z0-9_-]{6,32}$/;
 // a joiner's split messages: as net.js bounds them for a host (PEER_MAX_PARTS, PEER_OPEN_PARTS)
 const PEER_MAX_PARTS = 1000,
-  PEER_OPEN_PARTS = 2;
+  PEER_OPEN_PARTS = 2,
+  PEER_MAX_CHARS = 4 * 1024 * 1024; // of one, put together
+// messages with a number that came before those they follow, while a player changes to a direct connection (directlink.mjs)
+const HOLD = 2000, // milliseconds one waits for what is missing
+  MAX_HELD = 64,
+  MAX_HELD_CHARS = 1024 * 1024;
 const RATE_WINDOW_MS = 5000;
 
 /** The host's end of the session: SpaceNet talks to it as to a host NetSession (net.js). */
@@ -51,7 +56,7 @@ export class BattleSession {
 
   attach(ws, name) {
     const id = this.nextId++,
-      P = { ws, name, pieces: new Map(), out: [], sent: 0, steps: [] };
+      P = { ws, name, pieces: new Map(), out: [], sent: 0, steps: [], next: 1, held: new Map(), heldChars: 0 };
     this.peers.set(id, P);
     ws.send(JSON.stringify({ t: 'welcome', id, token: randomUUID(), resumed: false, relayGroups: false }));
     ws.on('message', raw => this.fromPeer(id, raw));
@@ -88,9 +93,11 @@ export class BattleSession {
       let got = P.pieces.get(key);
       if (!got) {
         if (P.pieces.size >= PEER_OPEN_PARTS) P.pieces.delete(P.pieces.keys().next().value);
-        P.pieces.set(key, (got = { n, have: 0, s: new Array(n) }));
+        P.pieces.set(key, (got = { n, have: 0, size: 0, s: new Array(n) }));
       }
       if (got.n !== n || got.s[i] !== undefined) return;
+      got.size += m.s.length;
+      if (got.size > PEER_MAX_CHARS) return P.pieces.delete(key);
       got.s[i] = m.s;
       if (++got.have < n) return;
       P.pieces.delete(key);
@@ -100,10 +107,42 @@ export class BattleSession {
         return;
       }
     }
+    this.inOrder(id, P, m, raw.length);
+  }
+
+  /** A page of a hosted war numbers what it sends (seatlink.js), as it may come by two ways at once. Others' messages have none. */
+  inOrder(id, P, m, chars) {
+    const n = m?._o;
+    if (!Number.isSafeInteger(n)) return this.emit('message', id, m);
+    delete m._o;
+    if (n > P.next) {
+      P.held.set(n, m);
+      P.heldChars += chars;
+      if (P.held.size > MAX_HELD || P.heldChars > MAX_HELD_CHARS) return this.letGo(id, P);
+      P.wait ??= setTimeout(() => this.letGo(id, P), HOLD);
+      return;
+    }
+    P.next = Math.max(P.next, n + 1);
     this.emit('message', id, m);
+    if (P.held.has(P.next)) this.letGo(id, P, true);
+  }
+  /** What was held goes on, in order: all of it, or (`joined`) only as far as nothing is missing. */
+  letGo(id, P, joined = false) {
+    clearTimeout(P.wait);
+    P.wait = null;
+    for (const n of [...P.held.keys()].sort((a, b) => a - b)) {
+      if (joined && n > P.next) break;
+      const m = P.held.get(n);
+      P.held.delete(n);
+      P.next = Math.max(P.next, n + 1);
+      if (this.peers.get(id) === P) this.emit('message', id, m);
+    }
+    if (!P.held.size) P.heldChars = 0;
+    else P.wait = setTimeout(() => this.letGo(id, P), HOLD);
   }
 
   lost(id) {
+    clearTimeout(this.peers.get(id)?.wait);
     if (!this.peers.delete(id)) return;
     this.admitted.delete(id);
     this.emit('leave', id);
@@ -147,7 +186,10 @@ export class BattleSession {
   }
 
   admit(peer) {
-    if (this.peers.has(peer)) this.admitted.add(peer);
+    const P = this.peers.get(peer);
+    if (!P) return;
+    this.admitted.add(peer);
+    P.ws.admit?.(); // (hostlink.mjs: the relay lets them through)
   }
 
   kick(peer) {
@@ -180,6 +222,19 @@ export class BattleSession {
   }
 }
 
+// as on the relay (relay.mjs): the largest message a page may send, and what is held for one that doesn't read
+const MAX_FRAME = 256 * 1024,
+  MAX_WAITING = 12 * 1024 * 1024;
+
+/** A request's address; one that can't be read is the front page's. */
+export function urlOf(req) {
+  try {
+    return new URL(req.url, 'http://localhost');
+  } catch {
+    return new URL('http://localhost/');
+  }
+}
+
 /**
  * Starts the endpoint on 127.0.0.1:port (0 picks a free port). `stats()` fills GET /stats; `shutdown()` answers
  * POST /shutdown. Resolves to { server, port, close() }.
@@ -187,23 +242,26 @@ export class BattleSession {
 export function startRelay({ session, room, port = 8390, stats = () => ({}), shutdown = () => {} }) {
   if (!ROOM.test(room)) throw new Error('a room code is 6 to 32 letters, digits, _ or -');
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://localhost'),
+    const url = urlOf(req),
       json = (code, body) => {
         res.writeHead(code, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
         res.end(JSON.stringify(body));
       };
     if (req.method === 'GET' && url.pathname === '/health') return json(200, { ok: true, room });
     if (req.method === 'GET' && url.pathname === '/stats') return json(200, stats());
-    if (req.method === 'POST' && url.pathname === '/shutdown') {
+    // (a browser names the page a request comes from: no web page may stop the battle)
+    if (req.method === 'POST' && url.pathname === '/shutdown' && !req.headers.origin) {
       json(200, { ok: true });
       return setTimeout(shutdown, 50);
     }
     json(404, { error: 'not found' });
   });
   server.on('upgrade', (req, socket) => {
-    const url = new URL(req.url, 'http://localhost'),
+    const url = urlOf(req),
       m = /^\/session\/([^/]+)$/.exec(url.pathname);
-    const ws = acceptUpgrade(req, socket);
+    // no other site's page, which would come in from the host's own computer without the password
+    if (req.headers.origin && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.origin)) return socket.destroy();
+    const ws = acceptUpgrade(req, socket, { maxIn: MAX_FRAME, maxOut: MAX_WAITING });
     if (!ws) return;
     // one room; no hosts from outside, and no resumes (a reconnect is a fresh join)
     if (!m || m[1] !== room || url.searchParams.get('role') !== 'join') return ws.close(4004, 'no such game');

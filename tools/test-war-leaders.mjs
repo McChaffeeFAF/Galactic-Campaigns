@@ -135,13 +135,61 @@ const recordsOf = list => new Map(list.map(([nid, type, planet]) => [nid, { reco
 }
 
 {
-  // a planet's own garrison one jump out is no fleet that has come: he stays
-  const g = world();
-  g.planets[1].owner = 'RebelAlliance';
-  const at = recordsOf([[1, PALPATINE, 0]]);
-  const { a, side } = ai(g, 'Empire', at, { at: { 1: { RebelAlliance: 5 } }, defence: { 1: 5 }, power: { 1: 40 } });
-  createLeaders(a)({ side, at });
-  assert.deepEqual(a.moves, [], 'no strike at the own garrison of a Rebel world');
+  // decision 365: with no enemy fleet about he takes an enemy world beside Coruscant, with one of the main fleets there
+  const start = (numbers, planets = {}) => {
+    const g = world(),
+      at = recordsOf([
+        [1, PALPATINE, 0],
+        [2, STAR_DESTROYER, 0],
+        [3, STAR_DESTROYER, 0]
+      ]);
+    g.planets[1].owner = 'RebelAlliance';
+    Object.assign(g.planets[1], planets);
+    const { a, side } = ai(g, 'Empire', at, numbers);
+    const mains = [2, 3].map(nid => {
+      const f = a.newFleet(side, 'main', 0);
+      f.members.add(nid);
+      return f;
+    });
+    const lead = createLeaders(a);
+    lead({ side, at });
+    return { g, a, side, at, lead, mains, leader: a.fleetsOf(side, 'leader')[0], numbers };
+  };
+  const power = { 1: 40, 2: 60, 3: 60 };
+  const w = start({ at: { 1: { RebelAlliance: 5 } }, defence: { 1: 50 }, power });
+  assert.equal(w.leader.task?.kind, 'take', 'he goes for the Rebel world: 100 against 50');
+  assert.deepEqual(
+    w.a.moves,
+    [
+      ['leader', 1],
+      ['main', 1]
+    ],
+    'one main fleet goes with him'
+  );
+  assert.equal(w.mains[0].task?.kind, 'attack', 'which will hold the world, as after any attack');
+  assert.equal(w.mains[1].task ?? null, null, 'the other stays at Coruscant');
+  // only the station is left: he stays until the world is taken
+  w.numbers.at[1] = { Empire: 100 };
+  w.a.time += 10;
+  w.lead(w);
+  assert.equal(w.leader.task?.kind, 'take', 'he stays while the world is still theirs');
+  w.g.planets[1].owner = 'Empire';
+  w.a.time += 10;
+  w.lead(w);
+  assert.equal(w.leader.task, null);
+  assert.deepEqual(w.a.moves.at(-1), ['leader', 0], 'the world is taken: back to Coruscant');
+  // Coruscant is attacked meanwhile: he turns back
+  const back = start({ at: { 1: { Empire: 100 } }, attackers: {}, defence: { 1: 50 }, power });
+  back.numbers.attackers[0] = 30;
+  back.a.time += 10;
+  back.lead(back);
+  assert.deepEqual(back.a.moves.at(-1), ['leader', 0], 'he goes back to defend Coruscant');
+  // and he stays at home when the odds are poor, Coruscant is attacked, or an enemy fleet he cannot beat stands next door
+  assert.deepEqual(start({ defence: { 1: 90 }, power }).a.moves, [], 'no attack at 100 against 90');
+  assert.deepEqual(start({ defence: { 1: 5 }, attackers: { 0: 30 }, power }).a.moves, [], 'none while Coruscant is attacked');
+  assert.deepEqual(start({ defence: { 1: 5 }, power }, { destroyed: true }).a.moves, [], 'none at a destroyed world');
+  const beside = start({ at: { 1: { CriminalUnderworld: 500 } }, defence: { 1: 500 }, power });
+  assert.deepEqual(beside.a.moves, [], 'none with a stronger enemy fleet next door');
 }
 
 {
@@ -241,6 +289,74 @@ const seeds = Array.from({ length: 16 }, (_, i) => i + 1);
     seeds.every(s => zann(5, s, 50, 50) === 'home'),
     'five jumps out: out of reach'
   );
+}
+
+{
+  // decision 362: with the front further out he moves up to the world beside the battle, and fights from there
+  const g = line(),
+    at = recordsOf([[1, ZANN, 0]]),
+    numbers = {
+      home: 0,
+      zones: [{ p: 6, attacker: 'CriminalUnderworld', defender: 'Empire' }],
+      at: { 6: { CriminalUnderworld: 50, Empire: 50 } },
+      power: { 1: 5 },
+      attackers: {}
+    },
+    { a, side } = ai(g, 'CriminalUnderworld', at, numbers),
+    lead = createLeaders(a);
+  g.planets[6].owner = 'Empire';
+  lead({ side, at });
+  const leader = a.fleetsOf(side, 'leader')[0];
+  assert.deepEqual(a.moves, [['leader', 5]]);
+  assert.equal(leader.home, 5, 'he is based beside the battle');
+  assert.equal(leader.task ?? null, null);
+  for (let s = 1; s < 50 && !leader.task; s++) {
+    a.random.seed = s;
+    lead({ side, at });
+  }
+  assert.deepEqual([leader.task?.kind, leader.task?.target, leader.task?.from], ['join', 6, 5], 'and joins it from there');
+  // the fight over, he goes back to that base, not all the way home
+  a.time += 10;
+  lead({ side, at });
+  assert.deepEqual(a.moves.at(-1), ['leader', 5]);
+  // the capital attacked: it is his home again
+  numbers.attackers[0] = 10;
+  numbers.zones.length = 0;
+  a.game.warZones.zones.clear();
+  lead({ side, at });
+  assert.equal(leader.home, 0);
+  assert.equal(leader.base, undefined);
+
+  // a battle he couldn't win doesn't draw him out
+  const at2 = recordsOf([[1, ZANN, 0]]),
+    no = ai(line(), 'CriminalUnderworld', at2, {
+      ...numbers,
+      attackers: {},
+      zones: [{ p: 6, attacker: 'CriminalUnderworld', defender: 'Empire' }],
+      at: { 6: { CriminalUnderworld: 10, Empire: 100 } }
+    });
+  createLeaders(no.a)({ side: no.side, at: at2 });
+  assert.deepEqual(no.a.moves, []);
+}
+
+{
+  // a battle being fought already: only a hosted war lets him in
+  const go = seats =>
+    seeds.some(seed => {
+      const at = recordsOf([[1, ZANN, 0]]),
+        { a, side } = ai(line(), 'CriminalUnderworld', at, {
+          home: 0,
+          zones: [{ p: 2, attacker: 'CriminalUnderworld', defender: 'Empire', running: { nids: [] } }],
+          at: { 2: { CriminalUnderworld: 50, Empire: 50 } },
+          power: { 1: 5 }
+        });
+      a.random.seed = seed;
+      if (seats) a.game.seats = new Map();
+      createLeaders(a)({ side, at });
+      return a.fleetsOf(side, 'leader')[0].task?.kind === 'join';
+    });
+  assert.equal(go(false), false);
+  assert.equal(go(true), true);
 }
 
 {

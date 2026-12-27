@@ -70,8 +70,8 @@ const SD = 'Star_Destroyer',
   assert.equal(game.battle, null, 'the galaxy is not stopped for it');
   assert.equal(running.start(p), null, 'a battle starts once');
   assert(
-    setup.players.every(x => !x.human),
-    'with no commander there every seat is the battle AI’s'
+    setup.players.every((x, i) => !x.human || setup.campaign.warControls?.some(c => c.spare.includes(i))),
+    'with no commander there every seat is the battle AI’s, but for the ones kept free for who comes late'
   );
   assert(Number.isInteger(setup.seed), 'with a roll of its own');
   assert(isWarBattle(setup), 'and it is known for a battle of the war: its AI, its map size and its craft (battlemap.js)');
@@ -88,7 +88,8 @@ const SD = 'Star_Destroyer',
   // latecomers: one joins the Empire's own fleet there, one Rebel comes alone
   const late = { type: T(SD), owner: 'Empire' };
   where(sd1).units.push(late);
-  const [lateReb] = add('RebelAlliance', p, [NEB]).units;
+  const [lateReb] = add('RebelAlliance', p, [NEB]).units,
+    [marker] = add('RebelAlliance', p, ['GC_Shipyard1_RA_ORBITAL_DUMMY']).units; // (one the mod has just put there anew)
   engine.stampIds(g);
 
   // a save taken now holds the battle again when it is loaded
@@ -120,6 +121,7 @@ const SD = 'Star_Destroyer',
   assert(where(neb) && (where(neb).planet !== p || where(neb).leg), 'the loser leaves');
   assert(where(late)?.planet === p && !where(late).leg, 'a latecomer on the winning side stays');
   assert(where(lateReb)?.planet === p && !where(lateReb).leg, 'one on the losing side is neither lost nor sent away');
+  assert(where(marker)?.planet !== p || where(marker).leg, 'an orbital marker is no latecomer: it goes with the losing side');
   const all = g.fleets.flatMap(f => f.units);
   assert.equal(new Set(all).size, all.length, 'no ship is in two fleets');
   assert(!zones.at(p), 'the battle is over');

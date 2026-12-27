@@ -10,8 +10,13 @@
 // itself: the flight's points shift with the ship and drift back once it is clear. The route is kept, no new one is
 // asked for, and what other ships predict from the flight stays right. An idle ship's post moves along.
 //
+// Two ships of one side that fight also keep some space between them (decision 420): from `space` apart they are eased aside,
+// slowly, long before they touch. A small ship asks for less of it, its own length. Not the piloted ship. A mega ship
+// isn't moved by it, the others make room for her. Never two enemies: a ship would push its target across the map.
+//
 // Pure arithmetic on the ships in id order, without random draws: every peer gets the same.
-import { boxAt, hullOf, reachOf } from './hulls.js';
+import { mega } from './helm.js';
+import { boxAt, boxInside, hullOf, reachOf } from './hulls.js';
 
 /** The one place to tune it. */
 export const PUSH = {
@@ -20,11 +25,15 @@ export const PUSH = {
   rate: 2, // the push closes this share of the overlap a second,
   seconds: 3, // but takes at least this long to part two ships side by side in the same place
   along: 15, // pushing two ships back from where they are heading counts this much dearer than aside: they slide past
+  mega: 40, // a mega ship is pushed at most this fast, a second: one slid aside at hundreds looks weightless
   keep: 0.5, // a push takes back at most this share of a ship's own way
   back: 0.15, // a pushed course drifts back this share of the way a second,
-  backMax: 10 // at most this fast
+  backMax: 10, // at most this fast
+  space: 300, // space between the hulls of two ships of one side that fight or are on their way to; 0: none
+  easy: 14 // seconds it takes at least to part them by their own beams
 };
 
+const FIGHTS = new Set(['attack', 'attackmove', 'guard']);
 const moves = u => u.isMobile && !u.isStructure && !u.isStation && !u.suspended && !u.diving;
 
 /** Moves a ship aside with its planned course, so that its route isn't lost. */
@@ -75,6 +84,8 @@ export function separateShips(w, dt) {
     b.vy = b.s * b.v;
     b.px = b.py = b.cap = 0;
     b.near = false;
+    b.fights = b.free && !u.pilot && ((!!u.target && !u.target.dead) || FIGHTS.has(u.order?.kind));
+    b.big = b.fights && mega(u);
     list.push(b);
   }
   list.sort((a, b) => a.u.id - b.u.id);
@@ -85,10 +96,12 @@ export function separateShips(w, dt) {
       if (!a.free && !b.free) continue;
       const dx = b.x - a.x,
         dy = b.y - a.y,
-        far = a.r + b.r + PUSH.rest;
+        space =
+          a.fights && b.fights && !(a.big && b.big) && a.u.player?.team === b.u.player?.team ? Math.min(PUSH.space, 2 * a.hl, 2 * b.hl) : 0,
+        far = a.r + b.r + Math.max(PUSH.rest, space + PUSH.rest - PUSH.gap);
       if (dx * dx + dy * dy >= far * far || a.lo >= b.hi || b.lo >= a.hi) continue;
       if ((a.u.pilot && !b.free) || (b.u.pilot && !a.free)) continue;
-      touch(a, b, dx, dy, dt);
+      touch(a, b, dx, dy, dt, space);
     }
   for (const b of list) {
     const u = b.u;
@@ -97,13 +110,16 @@ export function separateShips(w, dt) {
   }
 }
 
-function touch(a, b, dx, dy, dt) {
+function touch(a, b, dx, dy, dt, space = 0) {
   // each one's share of the push, the lighter one's the larger
-  const ka = !a.free ? 0 : !b.free ? 1 : b.mass / (a.mass + b.mass),
-    vx = b.vx - a.vx,
+  let ka = !a.free ? 0 : !b.free ? 1 : b.mass / (a.mass + b.mass);
+  const vx = b.vx - a.vx,
     vy = b.vy - a.vy,
-    v = a.v + b.v;
-  let best = Infinity,
+    v = a.v + b.v,
+    gap = Math.max(PUSH.gap, space),
+    rest = gap + PUSH.rest - PUSH.gap;
+  let most = -Infinity, // how far the hulls overlap where they do least (as the space between them)
+    best = Infinity,
     clear = false, // the hulls are far enough apart along some axis already
     nx = 0,
     ny = 0,
@@ -115,19 +131,23 @@ function touch(a, b, dx, dy, dt) {
       d = dx * x + dy * y,
       way = d < 0 ? -1 : 1, // from a to b; two ships on the very same line part by their order
       over = reachOf(a, x, y) + reachOf(b, x, y) - Math.abs(d);
-    if (over <= -PUSH.rest) return;
-    if (over <= -PUSH.gap) clear = true;
-    const cost = (over + PUSH.rest) * (1 + (v > 0 ? (PUSH.along * Math.max(0, -way * (vx * x + vy * y))) / v : 0));
+    if (over <= -rest) return;
+    if (over <= -gap) clear = true;
+    most = Math.max(most, -over);
+    const cost = (over + rest) * (1 + (v > 0 ? (PUSH.along * Math.max(0, -way * (vx * x + vy * y))) / v : 0));
     if (cost >= best) continue;
     best = cost;
-    deep = over + PUSH.gap;
+    deep = over + gap;
     nx = x * way;
     ny = y * way;
   }
   a.near = b.near = true;
   if (clear) return;
-  const cap = ((a.hw + b.hw) / PUSH.seconds) * dt,
+  const eased = most >= PUSH.gap, // they don't touch
+    cap = ((a.hw + b.hw) / (eased ? PUSH.easy : PUSH.seconds)) * dt,
     step = Math.min(cap, deep * PUSH.rate * dt);
+  if (eased && a.big) ka = 0;
+  if (eased && b.big) ka = 1;
   a.px -= nx * step * ka;
   a.py -= ny * step * ka;
   b.px += nx * step * (1 - ka);
@@ -145,6 +165,12 @@ function push(w, b, dt) {
     px *= b.cap / n;
     py *= b.cap / n;
   }
+  const most = Math.hypot(px, py),
+    slow = PUSH.mega * dt;
+  if (most > slow && mega(u)) {
+    px *= slow / most;
+    py *= slow / most;
+  }
   if (b.going) {
     const along = px * b.c + py * b.s,
       most = PUSH.keep * u.speed * dt;
@@ -153,6 +179,8 @@ function push(w, b, dt) {
       py -= (along + most) * b.s;
     }
   }
+  // nor is a mega ship pushed off the map: only its middle would stop at the edge
+  if (mega(u) && boxInside(b, w) && !boxInside({ ...b, x: b.x + px, y: b.y + py }, w)) return;
   shift(w, u, px, py);
 }
 

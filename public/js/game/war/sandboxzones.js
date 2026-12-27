@@ -111,10 +111,12 @@ export function drawZoneMark(game, ctx, i, point, ui, ratio) {
   if (!zones?.zones.size) return;
   const now = game.galaxy.time;
   let left = Infinity,
+    fought = false,
     joinable = false;
   for (const z of zones.zones.values())
     if (z.p === i) {
       left = Math.min(left, z.until - now);
+      fought ||= !!z.running; // (in a hosted war: its time doesn't run out)
       joinable ||= !!commanderSide(game.commander, z);
     }
   if (left === Infinity) return;
@@ -128,7 +130,7 @@ export function drawZoneMark(game, ctx, i, point, ui, ratio) {
   ctx.beginPath();
   ctx.arc(cx, cy, 26 * ui, 0, Math.PI * 2);
   ctx.stroke();
-  const text = clock(left);
+  const text = fought ? 'Fighting' : clock(left);
   ctx.font = `bold ${11 * 1.6 * ui}px ${fontFamily('EmpireAtWar-Medium')}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
@@ -138,7 +140,38 @@ export function drawZoneMark(game, ctx, i, point, ui, ratio) {
   ctx.strokeText(text, cx, cy + 28 * ui);
   ctx.fillStyle = `rgb(${rgb})`;
   ctx.fillText(text, cx, cy + 28 * ui);
+  // who is on their way out of it: they stay in the battle until they have jumped (decision 355)
+  const going = (game.galaxy.warLeaving || []).filter(p => p.leaving === i).map(p => p.name || 'Commander');
+  if (going.length) {
+    const line = 'Retreating: ' + going.join(', ');
+    ctx.font = `bold ${11 * 1.2 * ui}px ${fontFamily('EmpireAtWar-Medium')}`;
+    ctx.strokeText(line, cx, cy + 47 * ui);
+    ctx.fillStyle = '#ffd27a';
+    ctx.fillText(line, cx, cy + 47 * ui);
+  }
   ctx.restore();
+}
+
+/**
+ * How far down the page the story's text reaches (subtitles, superweapon warnings: galacticscreentext.js), 0 without any. The
+ * countdown list and the box about battles have the same corner, and make room for it (decision 341).
+ */
+export function storyTextBottom({ screenText }) {
+  const rows = screenText?.root && !screenText.root.hidden ? screenText.rows.length : 0;
+  if (!rows) return 0;
+  // (a battle's page moves the lines down, below its row of heroes: battlenews.js)
+  const key = [rows, innerWidth, innerHeight, screenText.root.style?.transform].join();
+  if (screenText.warKey !== key) {
+    screenText.warKey = key;
+    screenText.warBottom = Math.max(...screenText.rows.map(r => r.el.getBoundingClientRect().bottom)) + 8;
+  }
+  return screenText.warBottom;
+}
+
+/** Where the three fleet panes of an open planet end, their names included, in px; 0 on the map. */
+export function fleetPanesBottom({ overview }) {
+  if (!overview?.root || overview.root.hidden) return 0;
+  return Math.max(0, ...overview.fleets.map(f => f.label?.getBoundingClientRect().bottom || 0)) + 6;
 }
 
 /** The corner countdown list's rows (galactic.js drawCountdowns): the zones the commander can join, soonest first. */
@@ -153,7 +186,10 @@ export function zoneCountdowns(game, max = 5) {
     .map(z => {
       const p = g.planets[z.p];
       return {
-        text: 'Battle at ' + (db.t(p?.type?.str('Text_ID')) || p?.name || '?') + ' ' + clock(z.until - g.time),
+        text:
+          'Battle at ' +
+          (db.t(p?.type?.str('Text_ID')) || p?.name || '?') +
+          (z.running ? ' is being fought' : ' ' + clock(z.until - g.time)),
         color: `rgb(${JOINABLE})`
       };
     });

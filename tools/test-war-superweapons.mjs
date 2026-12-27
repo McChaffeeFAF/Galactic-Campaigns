@@ -416,6 +416,14 @@ const atOf = s => {
   think();
   assert.equal(fleet.task?.kind, 'strike', 'after the wait, 140 will do');
   assert.equal(s.ai.superweaponSite(s.side), -1, 'its first world needs no guard now');
+  // driven from a base that was lost, it waits for new ships where it is, and they are built there
+  {
+    const s = setup({ tech: 4, credits: 0 });
+    const fleet = s.ai.newFleet(s.side, 'superweapon', 5, { weapon: 'deathStar', weaponType: 'Death_Star', cap: STAR_ESCORT });
+    for (const u of park(s, 2, [TYPES.Death_Star])) fleet.members.add(u.nid);
+    s.run({ side: s.side, at: atOf(s) });
+    assert.deepEqual([fleet.gathering, fleet.home, fleet.task], [true, 2, undefined]);
+  }
   // it fires, then goes back to a station for new ships
   think();
   assert.deepEqual(s.calls.fired, ['Rebel2_GC']);

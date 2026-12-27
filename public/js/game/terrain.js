@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { lighting, gameEffectMaterial } from '../model.js';
-import { loadDDS, loadTexture } from '../dds.js';
+import { loadDDS, loadTexture, textureFound } from '../dds.js';
+import { buildMips, dxt3To5, encodeDXT, halved, mipsFit } from '../ddsmips.js';
 import { gfx } from '../gfx.js';
 import { loadModEffect, loadGameEffect, alphaBlendedEffect, CHANGING_VALUES } from '../d3d9/material.js';
 
@@ -178,28 +179,84 @@ function doubled(src, w) {
     }
   return out;
 }
-function layerChain(dds, flat) {
+// The compressed formats ground textures come in: the kind of DXT, and how its blocks become the DXT5 all layers share.
+const GROUND_FORMATS = new Map([
+  [THREE.RGBA_S3TC_DXT1_Format, { kind: 1, toDXT5: dxt1To5 }],
+  [THREE.RGBA_S3TC_DXT3_Format, { kind: 3, toDXT5: dxt3To5 }],
+  [THREE.RGBA_S3TC_DXT5_Format, { kind: 5, toDXT5: blocks => blocks }]
+]);
+// A compressed picture with all its smaller sizes.
+function withSizes(dds) {
+  const kind = GROUND_FORMATS.get(dds.format)?.kind;
+  if (!kind || !mipsFit(dds.width, dds.height)) return dds;
+  return { ...dds, mipmaps: [dds.mipmaps[0], ...buildMips(dds.mipmaps[0].data, dds.width, dds.height, kind)] };
+}
+const isSquarePowerOfTwo = ({ width, height }) => width === height && (width & (width - 1)) === 0;
+// The sizes of a compressed picture from TILE down as DXT5 blocks, or null when its format cannot be converted.
+function compressedSizes(dds) {
+  // (one without smaller sizes gets them, or the ground would be plain grey a little way off)
+  if (dds.mipmaps.length === 1 && dds.width > 4) dds = withSizes(dds);
+  const format = GROUND_FORMATS.get(dds.format);
+  if (!format) return null;
+  // (sizes above TILE go before their blocks are converted)
+  const larger = Math.max(0, Math.log2(dds.width / TILE)),
+    sizes = dds.mipmaps.slice(Math.min(larger, dds.mipmaps.length - 1));
+  return sizes.map(({ data, width }) => ({ data: format.toDXT5(data), width }));
+}
+// A square picture at twice its size, every pixel four times.
+function enlarged({ data, width }) {
+  const size = width * 2,
+    out = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const from = ((y >> 1) * width + (x >> 1)) * 4,
+        to = (y * size + x) * 4;
+      for (let i = 0; i < 4; i++) out[to + i] = data[from + i];
+    }
+  return { data: out, width: size, height: size };
+}
+// The same for an uncompressed picture: the sizes in its file, and halved ones where it has none.
+function uncompressedSizes({ mipmaps }) {
+  let size = mipmaps.find(({ width }) => width <= TILE) ?? mipmaps[mipmaps.length - 1];
+  while (size.width > TILE) size = halved(size);
+  const sizes = [size];
+  // (a small one is enlarged before it is compressed: fewer colours to a block, so its bumps lose half as much)
+  while (sizes[0].width < TILE) sizes.unshift(enlarged(sizes[0]));
+  while (size.width > 1) {
+    const next = size.width >> 1;
+    size = mipmaps.find(({ width }) => width === next) ?? halved(size);
+    sizes.push(size);
+  }
+  return sizes.map(({ data, width, height }) => ({ data: encodeDXT(data, width, height, 5), width }));
+}
+// One layer of the ground's texture array, every size from TILE down: the picture `dds`, or plain `flat` without one.
+export function layerChain(dds, flat) {
   const levels = Math.log2(TILE) + 1;
-  let chain = null,
-    w = 0;
-  const dxt1 = dds && dds.format === THREE.RGBA_S3TC_DXT1_Format,
-    dxt5 = dds && dds.format === THREE.RGBA_S3TC_DXT5_Format;
-  if (dds && dds.compressed && dds.width === dds.height && (dds.width & (dds.width - 1)) === 0 && (dxt1 || dxt5)) {
-    chain = dds.mipmaps.map(m => (dxt1 ? dxt1To5(m.data) : m.data));
-    w = dds.width;
-    while (w > TILE && chain.length > 1) {
-      chain.shift();
-      w >>= 1;
+  let chain = null;
+  const usable = dds && dds.mipmaps.length > 0 && isSquarePowerOfTwo(dds),
+    sizes = usable ? (dds.compressed ? compressedSizes(dds) : uncompressedSizes(dds)) : null;
+  if (sizes) {
+    chain = sizes.map(({ data }) => data);
+    let width = sizes[0].width;
+    while (width < TILE) {
+      chain.unshift(doubled(chain[0], width));
+      width *= 2;
     }
-    while (w < TILE) {
-      chain.unshift(doubled(chain[0], w));
-      w *= 2;
-    }
-    if (w !== TILE) chain = null;
+    if (width !== TILE) chain = null;
   }
   if (!chain) return Array.from({ length: levels }, (_, k) => flatBlocks(TILE >> k, flat));
   for (let k = chain.length; k < levels; k++) chain.push(flatBlocks(TILE >> k, flat));
   return chain.slice(0, levels).map((d, k) => (d.length === blocksOf(TILE >> k) * BLOCK ? d : flatBlocks(TILE >> k, flat)));
+}
+const PLAIN_TEXTURE = [128, 128, 128, 0],
+  PLAIN_BUMP = [128, 128, 255, 255],
+  MISSING_FILE = [255, 255, 255, 255];
+// The picture file `name` as a layer of the ground's texture array, `plain` without a name. A file that does not exist
+// is white, for bumps too: the original game puts a white picture with a logo there, of which only the white is ours.
+async function layerPicture(name, plain) {
+  if (!name) return layerChain(null, plain);
+  const dds = await loadDDS(name);
+  return layerChain(dds, dds || (await textureFound(name)) ? plain : MISSING_FILE);
 }
 function arrayTexture(chains) {
   const depth = Math.max(1, chains.length),
@@ -483,6 +540,9 @@ function quadLayers(t, slot, quad) {
   return quad.map(i => slot.get(t.layerIndex[slot.has(t.layerIndex[i]) ? i : any]) ?? 0);
 }
 
+// The picture files a mod's terrain effect draws a layer with; one without bumps gets the game's flat bump map.
+export const effectPictures = ({ texture, bump }) => ({ diffuseTexture: texture, normalTexture: bump || 'Generic_Flat_B.tga' });
+
 // The ground drawn with a mod's own terrain effect, as the original game draws it: a pass per layer in layer order,
 // each over the cells that layer touches, blended by the layer's blend texture (opaque at the vertices of that layer,
 // and at the cells whose lowest layer it is, so the first layer drawn covers the cell), then the fog of war pass.
@@ -524,8 +584,7 @@ function effectGround(t, normals, effect, fogEffect, used) {
     const L = t.layers[layer],
       [U, V] = texturePlanes(L);
     const material = gameEffectMaterial(alphaBlendedEffect(effect), {
-      diffuseTexture: L.texture,
-      normalTexture: L.bump || '',
+      ...effectPictures(L),
       blendTexture: blend,
       diffuseTexU: U,
       diffuseTexV: V,
@@ -605,6 +664,65 @@ function effectGround(t, normals, effect, fogEffect, used) {
   return group;
 }
 
+// The material a map's ground is drawn with, for the layers `used` (their places in t.layers; a corner's `layers` count
+// from 0 along that list). fog: the fog of war over ground `side` wide.
+export async function groundMaterial(t, used, fog, side) {
+  const texU = [],
+    texV = [],
+    matDiffuse = [],
+    matSpecular = [];
+  for (let k = 0; k < SLOTS; k++) {
+    const L = t.layers[used[k]] || {},
+      [U, V] = texturePlanes(L);
+    texU.push(new THREE.Vector4(...U));
+    texV.push(new THREE.Vector4(...V));
+    matDiffuse.push(new THREE.Vector3(...(L.diffuse || [1, 1, 1])));
+    matSpecular.push(new THREE.Vector3(...(L.specular || [1, 1, 1])));
+  }
+  const [textures, bumps] = await Promise.all([
+    Promise.all(used.map(i => layerPicture(t.layers[i].texture, PLAIN_TEXTURE))),
+    Promise.all(used.map(i => layerPicture(t.layers[i].bump, PLAIN_BUMP)))
+  ]);
+  const tex = arrayTexture(textures),
+    bump = arrayTexture(bumps);
+  const C = t.clouds || {},
+    cloudAt = new THREE.Vector3(0, 0, C.tile > 0 ? C.tile : 500);
+  return new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: VERT,
+    fragmentShader: FRAG,
+    uniforms: {
+      map: { value: tex },
+      bump: { value: bump },
+      texU: { value: texU },
+      texV: { value: texV },
+      matDiffuse: { value: matDiffuse },
+      matSpecular: { value: matSpecular },
+      clouds: { value: loadTexture(C.texture || '') },
+      cloudAt: { value: cloudAt },
+      fog: { value: fog },
+      side: { value: side },
+      detail: { value: 0 },
+      glowAt: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+      glowTint: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+      occAt: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
+      sunDir: lighting.sunDir,
+      sunColor: lighting.sunColor,
+      fillDir: lighting.fillDir,
+      fillColor: lighting.fillColor,
+      fillDir2: lighting.fillDir2,
+      fillColor2: lighting.fillColor2,
+      ambient: lighting.ambient,
+      fogTint: lighting.fogTint,
+      fogRange: lighting.fogRange,
+      shadowMap: lighting.shadowMap,
+      shadowMatrix: lighting.shadowMatrix,
+      shadowOn: lighting.shadowOn,
+      shadowTexel: lighting.shadowTexel
+    }
+  });
+}
+
 export async function buildTerrain(t) {
   const n = t.size,
     h = t.heights;
@@ -679,59 +797,9 @@ export async function buildTerrain(t) {
   geo.setAttribute('shade', new THREE.BufferAttribute(sh, 1));
   geo.computeBoundingSphere();
 
-  const texU = [],
-    texV = [],
-    matDiffuse = [],
-    matSpecular = [];
-  for (let k = 0; k < SLOTS; k++) {
-    const L = t.layers[used[k]] || {},
-      [U, V] = texturePlanes(L);
-    texU.push(new THREE.Vector4(...U));
-    texV.push(new THREE.Vector4(...V));
-    matDiffuse.push(new THREE.Vector3(...(L.diffuse || [1, 1, 1])));
-    matSpecular.push(new THREE.Vector3(...(L.specular || [1, 1, 1])));
-  }
-  const files = await Promise.all(
-    used.map(i => Promise.all([loadDDS(t.layers[i].texture), t.layers[i].bump ? loadDDS(t.layers[i].bump) : null]))
-  );
-  const tex = arrayTexture(files.map(f => layerChain(f[0], [128, 128, 128, 0])));
-  const bump = arrayTexture(files.map(f => layerChain(f[1], [128, 128, 255, 255])));
-  const C = t.clouds || {},
-    cloudAt = new THREE.Vector3(0, 0, C.tile > 0 ? C.tile : 500);
-  const mat = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
-    vertexShader: VERT,
-    fragmentShader: FRAG,
-    uniforms: {
-      map: { value: tex },
-      bump: { value: bump },
-      texU: { value: texU },
-      texV: { value: texV },
-      matDiffuse: { value: matDiffuse },
-      matSpecular: { value: matSpecular },
-      clouds: { value: loadTexture(C.texture || '') },
-      cloudAt: { value: cloudAt },
-      fog: { value: fogTexture(t) },
-      side: { value: (n - 1) * CELL },
-      detail: { value: 0 },
-      glowAt: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
-      glowTint: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
-      occAt: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
-      sunDir: lighting.sunDir,
-      sunColor: lighting.sunColor,
-      fillDir: lighting.fillDir,
-      fillColor: lighting.fillColor,
-      fillDir2: lighting.fillDir2,
-      fillColor2: lighting.fillColor2,
-      ambient: lighting.ambient,
-      fogTint: lighting.fogTint,
-      fogRange: lighting.fogRange,
-      shadowMap: lighting.shadowMap,
-      shadowMatrix: lighting.shadowMatrix,
-      shadowOn: lighting.shadowOn,
-      shadowTexel: lighting.shadowTexel
-    }
-  });
+  const mat = await groundMaterial(t, used, fogTexture(t), (n - 1) * CELL),
+    cloudAt = mat.uniforms.cloudAt.value,
+    C = t.clouds || {};
   lighting.cloudMap.value = mat.uniforms.clouds.value;
   lighting.cloudAt.value.copy(cloudAt);
   // (a mod's own terrain effect draws the ground; the apron round the map stays ours)
@@ -1025,13 +1093,11 @@ function effectWater(w, geo, effect, ripple, time, images) {
 
 const WATER_EFFECTS = { 1: 'Terrain/TerrainWater.fx', 2: 'Terrain/TerrainLava.fx', 3: 'Terrain/TerrainIce.fx' };
 
-export async function buildWater(t) {
-  const w = t.water;
-  if (!w || !w.mode) return null;
+// The surface of a map's water: the ground's own triangles wherever a corner lies under it, with how deep it is there.
+function waterSurface(t) {
   const n = t.size,
     h = t.heights,
-    level = w.level,
-    side = (n - 1) * CELL;
+    level = t.water.level;
   const pos = [],
     depth = [];
   for (let y = 0; y < n - 1; y++)
@@ -1065,6 +1131,17 @@ export async function buildWater(t) {
   geo.setAttribute('depth', new THREE.Float32BufferAttribute(depth, 1));
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
+  return geo;
+}
+
+// surface: other triangles for it than those over the map's own ground (positions, and `depth` at each corner)
+export async function buildWater(t, surface = null) {
+  const w = t.water;
+  if (!w || !w.mode) return null;
+  const geo = surface || waterSurface(t);
+  if (!geo) return null;
+  const level = w.level,
+    side = (t.size - 1) * CELL;
   const file = name => (name ? (/\.\w+$/.test(name) ? name : name + '.tga') : '');
   const layer = i => {
     const r = w.ripples[i] || { tile: 150, turn: 0, speed: 0.05, heading: 0 };

@@ -325,5 +325,129 @@ await threeSides(true);
   console.log(`ok   the allied AI withdraws alone (${out.length} out), the commander fights on, its survivors return to their own fleets`);
 }
 
+// ---- a beaten side down to fighters it can't take home gives up, and the battle ends --------------------------------
+{
+  const B = await battle({
+    battlefront: true,
+    fleets: [
+      [EMP, [SD, VD]],
+      [REB, [NEB, NEB]]
+    ]
+  });
+  const { w, cb, ai, run, book } = B,
+    reb = w.players.find(p => p.factionName === REB && p.id >= 0);
+  ai.mayWithdraw = () => false;
+  w.retreat.canRetreat = () => 1; // as for the pirates
+  run(5);
+  const wing = [...db.types.values()].find(t => t.list('Squadron_Units').some(n => db.type(n)?.behaviors().has('FIGHTER_LOCOMOTOR')));
+  assert(wing, 'a fighter squadron');
+  w.spawn(wing, reb, reb.spawn?.x ?? 0, reb.spawn?.y ?? 0);
+  for (const p of w.players) if (p.team === reb.team) [p.reinforcements.length, p.aiPool] = [0, []];
+  for (const u of w.units.filter(u => u.player.team === reb.team && !u.dead && !u.isFighter && !u.squad)) w.kill(u, null);
+  const flying = () => w.squads.filter(q => !q.dead && q.player.team === reb.team);
+  const strengthOf = ai.strengthOf; // first as the stronger side: they stay
+  ai.strengthOf = list => strengthOf.call(ai, list) + (list.includes(reb) ? 1e9 : 0);
+  for (const p of w.players) p.noFire = true;
+  for (const u of w.units) u.holdFire = true;
+  run(2);
+  assert(flying().length, 'only fighters are left');
+  campaignCheck(B.host);
+  assert.equal(B.victory.winner, null, 'they fight on for now');
+  run(ai.k.stranded + 3);
+  const gaveUp = () => ai.retreats.some(r => r.kind === 'gaveUp');
+  assert(!gaveUp(), 'fighters that are winning never give up');
+  ai.strengthOf = strengthOf;
+  run(2);
+  run(ai.k.stranded + 3);
+  assert(gaveUp(), 'and then give up');
+  assert.equal(flying().length, 0, 'all of them');
+  campaignCheck(B.host);
+  assert.equal(B.victory.winner, w.teams[cb.defender.team], 'the battle ends');
+  console.log('ok   the last fighters of a beaten side that may not retreat give up, and the battle ends');
+}
+
+// ---- what a withdrawing side's carriers launch meanwhile goes too, and what is left of it all the same gives up ------
+{
+  const B = await battle({
+    battlefront: true,
+    fleets: [
+      [EMP, [SD, VD]],
+      [REB, [NEB, NEB]]
+    ]
+  });
+  const { w, ai, run } = B,
+    reb = w.players.find(p => p.factionName === REB && p.id >= 0),
+    wing = [...db.types.values()].find(t =>
+      t.list('Squadron_Units').some(n => db.type(n)?.behaviors().has('FIGHTER_LOCOMOTOR') && db.type(n).bool('Hyperspace'))
+    ),
+    flying = () => w.squads.filter(q => !q.dead && q.player.team === reb.team),
+    launch = () => w.spawn(wing, reb, reb.spawn?.x ?? 0, reb.spawn?.y ?? 0);
+  assert(wing, 'a fighter squadron that can jump');
+  run(5);
+  for (const p of w.players) p.noFire = true;
+  for (const u of w.units) u.holdFire = true;
+  ai.withdraw([reb]);
+  const W = ai.withdrawals.at(-1);
+  run(1);
+  launch(); // during the countdown
+  assert(!W.done && flying().length, 'launched while the fleet gets ready');
+  for (let i = 0; i < 90 && !W.done; i++) run(1);
+  assert(W.done, 'the fleet is away');
+  assert.equal(flying().length, 0, 'and its fighters with it');
+  // one that stays all the same, with ships waiting outside
+  launch();
+  reb.reinforcements.push(NEB);
+  run(ai.k.stranded + 5);
+  assert.equal(flying().length, 0, 'a withdrawn side does not hold the battle with a last squadron');
+  // a free seat of a hosted war is nobody's; one whose own craft fight on is
+  launch();
+  const seat = Object.assign(Object.create(reb), { id: 98, human: true, reinforcements: [], warWithdrawn: false }),
+    T = ai.teams.get(reb.team),
+    teams = w.teams.filter(t => !t.mapSide);
+  T.stranded = null;
+  reb.team.players.push(seat);
+  w.warControls = [];
+  ai.stranded(reb.team, teams, true);
+  assert.notEqual(T.stranded, null, 'a free seat does not hold the battle');
+  const q = flying()[0];
+  q.player = seat;
+  ai.stranded(reb.team, teams, true);
+  assert.equal(T.stranded, null, "a commander's own last fighters fight on");
+  console.log('ok   fighters launched while a side gets ready leave with it; what is left of it gives up');
+}
+
+// ---- a side of nothing but craft, with more of them in reserve, leaves a stronger one (decision 333) -------------------
+{
+  const B = await battle({
+    battlefront: true,
+    fleets: [
+      [EMP, [SD, VD]],
+      [REB, [NEB, NEB]]
+    ]
+  });
+  const { w, ai, run } = B,
+    reb = w.players.find(p => p.factionName === REB && p.id >= 0),
+    wing = [...db.types.values()].find(t => t.list('Squadron_Units').some(n => db.type(n)?.behaviors().has('FIGHTER_LOCOMOTOR')));
+  ai.mayWithdraw = () => false;
+  w.retreat.canRetreat = () => 1;
+  run(5);
+  w.spawn(wing, reb, reb.spawn?.x ?? 0, reb.spawn?.y ?? 0);
+  for (const p of w.players) if (p.team === reb.team) [p.reinforcements.length, p.aiPool] = [0, []];
+  for (const u of w.units.filter(u => u.player.team === reb.team && !u.dead && !u.isFighter && !u.squad)) w.kill(u, null);
+  for (const p of w.players) p.noFire = true;
+  for (const u of w.units) u.holdFire = true;
+  const T = ai.teams.get(reb.team),
+    flying = () => w.squads.some(q => !q.dead && q.player.team === reb.team);
+  reb.reinforcements.push(wing);
+  T.peak = 0; // (so that it hasn't "lost" anything: decision 138 alone would leave it there for good)
+  ai.parts.clear();
+  run(ai.k.craftOnly - 10);
+  assert(flying() && !ai.retreats.length, 'they fight on for a while');
+  run(ai.k.stranded + 25);
+  assert(!flying(), 'then go, whatever waits');
+  assert(reb.warWithdrawn, 'and what waits stays away');
+  console.log('ok   a side of nothing but fighters leaves, its waiting squadrons too');
+}
+
 console.log(`PASS: war battle AI withdraws alone${MOD ? ' (Remake)' : ''}`);
 process.exit(0);

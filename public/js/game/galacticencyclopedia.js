@@ -2,6 +2,7 @@
 import { encyclopediaHeader, encyclopediaLines, classColumns } from './encyclopedialayout.js';
 export { encyclopediaLines };
 import { db } from '../gamedata.js';
+import { describeType, linesBelow, loadDescriptions } from './descriptions.js';
 import { fontFamily } from '../fonts.js';
 import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
 import { iconUrl, iconCanvasRect, iconAtlas, drawIcon } from '../icons.js';
@@ -10,7 +11,7 @@ import { uiBoneTransforms } from './hud.js';
 import { dialogFontPixels, textPixelRatio, uiTextHeight } from './dialogtext.js';
 import { encyclopediaAbilityIcons } from './nativeabilityicons.js';
 import { Pointers } from './pointers.js';
-import { tipLine } from './war/commanderhover.js'; // Galactic War fork: decision 168
+import { portraitFit, roleLine, tipLine } from './war/commanderhover.js'; // Galactic War fork: decision 168
 
 const yes = s => /^(yes|true|1)$/i.test(s || '');
 const pair = (c, k, fallback) =>
@@ -23,9 +24,13 @@ const pair = (c, k, fallback) =>
 const token = (c, k) => c?.val(k).trim().split(/\s+/)[0] || '';
 const color = a => `rgba(${a.slice(0, 3).join(',')},${(a[3] ?? 255) / 255})`;
 
+const ABOUT_TINT = [255, 215, 56, 255];
+
 export class GalacticEncyclopedia {
   constructor(game, data, prefix = 'ENCYCLOPEDIA_') {
     this.game = game;
+    loadDescriptions();
+    this.about = [];
     this.comps = data.comps;
     this.prefix = prefix;
     this.rows = [];
@@ -119,8 +124,9 @@ export class GalacticEncyclopedia {
       }
     );
   }
+  // `about` are lines on the unit that is pointed at, above the description of its type
   // Galactic War fork: description is the commander's own text for their flagship (decision 152), drawn in place of the type's
-  async showType(type, droid = true, cost, description = '', commander = null) {
+  async showType(type, droid = true, cost, about = [], description = '', commander = null) {
     // A type with no name text and no description has nothing to show (mods hide helper objects this way, such as the
     // Thrawns Revenge popup activator), so no popup instead of one titled with the internal type name.
     if (!type.str('Text_ID').trim() && !type.list('Encyclopedia_Text').some(id => id.trim())) {
@@ -128,6 +134,7 @@ export class GalacticEncyclopedia {
       return;
     }
     this.type = type;
+    this.about = about;
     this.description = description;
     this.commander = commander; // Galactic War fork: the commander's avatar, rank and name in place of the ship portrait (decision 168)
     const generation = ++this.generation,
@@ -149,14 +156,16 @@ export class GalacticEncyclopedia {
       back = this.component('ENCYCLOPEDIA_BACK'),
       width = pair(back, 'Size', [262, 14])[0],
       padding = pair(back, 'Offset', [5, 2])[0];
+    description ||= commander?.about || ''; // Galactic War fork: decision 299
     const pop = type.num('Population_Value', 0) > 0 ? -type.num('Population_Value') : type.num('Additional_Population_Capacity', 0),
       portrait = type.str('Icon_Name').trim(),
       slots = this.headerSlots(pop, !!portrait),
       items = [this.image(slots.bar, width / 2 - padding)];
     if (pop) items.push(...this.population(pop));
-    items.push(this.image(face || portrait, slots.icon - padding, slots.iconY, { exclude: true }));
+    const fit = portraitFit(type, commander, pop); // Galactic War fork: clear of the number (decision 299)
+    items.push(this.image(face || portrait, slots.icon - padding + fit.shift, slots.iconY, { exclude: true, scale: fit.scale }));
     items.push(
-      ...this.text(db.t(type.str('Text_ID')) || type.name, 'ENCYCLOPEDIA_HEADER_TEXT', {
+      ...this.text(commander ? tipLine(commander) : db.t(type.str('Text_ID')) || type.name, 'ENCYCLOPEDIA_HEADER_TEXT', { // Galactic War fork: decision 299
         x: this.headerX(slots.name),
         extra: cost === undefined ? 8 : 0,
         end: cost === undefined
@@ -167,7 +176,7 @@ export class GalacticEncyclopedia {
         ...this.text('$ ' + Math.round(cost), 'ENCYCLOPEDIA_COST_TEXT', { x: this.headerX(C.num('Encyclopedia_Cost_Offset', 250)) })
       );
     items.push(
-      ...this.text(commander ? tipLine(commander) : db.t(type.str('Encyclopedia_Unit_Class')), 'ENCYCLOPEDIA_TEXT', {
+      ...this.text(commander ? roleLine(commander, db.t(type.str('Text_ID')) || type.name, classColumns(abilities.length)) : db.t(type.str('Encyclopedia_Unit_Class')), 'ENCYCLOPEDIA_TEXT', {
         x: this.headerX(slots.name),
         y: slots.classY,
         columns: classColumns(abilities.length),
@@ -185,8 +194,12 @@ export class GalacticEncyclopedia {
       }
     }
     items.push(this.image('e_line.tga', width / 2 - padding, 0, { end: true }));
-    if (description) for (const line of description.split(String.fromCharCode(10))) items.push(...this.text(line || ' '));
-    for (const id of [...(description ? [] : type.list('Encyclopedia_Text')), ...type.list('Hero_Ability')]) items.push(...this.text(db.t(id)));
+    for (const line of about) items.push(...this.text(line, 'ENCYCLOPEDIA_TEXT', { tint: ABOUT_TINT }));
+    const tech = this.game.galaxy?.players.find(player => player.faction === this.game.me)?.tech,
+      described = description ? description.split(String.fromCharCode(10)).map(line => line || ' ') : describeType(type, tech) || type.list('Encyclopedia_Text').map(id => db.t(id)),
+      below = linesBelow(type, tech);
+    if (described.length && below.length) below.unshift(' ');
+    for (const line of [...described, ...below, ...type.list('Hero_Ability').map(id => db.t(id))]) items.push(...this.text(line));
     const groups = [type.list('Encyclopedia_Good_Against'), type.list('Encyclopedia_Vulnerable_To')];
     if (groups.some(g => g.length)) {
       items.push(this.image('e_line2.tga', Math.trunc(width / 2 - padding) - padding, 0, { end: true }));
@@ -535,7 +548,7 @@ export class GalacticEncyclopedia {
   async refreshLanguage() {
     if (!this.linkedRoot.hidden || this.linkedBuilding) await this.paintLinked(++this.linkedGeneration);
     if (this.root.hidden) return;
-    if (this.type) await this.showType(this.type, this.droid, undefined, this.description, this.commander);
+    if (this.type) await this.showType(this.type, this.droid, undefined, this.about, this.description, this.commander);
     else this.paint();
   }
   linked(text, x, y) {

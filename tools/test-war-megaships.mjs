@@ -28,6 +28,15 @@ assert.ok(megaAllowed('Empire', ASSERTOR, { total: 1, primary: 1 }), 'with the E
 assert.ok(!megaAllowed('Empire', EXECUTOR, { total: 2, primary: 1 }), 'never more than two');
 assert.ok(megaAllowed('Empire', ISD, { total: 2, primary: 2 }), 'ordinary ships are never limited');
 assert.ok(megaAllowed('Empire', ECLIPSE, { total: 2, primary: 1 }), 'the Eclipse does not count');
+// a side with players (decision 410): its own limit, and no place kept for a flagship a player flies
+assert.ok(
+  megaAllowed('Empire', ASSERTOR, { total: 4, primary: 1, limit: 6 }) &&
+    !megaAllowed('Empire', ASSERTOR, { total: 6, primary: 1, limit: 6 })
+);
+assert.ok(
+  !megaAllowed('Empire', ASSERTOR, { total: 5, primary: 0, limit: 6 }) &&
+    megaAllowed('Empire', ASSERTOR, { total: 1, primary: 0, led: true })
+);
 // a faction with no flagship of its own: any two
 assert.ok(megaAllowed('Mandalorians', SUBJUGATOR, { total: 1, primary: 0 }));
 assert.ok(!megaAllowed('Mandalorians', SUBJUGATOR, { total: 2, primary: 0 }));

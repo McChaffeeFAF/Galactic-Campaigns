@@ -9,6 +9,7 @@ import { HYPER } from '../sim.js';
 import { composeTurn } from './hardpoints.js';
 import { battleOdds, kingTick } from './officerraids.js';
 import { isCapital } from './skills.js';
+import { officersOf } from './commanders.js';
 
 /** PROVISIONAL: seconds, map units and angles the design left open. */
 export const TACTICS = {
@@ -103,23 +104,29 @@ export function fleetHitFactor(w, wc, target, attacker, part = null) {
 
 /** How fast a side's retreat countdown runs (retreat.js, battleai.js): Clean break, and Pin them down while the flagship is near. */
 export function retreatPace(w, player, list) {
-  const wc = w?.warCommander,
-    sk = wc?.skills;
-  if (!sk || !player) return 1;
-  if (player.id === wc.pid) return 1 + sk.breakaway;
-  const s = wc.ship;
-  if (!sk.pin || !s || s.dead || s.hyper || player.team === s.player.team) return 1;
-  for (const e of list || []) if (!e.dead && near(e.isSquad ? e.fighters?.[0] || e : e, s)) return 1 / (1 + sk.pin);
-  return 1;
+  let own = 1,
+    pin = 0; // (of several officers near, the best)
+  for (const wc of (player && officersOf(w)) || []) {
+    const sk = wc.skills,
+      s = wc.ship;
+    if (!sk) continue;
+    if (player.id === wc.pid) own = 1 + sk.breakaway;
+    else if (sk.pin > pin && s && !s.dead && !s.hyper && player.team !== s.player.team)
+      if ((list || []).some(e => !e.dead && near(e.isSquad ? e.fighters?.[0] || e : e, s))) pin = sk.pin;
+  }
+  return own / (1 + pin);
 }
 
 const isAlly = (wc, w, p) => p.id !== wc.pid && p.id >= 0 && w.players.find(q => q.id === wc.pid)?.team === p.team;
 
 /** A ship came in from a player's reserve (sim.js reinforceStep): Quick muster and Second wave, for the friendly AI's. */
 export function reserveArrived(w, p, e) {
-  const wc = w.warCommander,
-    sk = wc?.skills;
-  if (!sk || !e || !isAlly(wc, w, p)) return;
+  // (of several officers on that side, the best of each)
+  const allies = e ? officersOf(w).filter(wc => wc.skills && isAlly(wc, w, p)) : [],
+    best = k => allies.reduce((a, wc) => ((wc.skills[k] || 0) > (a?.skills[k] || 0) ? wc : a), null),
+    sk = { muster: best('muster')?.skills.muster || 0, wave: best('wave')?.skills.wave || 0 },
+    wc = best('wave');
+  if (!sk.muster && !sk.wave) return;
   const all = e.isSquad ? e.fighters : [e];
   if (sk.muster && e.hyper) {
     for (const u of all) if (u.hyper) u.hyper.quick = 1 + sk.muster;
@@ -137,9 +144,9 @@ export function reserveArrived(w, p, e) {
 
 /** Grand Tactician: the friendly AI's reserve arrives behind the flagship, or in its own area when there is no room; else null. */
 export function reserveSpot(w, p, st) {
-  const wc = w.warCommander,
+  const wc = officersOf(w).find(o => o.skills?.anywhere && o.ship && !o.ship.dead && !o.ship.hyper && isAlly(o, w, p)),
     s = wc?.ship;
-  if (!wc?.skills?.anywhere || !s || s.dead || s.hyper || st.r > TACTICS.near || !isAlly(wc, w, p)) return null;
+  if (!s || st.r > TACTICS.near) return null;
   return { x: s.x - Math.cos(s.heading) * TACTICS.behind, y: s.y - Math.sin(s.heading) * TACTICS.behind };
 }
 

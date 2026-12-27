@@ -1,5 +1,7 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { UNIT, SHOT } from './spacerecord.js';
 import { changes, patched } from './campaignstream.js';
+import { warPatched } from './war/battlepatch.js'; // Galactic War fork
 
 // Space poses are Float32 rows keyed by the first column. Copy unchanged
 // columns by row even when a ship dies and all following rows shift.
@@ -63,6 +65,7 @@ export function tacticalChanges(before, after) {
 }
 
 export function tacticalPatched(before, patch) {
+  if (patch.common?.war) return warPatched(before, patch); // Galactic War fork: a war battle's host sends smaller updates
   if (!patch.common?.poses) return patched(before, patch);
   const { poses, ...common } = patch.common;
   const result = patched(before, { ...patch, common });

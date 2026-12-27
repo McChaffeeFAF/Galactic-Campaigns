@@ -62,6 +62,13 @@ const FLIES = [
 const HULL = 10500;
 const both = (names) => names.flatMap((n) => [n + "_R", n + "_L"]);
 const GUNS = both(["LL_TURRET", "LL_TIP", "LL_AFT", "LL_UNDER"]);
+/** Those that turn (gunturrets.js): degrees a second, how long their barrels are and how far aside each lies. The wing tips' are fixed. */
+export const CARRIER_TURRETS = {
+  LL_TURRET: [30, 11, 1.5, -1.5],
+  LL_AFT: [45, 6, 0.75, -0.75],
+  LL_UNDER: [45, 6, 0.75, -0.75],
+};
+const turretOf = (bone) => CARRIER_TURRETS[bone.replace(/_[RL]$/, "")];
 const PARTS = [
   ...GUNS.map((bone) => ({ bone, gun: true, health: 1200 })),
   ...both(["BAY_FORE", "BAY_AFT"]).map((bone) => ({
@@ -222,6 +229,10 @@ export function addCarrierParts(db, ObjType) {
         ],
         Allow_Opportunity_Fire_When_Idle: "True",
         Allow_Opportunity_Fire_When_Targeting: "True",
+      }),
+      ...(turretOf(p.bone) && {
+        War_Turret_Speed: turretOf(p.bone)[0],
+        War_Turret_Muzzles: turretOf(p.bone).slice(1).map(String),
       }),
     });
 }

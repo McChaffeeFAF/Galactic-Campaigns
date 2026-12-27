@@ -1,6 +1,8 @@
 // Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
-import { warPlayer, warSplit } from './war/battlecontrol.js'; // Galactic War fork
+import { swarmCap, warPlayer, warSplit } from './war/battlecontrol.js'; // Galactic War fork
+import { seatedTeam } from './war/commanders.js'; // Galactic War fork
+import { holdFleet, scoutSplit } from './war/scout.js'; // Galactic War fork
 import { applyWarEntryAreas, isWarMap, warEntryAreas, warScaleOf } from './war/entryareas.js'; // Galactic War fork
 import { warFormations } from './war/formation.js'; // Galactic War fork
 import { warAnchors, warGidTeams, warResultFields, warResultTeams, warSideParts, warSidePlayer } from './war/multiside.js'; // Galactic War fork
@@ -15,6 +17,10 @@ import { simRandom } from './simrandom.js';
 import { takeUnitName } from './unitnames.js';
 import { giveFreeUpgrades } from './planetabilities.js';
 import { rosterUnitIds } from './battleunits.js';
+import { keptShips, startWith, usesRecords } from './shiprecords.js';
+import { chosenToBegin, standAt } from './fleetplacing.js';
+import { capturedShips } from './shipcontrol.js';
+import { cameLate, placeLateFleets } from './latefleets.js';
 
 const CLASS = s => {
   const v = String(s || '').toLowerCase();
@@ -503,17 +509,36 @@ export function hyperspaceOpening(g, { entry, own = entry, local, lead, speech, 
   };
 }
 
+// Where the defenders gather and where the attackers arrive.
+export function gatheringPlaces(map) {
+  const defend = markers(map, 'Defending Forces Position')[0] || { x: 0, y: 0 },
+    entries = markers(map, 'Attacker Entry Position'),
+    entry = entries.sort((a, b) => Math.hypot(a.x - defend.x, a.y - defend.y) - Math.hypot(b.x - defend.x, b.y - defend.y))[0] || {
+      x: -defend.x || -2000 * warScaleOf(map), // Galactic War fork: the fallback spreads with a war battle's map (war/battlemap.js)
+      y: -defend.y || 0
+    };
+  return { defend, entry };
+}
+
+// Units that begin a battle whatever is chosen: those without a population and passengers of the flagship.
+export const isNoChoice = u => spacePop(u.type) < 1 || (!!u.companyType && ridesFlagship(u.companyType));
+
+// The units of one side as they fight: troops in the ship that carries them.
+export function battleUnits(units) {
+  return units.map(u => {
+    const company = u.company && db.type(u.company);
+    if (company) return { ...u, companyType: company };
+    const type = tacticalTransportType(u);
+    return type === u.type ? u : { ...u, type, companyType: u.type };
+  });
+}
+
 // `random` picks the station position: the battle's seeded random, so every peer agrees.
 export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
   w.holdHyperspace = cb.linked?.cinematic === 2;
   const stations = markers(map, 'Space Station Position'),
-    defend = markers(map, 'Defending Forces Position')[0] || { x: 0, y: 0 };
-  const entries = markers(map, 'Attacker Entry Position'),
-    superPosition = markers(map, 'Death Star Position')[0] || null;
-  const entry = entries.sort((a, b) => Math.hypot(a.x - defend.x, a.y - defend.y) - Math.hypot(b.x - defend.x, b.y - defend.y))[0] || {
-    x: -defend.x || -2000 * warScaleOf(map), // Galactic War fork: the fallback spreads with a war battle's map (war/battlemap.js)
-    y: -defend.y || 0
-  };
+    superPosition = markers(map, 'Death Star Position')[0] || null,
+    { defend, entry } = gatheringPlaces(map);
   {
     const m = map.objects.find(o => markerName(o.type) === 'ATTACKER ENTRY POSITION');
     const p = ((m?.rot[1] || 0) * Math.PI) / 180,
@@ -531,6 +556,8 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
   };
   // Galactic War fork: in a war battle the player's own ships are theirs, the rest of the side the AI's (war/battlecontrol.js)
   w.warControl = cb.warControl || null;
+  w.warControls = cb.warControls || null; // (a hosted war's battle: several commanders, war/battleseats.js)
+  w.warCoop = cb.warCoop || null; // Galactic War fork: factions without players against a crowded side (war/coop.js)
   // (and in a battle of several factions each faction's ships are its own player's, war/multiside.js)
   const owner = (team, u = null) =>
     warSidePlayer(team, u) || warPlayer(cb, teams, teams.indexOf(team), u) || team.players.find(p => p.human) || team.players[0];
@@ -539,19 +566,17 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
     const team = teams[s.team],
       p = owner(team, only?.[0]?.faction ? only[0] : null),
       of = u => owner(team, u); // Galactic War fork
-    const roster = (only || s.units).map(u => {
-      const company = u.company && db.type(u.company);
-      if (company) return { ...u, companyType: company };
-      const type = tacticalTransportType(u);
-      return type === u.type ? u : { ...u, type, companyType: u.type };
-    });
+    const roster = battleUnits(only || s.units);
     const factionCap = p.faction?.num('Space_Tactical_Unit_Cap', 0) ?? 0;
-    const populationCap = w.conquestFleet && p.popCapFixed > 0 ? p.popCapFixed : factionCap;
-    // Galactic War fork: one fighter-limit count per side, shared by both parts of a war side (warSplit splits twice)
+    const populationCap = swarmCap(w, p, w.conquestFleet && p.popCapFixed > 0 ? p.popCapFixed : factionCap); // Galactic War fork: swarmCap
+    // Galactic War fork: one fighter-limit count per side, shared by all parts of a war side (warSplit splits each)
     const place = w.conquestFleet?.placement(team);
     const split = (units, cap) => splitForCap(units, cap, s === cb.attacker ? cb.linked : null, place);
-    // Galactic War fork: the player's own ships take the field first (war/battlecontrol.js)
-    const { field, waiting } = cb.warControl?.team === s.team ? warSplit(roster, populationCap, split) : split(roster, populationCap);
+    // Galactic War fork: each commander's fleet has a cap of its own, the computer's ships another (war/battlecontrol.js)
+    // ... and one led by a scout waits for its commander's word (war/scout.js)
+    const usual = scoutSplit(roster, units => (seatedTeam(cb, s.team) ? warSplit(units, populationCap, split) : split(units, populationCap)));
+    // who a mod's script chose to begin (fleetplacing.js)
+    const { field, waiting } = roster.some(u => u.begins !== undefined) ? chosenToBegin(usual, populationCap, isNoChoice, w.conquestFleet?.placement(team)) : usual;
     const lead = flagshipRecord(field),
       aboard = lead ? field.filter(u => u.companyType && ridesFlagship(u.companyType)) : [];
     const companies = [],
@@ -568,19 +593,21 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       if (list.length) riders.set(ship, list);
     };
     const placed = field.filter(r => !aboard.includes(r));
-    for (const { u, x, y } of formation(placed, at, facing)) {
-      const e = w.spawn(u.type, of(u), x, y, facing);
+    for (const { u, x, y, heading = facing } of standAt(formation(placed, at, facing), at, facing, s === cb.attacker ? defend : entry)) {
+      const e = w.spawn(u.type, of(u), x, y, heading);
       if (!e) {
         book.absent.push(u.gid);
         continue;
       }
-      if (superPosition && !e.isSquad && e.type.ownCategories().has('SUPER')) placeAtMarker(e, superPosition);
+      if (superPosition && !u.place && !e.isSquad && e.type.ownCategories().has('SUPER')) placeAtMarker(e, superPosition);
       spawned.push([u, e]);
       if (u.companyType) companies.push([u.companyType, e]);
       if (u.companyType && ridesFlagship(u.companyType)) board(e, u.companyType);
       if (hyper && !w.tacticalSuperweapons?.record(e)) w.startHyperspace(e);
       book.entity.set(u.gid, e);
       takeUnitName(e, u.unitName);
+      startWith(w, e, u);
+      if (u.scout && !u.lead) e.warScout = true; // Galactic War fork: not the flagship (war/commanderbattle.js)
     }
     const flagship = lead ? pickFlagship(spawned) : null;
     if (flagship && (aboard.length || companies.some(([c]) => c.list('Company_Units').some(n => flagshipRider(db.type(n))))))
@@ -609,9 +636,11 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       const q = of(u); // Galactic War fork: each part of a war side waits in its own reserve
       q.reinforcements.push(u.type);
       if (u.companyType) w.carryOnArrival?.(q, u.type, u.companyType);
-      if (!q.human || w.conquestFleet) (q.aiPool ||= []).push({ type: u.type, owner: null });
-      book.waiting.push({ ...u, team: s.team, ...(w.warControl ? { pid: q.id } : {}) });
+      if (!q.human || w.conquestFleet) (q.aiPool ||= []).push({ type: u.type, owner: null, ...(u.lead ? { lead: true } : {}), ...(u.scout ? { scout: true } : {}) });
+      book.waiting.push({ ...u, team: s.team, ...(w.warControl || w.warControls ? { pid: q.id } : {}) });
     }
+    // Galactic War fork: (in an RTS battle the commander calls each ship in as ever)
+    for (const u of roster) if (u.scout) holdFleet(w, of(u), !w.conquestFleet);
   };
   const raisesStation = t => t.sub('Abilities').some(ab => ab.children.some(a => a.tag.toLowerCase() === 'starbase_upgrade_ability'));
   if (cb.upgrades && w.applyUpgrade)
@@ -627,7 +656,8 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
   if (d.station) {
     const st = stations[Math.floor(random() * stations.length)] || defend; // seeded: every peer puts the station in the same place
     const team = teams[d.team];
-    book.station = team.station = team.firstStation = w.spawn(db.type(d.station), owner(team), st.x, st.y, st.heading);
+    // not the team's firstStation: only the station a skirmish begins with counts for nothing to the computer player
+    book.station = team.station = w.spawn(db.type(d.station), owner(team), st.x, st.y, st.heading);
   }
   const orbitalSlot = orbitalStructureSlots(map);
   for (const n of d.orbital || []) {
@@ -662,6 +692,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       t.spawnPoints.push({ x: at.x, y: at.y, heading: Number.isFinite(at.heading) ? at.heading : Math.atan2(-at.y, -at.x) });
     }
   applyWarCommander(w, cb, book, true); // Galactic War fork: the commander's hero, modules and aura (war/commanderbattle.js)
+  placeLateFleets(cb, book.anchors);
   w.recountPop();
   return book;
 }
@@ -736,7 +767,7 @@ export function battleResult(w, book, cb, winnerTeam, { fieldLost = false } = {}
     const seat = (pid, n) => (pid === undefined ? n : pid + '|' + n);
     for (const p of t.players)
       for (const ty of p.reinforcements) {
-        const k = seat(w.warControl ? p.id : undefined, ty.name);
+        const k = seat(w.warControl || w.warControls ? p.id : undefined, ty.name);
         left.set(k, (left.get(k) || 0) + 1);
       }
     const called = new Map();
@@ -771,6 +802,9 @@ export function battleResult(w, book, cb, winnerTeam, { fieldLost = false } = {}
     stationFought: cb.defender.station || null,
     orbitalFought: [...(book.orbital || new Map()).keys()],
     unitIds: rosterUnitIds(cb),
+    ...cameLate(cb),
+    ...capturedShips(w, unit => gone(unit, unit.player.team)),
+    ...(usesRecords(w.battleRules) ? { kept: keptShips(w, book) } : {}),
     winner: winnerTeam === cb.attacker.team ? 'attacker' : 'defender',
     ...warResultFields(cb, winnerTeam, w), // Galactic War fork: every faction of the battle (war/multiside.js)
     ...warCommanderResult(w, cb, winnerTeam), // Galactic War fork: the commander's experience (war/commanderbattle.js)

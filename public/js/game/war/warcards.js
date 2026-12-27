@@ -17,7 +17,9 @@ export const WAR_ICONS = {
   'WAR_CARD_CENTERPOINT.PNG': 50,
   'WAR_CARD_DARK_REAPER.PNG': 50,
   'WAR_CARD_MASS_SHADOW_GENERATOR.PNG': 50,
+  'WAR_CARD_REBEL_DREADNOUGHT.PNG': 50,
   'WAR_CARD_TF_CARRIER.PNG': 50,
+  'WAR_CARD_VENGEANCE.PNG': 50,
   'WAR_CARD_VONG_BOMBER.PNG': 50,
   'WAR_CARD_VONG_DKRID.PNG': 50,
   'WAR_CARD_VONG_DREADNOUGHT.PNG': 50,
@@ -33,9 +35,13 @@ export const WAR_ICONS = {
   'WAR_CARD_VONG_SPORE.PNG': 50,
   'WAR_CARD_VONG_VUASPAR.PNG': 50,
   'WAR_CARD_WORLDSHIP.PNG': 50,
+  'WAR_CARD_ZANN_DREADNOUGHT.PNG': 50,
   'WAR_RADAR_DARK_REAPER.PNG': 100,
   'WAR_RADAR_MASS_SHADOW_GENERATOR.PNG': 100,
-  'WAR_RADAR_WORLDSHIP.PNG': 100
+  'WAR_RADAR_REBEL_DREADNOUGHT.PNG': 100,
+  'WAR_RADAR_VENGEANCE.PNG': 100,
+  'WAR_RADAR_WORLDSHIP.PNG': 100,
+  'WAR_RADAR_ZANN_DREADNOUGHT.PNG': 100
 };
 
 /**
@@ -68,6 +74,15 @@ const texts = new Map();
 
 /** Puts our lines among the game's texts: once the ships are made, and whenever a language's texts replace the last one's. */
 export function warTexts(db) {
+  // the mod's own slip in the names of several ships
+  for (const [id, text] of db.text)
+    if (/destoryer/i.test(text))
+      db.text.set(
+        id,
+        text.replace(/(dest)or(yer)/gi, (all, a, b) => a + (all[4] === 'O' ? 'RO' : 'ro') + b)
+      );
+  // and a bracket left behind a name ("Consular Cruiser]")
+  for (const [id, text] of db.text) if (/^[^[\]]+\]$/.test(text)) db.text.set(id, text.slice(0, -1));
   for (const [id, text] of texts) db.text.set(id, text);
 }
 

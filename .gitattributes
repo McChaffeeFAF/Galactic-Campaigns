@@ -1,1 +1,4 @@
 public/vendor/ffmpeg/ffmpeg-core.js -text -whitespace
+
+# Galactic War fork: Windows runs these, and wants its own line ends
+*.cmd text eol=crlf

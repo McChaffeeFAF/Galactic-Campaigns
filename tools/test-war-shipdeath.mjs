@@ -49,6 +49,16 @@ function ship(t, r, x = 0) {
 assert.equal(deathPlan(ship(T.corvette, 60)), null);
 assert.equal(deathPlan(ship(type('Test_Boat', 'FRIGATE'), 30)), null, 'too small');
 for (const no of ['isFighter', 'isSquad', 'isStation', 'isPad']) assert.equal(deathPlan({ ...ship(T.capital, 300), [no]: true }), null, no);
+// decision 423: a type first met before its model has loaded (next to no size yet) is asked about again once it has one
+{
+  const late = ship(type('Test_Late', 'DREADNOUGHT'), 1600),
+    full = late.visualRadius;
+  late.visualRadius = 20;
+  assert.equal(deathPlan(late), null, 'no size yet');
+  late.visualRadius = full;
+  assert.ok(deathPlan(late), 'its model has come: it breaks up like any other');
+  assert.equal(deathPlan(late), deathPlan(late), 'and the answer is kept');
+}
 const plans = { frigate: 63, capital: 384, mega: 4500, vong: 443 };
 for (const k in plans) plans[k] = deathPlan(ship(T[k], plans[k]));
 assert.ok(plans.frigate.seconds < plans.capital.seconds && plans.capital.seconds < plans.mega.seconds);

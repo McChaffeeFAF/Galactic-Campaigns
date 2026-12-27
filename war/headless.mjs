@@ -8,6 +8,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { openGame } from '../tools/megfs.mjs';
+import './enginelibs.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 
@@ -76,6 +77,9 @@ export async function loadEngine(gameDir, mod) {
     factions: await import('../public/js/game/war/factions.js'),
     capture: await import('../public/js/game/war/capture.js'),
     warsetup: await import('../public/js/game/war/warsetup.js'),
+    repairs: await import('../public/js/game/war/repairs.js'),
+    Commander: (await import('../public/js/game/war/commander.js')).Commander,
+    loggedSoFar: (await import('../public/js/game/war/omens.js')).loggedSoFar,
     WarAI: (await import('../public/js/game/war/ai/warai.js')).WarAI,
     bounty: await import('../public/js/game/war/bounty.js'),
     Reason: (await import('../public/js/game/landbrain.js')).Reason,
@@ -164,8 +168,14 @@ export async function bootWar({
   e.seedSim(seed >>> 0);
   const g = (game.galaxy = e.startingGalaxy(e.data, camp));
   if (restore) e.applyGalaxy(g, restore.galaxy);
+  // the players' commanders by seat (war/warseats.mjs), and what each side has seen
+  g.warSeats = restore?.seats || {};
+  g.warFog = restore?.fog || {};
+  g.warLog = restore?.log || {}; // the missions its players were told (omens.js warLogged)
+  game.seats = new Map();
   // the war's rules, shared with the browser sandbox (war/warsetup.js)
   const { folded, placeholders } = e.warsetup.prepareWarGalaxy(g, { restore: !!restore });
+  game.shipRules = e.repairs.shipRulesOf(g, null); // decision 369
   game.multiplayerGalaxy(g);
   g.budgetCreditChange = (owner, amount) => game.ai?.creditChange?.(owner, amount);
   g.storyEntry = (fleet, planet) => !!game.story?.entryAllowed?.(fleet, planet);
@@ -182,6 +192,8 @@ export async function bootWar({
   // The Global AI runs every side (GLOBAL_AI_PLAN.md); ai: 'engine' boots the engine's own AI instead.
   game.ai = ai === 'engine' ? await e.GalacticAI.create(game) : await e.WarAI.create(game, { pace: restore?.ai?.pace || pace });
   if (restore?.ai && game.ai.restore) game.ai.restore(restore.ai);
+  if (restore) g.warLog = { ...g.warLog, ...e.loggedSoFar(game.ai) }; // (what was told while nobody could join isn't in the save's)
+  for (const [id, state] of Object.entries(g.warSeats)) game.seats.set(id, new e.Commander(game, state));
   if (game.story?.unwarmed) {
     game.story.unwarmed = false;
     await game.story.warm();
@@ -214,7 +226,10 @@ export async function bootWar({
       battles: game.battles.snapshot(),
       simRandom: e.simRandomState(),
       zones: zones?.snapshot() ?? null,
-      ai: game.ai?.snapshot?.() ?? null
+      ai: game.ai?.snapshot?.() ?? null,
+      seats: structuredClone(g.warSeats),
+      fog: structuredClone(g.warFog),
+      log: structuredClone(g.warLog)
     };
   }
   const GTICK = e.net.GTICK;
@@ -224,5 +239,19 @@ export async function bootWar({
     zones?.tick();
     // captures run in the engine's step (galactic.js, for every war galaxy)
   }
-  return { game, galaxy: g, engine: e, sides, zones, running, GTICK, step, save, placeholders, folded, holdings };
+  return {
+    setup: { campaign: camp.name, seed },
+    game,
+    galaxy: g,
+    engine: e,
+    sides,
+    zones,
+    running,
+    GTICK,
+    step,
+    save,
+    placeholders,
+    folded,
+    holdings
+  };
 }

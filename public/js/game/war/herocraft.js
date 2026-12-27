@@ -40,6 +40,10 @@ export const HERO_COUNTERS = {
   frigate: ['ANTIFRIGATE', 'BOMBER']
 };
 
+/** The share of a hit from an ordinary fighter that a hero in a fighter or gunship takes (the owner, decision 419). Not a bomber's. */
+export const FIGHTER_SHARE = 0.4;
+const dogfighter = cats => (cats.has('FIGHTER') || cats.has('INTERCEPTOR')) && !cats.has('BOMBER');
+
 /** Every such hero, by the ship on the map, and their tier. `lead`: a tier of its own for the named one; `health`,
  * `damage` and `counter`: instead of the tier's. */
 export const HERO_CRAFT = {
@@ -147,10 +151,14 @@ export function applyHeroCraft(db, table = HERO_CRAFT, tiers = HERO_TIERS) {
   return changed;
 }
 
+/** Whether a craft is one of these heroes' or their wingmen's (once applyHeroCraft has run). */
+export const isHeroCraft = type => guards.has(type);
+
 /** The share of a hit a unit of type `target` takes from the ship type `by`: 1 for anyone but a hero. */
 export function heroGuard(target, by) {
   const g = guards.get(target);
   if (!g || !by) return 1;
   const cats = by.categories();
-  return guards.has(by) || g.counters.some(c => cats.has(c)) ? g.hard : g.share;
+  if (guards.has(by) || g.counters.some(c => cats.has(c))) return g.hard;
+  return g.counters === HERO_COUNTERS.craft && dogfighter(cats) ? Math.max(g.share, FIGHTER_SHARE) : g.share;
 }

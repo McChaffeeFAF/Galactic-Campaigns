@@ -5,6 +5,7 @@
 // the war that ship finds its chance half the time. With a player in the battle, any player on any side, it always does, as in the
 // engine.
 import { isWarGalaxy } from './wargalaxy.js';
+import { commanderNids } from './commanders.js';
 
 /** The chance, one roll for a whole battle however many sides fight it. */
 export const KILLER_CHANCE = 0.5;
@@ -16,7 +17,7 @@ export const KILLER_CHANCE = 0.5;
 export function playerPresent(game, p) {
   const g = game.galaxy;
   if (game.warZones?.at?.(p)?.players?.length) return true;
-  const nids = new Set(g.warSandbox?.commander?.nids || []);
+  const nids = commanderNids(g);
   return nids.size > 0 && g.fleets.some(f => f.planet === p && !f.leg && f.units.some(u => !u.dead && nids.has(u.nid)));
 }
 

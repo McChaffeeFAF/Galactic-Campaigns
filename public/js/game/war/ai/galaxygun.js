@@ -8,6 +8,7 @@
 //     mega ships, superweapons and a player's flagship are never among them. A fleet that has left by then is missed;
 //   - a world is destroyed, unless ships are in its orbit.
 // superweapons.js aims, warns and times the shots.
+import { commandersOf } from '../commanders.js';
 import { db } from '../../../gamedata.js';
 import { hidden } from '../../galacticrelation.js';
 import { destroyPlanet } from '../../planetdestruction.js';
@@ -77,11 +78,9 @@ export function gunStands(g, aim) {
   return key(planet.owner) === key(aim.owner);
 }
 
-const safe = (u, flagship) => {
+const safe = (u, flagships) => {
   const t = typeOf(u);
-  return (
-    isHeroType(t) || !!heroOf(t.name) || isMega(t) || isMegaHull(t) || isSuperweapon(t) || (flagship !== undefined && u.nid === flagship)
-  );
+  return isHeroType(t) || !!heroOf(t.name) || isMega(t) || isMegaHull(t) || isSuperweapon(t) || !!flagships?.has(u.nid);
 };
 
 function hitStation(game, planet, levels, by, type) {
@@ -100,9 +99,9 @@ function hitStation(game, planet, levels, by, type) {
 }
 
 function hitFleet(game, g, shot, share, random, of = null) {
-  const flagship = game.commander?.state?.flagshipNid ?? undefined,
+  const flagships = new Set(commandersOf(game).map(c => c.state?.flagshipNid)),
     all = live(g, shot.p, shot.owner),
-    ships = all.filter(u => !safe(u, flagship)).sort((a, b) => a.nid - b.nid);
+    ships = all.filter(u => !safe(u, flagships)).sort((a, b) => a.nid - b.nid);
   let left = share * (of === 'ordinary' ? ships : all).reduce((n, u) => n + popOf(u), 0);
   if (!(share > 0) || !ships.length) return 0;
   const lost = new Set();

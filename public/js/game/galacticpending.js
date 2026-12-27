@@ -1,6 +1,5 @@
 // Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { showBattlePlan, hideBattlePlan } from './war/battleplan.js'; // Galactic War fork
-import { allied as routeAllied } from './humanroute.js';
 import { db } from '../gamedata.js';
 import { setComponentText } from './componenttext.js';
 import { snapNativeText } from '../nativefont.js';
@@ -10,6 +9,7 @@ import { battleHostile } from './galacticbattles.js';
 import { openDialog } from './dialogs.js';
 import { intelligence, VIS } from './galacticfog.js';
 import { fleetsVisibleAt } from './orbitpanes.js';
+import { allied } from './galacticrelation.js';
 
 const key = x => String(x || '').toUpperCase();
 export const PENDING_SHELLS = ['PENDING_BATTLE_SHELL', 'STORY_PENDING_BATTLE_SHELL'];
@@ -328,7 +328,7 @@ export class PendingBattle {
       for (const n of SHELLS) ui.visibility(n, false);
       return unasked();
     }
-    ui.place(this.name, [0, Math.max(768, (1024 * innerHeight) / innerWidth) / 2]);
+    this.place();
     this.paint();
     showBattlePlan(game, request); // Galactic War fork: the officer's Battle Plan (war/battleplan.js)
     ui.play(this.name);
@@ -356,12 +356,7 @@ export class PendingBattle {
       .filter(f => f.planet === request.p && !f.leg && key(f.owner) === key(owner))
       .flatMap(f => f.units.filter(u => !u.dead));
     if (request.mode !== 'land') return { units, count: units.length };
-    const friendly = u =>
-      key(u.owner) === key(request.defender) ||
-      !!db
-        .faction(request.defender)
-        ?.list('Allies')
-        .some(n => key(n) === key(u.owner));
+    const friendly = u => allied(request.defender, u.owner);
     const surface = [...planet.garrison, ...(planet.groundStructures || [])].filter(u => !u.dead && friendly(u) === defender);
     const landing = defender ? [] : (request.options.records || []).filter(u => !u.dead);
     const ground = [...surface.filter(u => planet.garrison.includes(u)), ...landing];
@@ -446,8 +441,15 @@ export class PendingBattle {
     snapNativeText(shell.root);
   }
 
+  // At the top of the screen, which moves with the shape of the window.
+  place() {
+    this.game.scriptUI.place(this.name, [0, Math.max(768, (1024 * innerHeight) / innerWidth) / 2]);
+  }
+
   resize() {
-    if (this.request) this.paint();
+    if (!this.request || !this.game.scriptUI?.shells.get(this.name)) return;
+    this.place();
+    this.paint();
   }
   refreshLanguage() {
     if (this.request) this.paint();
@@ -540,7 +542,7 @@ export class PendingBattle {
         const kept = u.station ? result.sides[i].stations.has(u) && result.sides[i].stations.get(u) : result.sides[i].alive.has(u);
         if (kept) continue;
         const owner = u.owner ?? [attacker, defender][i],
-          at = key(owner) === key(me) ? 0 : !routeAllied(owner, me) ? 1 : -1;
+          at = key(owner) === key(me) ? 0 : !allied(owner, me) ? 1 : -1;
         if (at < 0) continue;
         lost[at].set(u.original, (lost[at].get(u.original) || 0) + 1);
         dead[at].push(u.original);
@@ -584,12 +586,7 @@ export class PendingBattle {
     const me = fighting ? local : attacker;
     const { yours, enemy, mine, theirs } = this.losses(outcome, attacker, defender, me);
     const winnerIndex = outcome.result.winner,
-      won =
-        key([attacker, defender][winnerIndex]) === key(me) ||
-        !!db
-          .faction(me)
-          ?.list('Allies')
-          ?.some(n => key(n) === key([attacker, defender][winnerIndex]));
+      won = allied(me, [attacker, defender][winnerIndex]);
     const log = game.galacticLog,
       red = [255, 24, 39];
     const token = (text, ...values) => values.reduce((s, v, i) => s.replace('##' + i, v), text);

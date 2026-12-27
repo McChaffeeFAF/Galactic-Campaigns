@@ -11,6 +11,11 @@
 # emblem and without, or one for each side. So there are two model files with one set of textures: the CIS's own ship, and
 # WAR_TF_CARRIER_PLAIN without its emblem for whoever else flies it.
 #
+# Its guns turn (public/js/game/war/gunturrets.js), on bones of their own. Whenever the model was built again, run
+# node tools/war-art/turret_clearance.mjs, which works out how far each may turn, and node tools/test-war-turrets.mjs.
+#
+# (Those at the wings' tips don't: their pod is built against the wing.)
+#
 # SHAPE_ONLY=<folder> renders the bare shape there and stops (SHAPE_CAMS=<json> gives it more views); SHIP_OUT=<folder> writes the
 # files there; SHEET=<n> a smaller sheet.
 import ast, json, math, os, random, struct, sys
@@ -271,6 +276,14 @@ ZONE = 2
 slab([(19, 77.5), (43, 75.8), (57, 85), (53, 108), (21, 111)], lambda x, y: deck_z(AFT, x) - 1.5, lambda x, y: deck_z(AFT, x) + 1.9, PALE, 0.4)
 ZONE = 0
 TURRET = (29, -34.5, 8.5)
+# the guns that turn: a mark on the faces of each one's housing (k) and of its barrels (k + 1), and (bone, k, where it stands, up, where
+# its barrels lift from there)
+TURN = []
+
+
+def mark(obs, k, above=-1e9):
+    for ob in obs:
+        ob.data.attributes.new('gun', 'FLOAT', 'FACE').data.foreach_set('value', [k if p.center.z > above else 0 for p in ob.data.polygons])
 
 
 def barrels(x, y, z, gap, r, length, paint=METAL):
@@ -280,10 +293,15 @@ def barrels(x, y, z, gap, r, length, paint=METAL):
 
 x, y, z = TURRET
 FINE = 1.2
+built = len(parts)
 turn([(10.6, -3), (10.4, 0.5), (8.4, 0.9), (8.2, 1.7), (9.8, 2.3), (10.3, 3.4), (9.9, 4.5), (8.6, 5.3), (6.8, 5.7), (0, 6.2)], TURRET, (0, 0, 1), PALE, 36)
 turn([(3.6, 5.6), (3.4, 6.7), (0, 6.9)], TURRET, (0, 0, 1), GREY, 14)
 box((x, y - 9.6, z + 3.2), (6.4, 4.6, 2.6), GREY, None, 0.5)
+mark(parts[built:], 1, z + 1.7)  # (the ring under its neck stays)
+built = len(parts)
 barrels(x, y - 11, z + 3.4, 3.0, 0.42, 11)
+mark(parts[built:], 2)
+TURN.append(('LL_TURRET', 1, TURRET, 1, (0, -11, 3.4)))
 fin = [(-51.5, 3), (-51.5, 13.6), (-50.6, 14.6)] + [(-43.6 + 4.6 * math.sin(D(a)), 10.0 + 4.6 * math.cos(D(a))) for a in range(0, 91, 15)] + [(-39, 3)]
 loft([[(x_, y_, z_) for y_, z_ in fin] for x_ in (5.6, 9.6)], PALE, 0.7)  # one upright fin each side of the gap
 FINE = 1.0
@@ -433,8 +451,12 @@ def low_gun(name, x, y, z, up):
     """A flat round mount with two short guns."""
     global FINE
     FINE = 1.0
-    turn([(3.6, -1), (3.6, 0.8), (2.9, 1.7), (0, 2.2)], (x, y, z), (0, 0, up), GREY, 14)
+    k = 2 * len(TURN) + 1
+    mark([turn([(3.6, -1), (3.6, 0.8), (2.9, 1.7), (0, 2.2)], (x, y, z), (0, 0, up), GREY, 14)], k)
+    built = len(parts)
     barrels(x, y - 2.2, z + up * 1.1, 1.5, 0.3, 6)
+    mark(parts[built:], k + 1)
+    TURN.append((name, k, (x, y, z), up, (0, -2.2, 1.1)))
     GUNS.append((name, (x, y - 9, z + up * 1.1), up))
 
 
@@ -1064,6 +1086,27 @@ def pieces(faces, sign, lift=0.0):
     return geometry(np.concatenate(rows), np.concatenate(idx), [Matrix.Identity(4)])
 
 
+gun_f = np.rint(face_values('gun')).astype(int)
+
+
+def of_a_gun(k, m):
+    """The faces marked `k` as they lie in the frame `m`: both sides of the ship have the same shape."""
+    r, i = corners(me, gun_f == k)
+    back = np.array(m.inverted())
+    r[:, :3] = r[:, :3] @ back[:3, :3].T + back[:3, 3]
+    for c in (3, 8, 11):
+        r[:, c:c + 3] = r[:, c:c + 3] @ back[:3, :3].T
+    return geometry(r, i, [Matrix.Identity(4)])
+
+
+armed = []
+for name, k, at, up, breech in TURN:
+    stand = Matrix.Translation(at) @ (Matrix.Rotation(math.pi, 4, 'Y') if up < 0 else Matrix.Identity(4))
+    house, barrel = of_a_gun(k, stand), of_a_gun(k + 1, stand @ Matrix.Translation(breech))
+    for s, sx in (('_R', 1), ('_L', -1)):
+        place(name + s + '@0', (sx * at[0], at[1], at[2]), up)
+        BONES.append((name + s + '@0B', len(BONES) - 1, Matrix.Translation(breech)))
+        armed += [(len(BONES) - 2, 'Turret', house), (len(BONES) - 1, 'Barrels', barrel)]
 at_f = np.arange(len(me.polygons))
 bright = light.max(-1)
 t = uvs().reshape(-1, 3, 2) * (SIZE, -SIZE) + (0, SIZE)
@@ -1111,14 +1154,16 @@ skin = material('MeshBumpColorize.fx', [
     ('Emissive', (0.0, 0.0, 0.0, 0.0)), ('Diffuse', (1.0, 1.0, 1.0, 0.0)), ('Specular', (1.0, 1.0, 1.0, 0.0)), ('Shininess', 32.0),
     ('Colorization', (1.0, 1.0, 1.0, 1.0)), ('UVOffset', (0.0, 0.0, 0.0, 0.0)), ('BaseTexture', NAME + '.DDS'), ('NormalTexture', NAME + '_B.DDS')])
 lamps = material('MeshAdditive.fx', [('BaseTexture', NAME + '_L.PNG'), ('UVScrollRate', (0.0, 0.0, 0.0, 0.0)), ('Color', (1.0, 1.0, 1.0, 0.0))])
+say(len(armed) // 2, 'guns that turn; lit faces on them', int((glows & (gun_f > 0)).sum()))
 for file, sign in ((NAME, 1), (NAME + '_PLAIN', 2)):
     meshes = [
-        (1, mesh('Hull', pieces(at_f < half_n, sign), skin)),
-        (3, mesh('Lights', pieces(glows, sign, 0.08), lamps)),
+        (1, mesh('Hull', pieces((at_f < half_n) & (gun_f == 0), sign), skin)),
+        (3, mesh('Lights', pieces(glows & (gun_f == 0), sign, 0.08), lamps)),
         (2, mesh('Collision', shape, material('MeshCollision.fx', [('Color', (0.0, 0.0, 1.0, 0.5))]), True, True)),
         # never drawn: that there is one tells the game the hull may shade itself (model.js), as the mod's ships do
         (1, mesh('Shadow', shape, material('MeshShadowVolume.fx', [('DebugColor', (0.0, 1.0, 1.0, 1.0))]))),
     ]
+    meshes += [(b, mesh(n, g, skin)) for b, n, g in armed]
     joins = chunk(0x601, mini(1, struct.pack('<I', len(meshes))) + mini(4, struct.pack('<I', 0)))
     for i, (b, _) in enumerate(meshes):
         joins += chunk(0x602, mini(2, struct.pack('<I', i)) + mini(3, struct.pack('<I', b)))

@@ -1,5 +1,6 @@
 // Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { db, particleFile } from '../gamedata.js';
+import { baseOf } from './madetypes.js';
 import { abilityLocked } from './blackmarket.js';
 import { powerSwitchedOff } from './battlepowers.js';
 import { swapped } from './weaponswap.js';
@@ -7,10 +8,12 @@ import { simRandom } from './simrandom.js';
 import { MOD } from './combatmods.js';
 import { heroGuard } from './war/herocraft.js'; // Galactic War fork
 import { abilityText } from './abilitytext.js';
+import { fireMissileCluster } from './missilecluster.js';
 import { getALA, animName } from '../ala.js';
-import { isLeaderShip, DEVOUR, MASS_SHADOW } from './war/heroshipdata.js'; // Galactic War fork
+import { isLeaderShip, DEVOUR, MASS_SHADOW, SIEGE_SALVO, WAR_SHOTS } from './war/heroshipdata.js'; // Galactic War fork
 import { devourable, devourStep } from './war/devour.js'; // Galactic War fork
 import { shadowBlocked, shadowStep } from './war/shadowwell.js'; // Galactic War fork
+import { siegeBlocked, siegeStep } from './war/siegesalvo.js'; // Galactic War fork
 
 // A squadron starts or stops an ability on every fighter in the same step; the activation sound is one per command, not one
 // per fighter. Events whose Max_Instances allows it (mod GUI events such as GUI_Toggle_S_Foils_On) otherwise stacked a copy per
@@ -47,6 +50,7 @@ const LABELS = {
   SUPER_LASER: 'Superlaser',
   DEVOUR: 'Devour', // Galactic War fork
   MASS_SHADOW: 'Mass Shadow', // Galactic War fork
+  SIEGE_SALVO: 'Siege Salvo', // Galactic War fork
   DEPLOY_SQUAD: 'Deploy squadron'
 };
 
@@ -64,7 +68,8 @@ const TARGET = {
   LUCKY_SHOT: 'unit',
   SUPER_LASER: 'unit',
   DEVOUR: 'unit', // Galactic War fork
-  MASS_SHADOW: 'point' // Galactic War fork
+  MASS_SHADOW: 'point', // Galactic War fork
+  SIEGE_SALVO: 'point' // Galactic War fork
 };
 const SELF = new Set([
   'CLUSTER_BOMB',
@@ -80,7 +85,8 @@ const SELF = new Set([
   'SENSOR_JAMMING',
   'STEALTH',
   'FULL_SALVO',
-  'DEPLOY_SQUAD'
+  'DEPLOY_SQUAD',
+  'MISSILE_CLUSTER'
 ]);
 const TOGGLE = new Set(['HUNT', 'SPOILER_LOCK', 'INTERDICT', 'LURE', 'MISSILE_SHIELD', 'SWAP_WEAPONS']);
 
@@ -202,8 +208,10 @@ export function parseAbilities(type) {
       }
       const target = TARGET[kind] || 'none',
         blast = blastOf(ab, kind, target);
+      const shieldFill = ab.num('Shield_Fill', 0),
+        shieldRefill = ab.num('Shield_Refill_Per_Second', 0);
       // Galactic War fork: ROCKET_ATTACK has no modifiers; the guns that fire only in that mode wait for it (decision 193)
-      if (!mods.size && target === 'none' && !SELF.has(kind) && !blast && kind !== 'ROCKET_ATTACK') continue;
+      if (!mods.size && target === 'none' && !SELF.has(kind) && !blast && !shieldFill && !shieldRefill && kind !== 'ROCKET_ATTACK') continue;
       const spec = namedSpec(type, ab.val('GUI_Activated_Ability_Name'));
       const sn = (k, d = 0) => (spec ? spec.num(k, d) : d);
       let duration = ab.num('Expiration_Seconds', 0);
@@ -220,8 +228,8 @@ export function parseAbilities(type) {
       else if (kind === 'LUCKY_SHOT' || kind === 'DEPLOY_SQUAD') duration = 0;
       else if (kind === 'SUPER_LASER') duration = sn('Fire_Frame', 60) / 30 + (duration || 2);
       const shot = kind === 'LUCKY_SHOT' ? db.type(ab.val('Projectile_Types_Override')) : null;
-      const ours = kind === DEVOUR.kind ? DEVOUR : kind === MASS_SHADOW.kind ? MASS_SHADOW : null; // Galactic War fork
-      const { label, description } = ours ? { label: LABELS[kind], description: ours.about } // Galactic War fork
+      const ours = WAR_SHOTS.get(kind); // Galactic War fork
+      const { label, description, ownName } = ours ? { label: LABELS[kind], description: ours.about, ownName: '' } // Galactic War fork
         : abilityText(ab, kind, LABELS[kind] || kind.toLowerCase().replace(/_/g, ' '));
       out.push({
         kind,
@@ -263,7 +271,11 @@ export function parseAbilities(type) {
               ? specList(spec, 'Owner_Particle_Bone_Name')
               : specList(ab, 'Owner_Attachment_Bone'),
         label,
-        description
+        description,
+        ownName,
+        // of a mod: the share of the shields it brings back at once, and in each second it lasts
+        shieldFill,
+        shieldRefill
       });
     }
   }
@@ -310,6 +322,13 @@ export function autoSpecials(type) {
   return out;
 }
 
+// The abilities of a type of squadron and its craft, one of each kind. heroes: what a mode gives them (pilotabilities.js)
+export function abilitiesOfSquadron(type, craft, heroes = null) {
+  const all = [type, craft].flatMap(each => parseAbilities(each)),
+    own = all.filter((ability, index) => all.findIndex(other => other.kind === ability.kind) === index);
+  return heroes ? heroes.definitionsFor(type, own) : own;
+}
+
 export function attachAbilities(unit, defs, passive = []) {
   const p = unit.player,
     auto = !!(p && (p.human ? (p.autofire ?? (unit.world && unit.world.autofire)) : p.id >= 0));
@@ -336,6 +355,7 @@ export function refreshMods(u) {
   m.energyRegen = 1;
   m.energyInterval = 1;
   m.speed = 1;
+  m.turn = 1;
   m.damageTaken = 1;
   m.damageDealt = 1;
   m.diminish = true;
@@ -350,19 +370,21 @@ export function refreshMods(u) {
     m.energyRegen *= g.get('ENERGY_REGEN_MULTIPLIER') ?? 1;
     m.energyInterval *= g.get('ENERGY_REGEN_INTERVAL_MULTIPLIER') ?? 1;
     m.speed *= g.get('SPEED_MULTIPLIER') ?? 1;
+    m.turn *= g.get('TURN_RATE_MULTIPLIER') ?? 1;
     m.damageTaken *= g.get('TAKE_DAMAGE_MULTIPLIER') ?? 1;
     if (st.def.immobile) m.speed = 0;
     if (st.def.kind === 'BLAST' && st.data && st.data.fired) m.damageDealt *= st.def.spec ? st.def.spec.num('Damage_Multiplier', 5) : 5;
   }
   for (const s of u.statuses) {
     m.speed *= s.speed ?? 1;
+    m.turn *= s.turn ?? 1;
     m.damageTaken *= s.damageTaken ?? 1;
     m.damageDealt *= s.damageDealt ?? 1;
     m.weaponDelay *= s.weaponDelay ?? 1;
     m.shieldRegen *= s.shieldRegen ?? 1;
   }
+  u.cloaked = u.abilities.some(st => st.active && (st.def.kind === 'STEALTH' || st.def.skill?.Hides));
   if (u.warHpSpeed !== undefined) m.speed *= u.warHpSpeed; // Galactic War fork: engines and hull (war/hardpoints.js)
-  u.cloaked = u.abilities.some(st => st.active && st.def.kind === 'STEALTH');
 }
 
 export function addStatus(world, u, s) {
@@ -398,7 +420,7 @@ function validTarget(def, target) {
     .toUpperCase()
     .split(/[\s,]+/)
     .filter(Boolean);
-  const name = target.type.name.toUpperCase();
+  const name = baseOf(target.type).name.toUpperCase();
   if (excluded.includes(name)) return false;
   if (!cats.length || cats.includes('ALL') || types.includes(name)) return true;
   const tc = target.type.categories();
@@ -411,6 +433,7 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
   const st0 = lead.abilities.find(s => s.def.kind === kind);
   if (!st0) return 'No such ability';
   const def = st0.def;
+  if (on && world.pilotAbilities?.isOff(def)) return 'Not available';
   if (on && abilityLocked(world.campaign, def, world.marketOf(lead))) return 'Must be bought on the Black Market';
   if (on && world.powerOverrides && [e.type, lead.type].some(t => powerSwitchedOff(world, lead.player?.factionName, t, def))) return 'Not available';
   if (on) {
@@ -423,6 +446,8 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
       return 'The gravity well is destroyed';
     if (kind === 'TRACTOR_BEAM' && !tractorReady(lead)) return 'The tractor beam is destroyed';
     if (st0.cooldown > 0) return `Recharging (${Math.ceil(st0.cooldown)}s)`;
+    const why = def.skill && world.pilotAbilities.refusal(lead, st0, target);
+    if (why) return why;
     if (def.target === 'unit') {
       let t = target && target.isSquad ? target.fighters[0] : target;
       if (!t || t.dead || t.x === undefined || !t.type) return 'Select an enemy target';
@@ -440,7 +465,7 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
       if (!target || target.x === undefined) return 'Select a location';
       const range = kind === 'BARRAGE' ? lead.maxRange * 1.15 : def.range;
       if (range && kind !== 'FOW_REVEAL_PING' && Math.hypot(target.x - e.x, target.y - e.y) > range) return 'Out of range';
-      const why = kind === MASS_SHADOW.kind && shadowBlocked(lead, target); // Galactic War fork
+      const why = kind === MASS_SHADOW.kind ? shadowBlocked(lead, target) : kind === SIEGE_SALVO.kind && siegeBlocked(lead, target); // Galactic War fork
       if (why) return why;
       target = { x: target.x, y: target.y };
     }
@@ -448,7 +473,7 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
   let any = false;
   for (const u of members(e)) {
     const st = u.abilities.find(s => s.def.kind === kind);
-    if (on && st && st.active && (kind === 'SUPER_LASER' || kind === DEVOUR.kind || kind === MASS_SHADOW.kind)) continue; // Galactic War fork: nor our own
+    if (on && st && st.active && (kind === 'SUPER_LASER' || WAR_SHOTS.has(kind))) continue; // Galactic War fork: nor our own
     if (on && st && st.active && !def.toggle && def.duration > 0 && def.target !== 'none' && target) {
       retarget(u, st, target);
       any = true;
@@ -458,7 +483,10 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
     if (on) {
       if (st.cooldown > 0) continue;
       start(world, u, st, target);
-    } else if (st.active) stop(world, u, st);
+    } else if (st.active) {
+      if (kind === SIEGE_SALVO.kind) continue; // Galactic War fork: once begun, nothing calls it off (decision 311)
+      stop(world, u, st);
+    }
     any = true;
   }
   return any ? null : 'Not ready';
@@ -487,6 +515,10 @@ function retarget(u, st, target) {
   if ((kind === 'ENERGY_WEAPON' || kind === 'LEECH_SHIELDS') && !u.squad) u.target = target;
 }
 
+function fillShields(u, share) {
+  if (u.shield < u.maxShield) u.shield = Math.min(u.maxShield, u.shield + share * u.maxShield);
+}
+
 function start(world, u, st, target) {
   const def = st.def,
     kind = def.kind;
@@ -508,7 +540,18 @@ function start(world, u, st, target) {
   // Galactic War fork: a timed volley finds its own guns loaded (they only recharge while the mode is on)
   if (kind === 'ROCKET_ATTACK' && !def.toggle)
     for (const hp of u.hardpoints || []) if (hp.isWeapon && !(hp.modes & 1)) hp.cooldown = hp.pulsesLeft = 0;
+  if (def.shieldFill) fillShields(u, def.shieldFill);
+  // one of a mode's own does what its file says (pilotabilities.js)
+  if (def.skill) {
+    refreshMods(u);
+    world.pilotAbilities.start(u, st, target);
+    sound(world, u, def.sfxOn);
+    return;
+  }
   switch (kind) {
+    case 'MISSILE_CLUSTER':
+      fireMissileCluster(world, u, def.node);
+      break;
     case 'CLUSTER_BOMB': {
       const bomb = db.type(def.spec?.val('Bomb_Type') || 'Proj_Cluster_Bomb');
       if (!bomb) break;
@@ -658,6 +701,7 @@ function stop(world, u, st) {
     t.statuses = t.statuses.filter(s => !(s.kind === 'TRACTOR' && s.source === u));
     refreshMods(t);
   }
+  if (def.skill) world.pilotAbilities.stop(u, st);
   st.data = null;
   refreshMods(u);
   if (def.kind === 'SPOILER_LOCK') u.playAnim('UNDEPLOY', { reverses: 'DEPLOY' });
@@ -679,7 +723,7 @@ export function tickAbilities(world, u, dt) {
         continue;
       }
       if (s.shieldDps && u.shield > 0) u.shield = Math.max(0, u.shield - s.shieldDps * dt);
-      if (s.dps) world.damage(u, s.dps * dt, { damageType: 'Damage_Default', attacker: s.owner || null, shields: false, quiet: true });
+      if (s.dps) world.damage(u, s.dps * dt, { damageType: s.damageType || 'Damage_Default', attacker: s.owner || null, shields: false, quiet: true });
       if (u.dead) return;
       if (s.sparks && simRandom() < dt * 6)
         world.fx.hit(u.x + rand(-1, 1) * u.hitRadius * 0.6, u.y + rand(-1, 1) * u.hitRadius * 0.6, u.z + u.height * 0.3, 8);
@@ -711,7 +755,10 @@ export function tickAbilities(world, u, dt) {
       d = st.data || (st.data = {});
     d.t = (d.t || 0) + dt;
     const tgt = d.target && d.target.type ? d.target : null;
-    switch (def.kind) {
+    if (def.shieldRefill) fillShields(u, def.shieldRefill * dt);
+    if (def.skill) world.pilotAbilities.tick(u, st);
+    if (!st.active) continue;
+    switch (def.skill ? '' : def.kind) {
       case 'BARRAGE': {
         const proj = db.type(def.node.val('Projectile_Types_Override'));
         const radius = def.node.num('Targeting_Fire_Inaccuracy_Fixed_Radius_Override', 320);
@@ -720,7 +767,7 @@ export function tickAbilities(world, u, dt) {
         while (st.acc >= 1 && guns.length) {
           st.acc -= 1;
           const h = guns[(simRandom() * guns.length) | 0],
-            p = h.worldPos({});
+            p = h.gunPos({}); // Galactic War fork
           const a = simRandom() * TAU,
             r = Math.sqrt(simRandom()) * radius;
           world.launchPoint(proj || h.proj, u, p.x, p.y, p.z, d.target.x + Math.cos(a) * r, d.target.y + Math.sin(a) * r, 0, {});
@@ -793,6 +840,13 @@ export function tickAbilities(world, u, dt) {
           continue;
         }
         break;
+      // Galactic War fork: the bow cannons of the Underworld's super star destroyer (war/siegesalvo.js, decision 311)
+      case SIEGE_SALVO.kind:
+        if (siegeStep(world, u, st, dt)) {
+          ended(world, u, st);
+          continue;
+        }
+        break;
       case 'LEECH_SHIELDS': {
         if (!tgt || tgt.dead || !inRange(u, tgt, def.range * 1.1)) {
           ended(world, u, st);
@@ -841,6 +895,7 @@ export function tickAbilities(world, u, dt) {
             if ((p.x - unitX) ** 2 + (p.y - unitY) ** 2 + ((p.z || 0) - unitZ) ** 2 > reach) continue;
           }
           if (!p.owner || p.owner.team === team) continue;
+          if (world.controlRules?.values.Shoot_Down_Missiles === 0 && p.from?.isFighter && p.target && !p.target.isFighter) continue;
           if (kinds.length ? !(p.def && kinds.includes((p.def.upperCategory ??= p.def.str('Projectile_Category').trim().toUpperCase()))) : !p.missile)
             continue;
           if ((p.flown || 0) <= gone) continue;
@@ -878,7 +933,7 @@ export function tickAbilities(world, u, dt) {
         break;
     }
     if (!st.active) continue;
-    if (def.duration > 0 && !def.passive && def.kind !== 'SUPER_LASER' && def.kind !== DEVOUR.kind && def.kind !== MASS_SHADOW.kind && (st.timer -= dt) <= 0) {
+    if (def.duration > 0 && !def.passive && def.kind !== 'SUPER_LASER' && !WAR_SHOTS.has(def.kind) && (st.timer -= dt) <= 0) {
       if (def.kind === 'SELF_DESTRUCT') {
         const proj = db.type(def.node.val('Spawned_Object_Type'));
         const { x, y, z } = u;
@@ -1044,6 +1099,8 @@ function blastUseful(world, lead, proj) {
 export function aiUseAbilities(world, e, onlyAuto = false) {
   const lead = posOf(e);
   if (!lead || !lead.abilities || !lead.abilities.length) return;
+  // (a script keeps some craft from it: Control.Set_Pilot)
+  if (world.controlRules?.flyers?.get(lead.squad || lead)?.keeps) return;
   // Area abilities go off around their owner and need no attack target.
   for (const st of lead.abilities) {
     const def = st.def;

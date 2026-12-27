@@ -141,7 +141,8 @@ export function autoCombatant(type, owner, { record = null, station = false, tra
     transport,
     hero: namedHero(type),
     parts,
-    power: strategicPower(resolved),
+    // a ship that is still damaged counts for less (shiprecords.js)
+    power: record?.kept?.hull !== undefined ? f(strategicPower(resolved) * record.kept.hull) : strategicPower(resolved),
     tech // Galactic War fork: a station beaten down a level keeps its squadrons (war/multiside.js)
   };
 }

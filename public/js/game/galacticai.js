@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { baseOf } from './madetypes.js';
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { aiPlayerType, aiPlayerTypes, difficultyAdjustment, readBrain, Reason, loadHintSets } from './landbrain.js';
@@ -11,7 +12,7 @@ import { GalacticForces, strategicPower } from './galacticforces.js';
 import { GalacticFreeStore } from './galacticfreestore.js';
 import { groundLevel, aiProductionBlock, strategicPrerequisite } from './galacticproduction.js';
 import { planetIncome, playerIncome, fiscalCycleSeconds, orbitFleets } from './galacticeconomy.js';
-import { relation } from './galacticrelation.js';
+import { relation, allied } from './galacticrelation.js';
 import { blackMarketItems } from './blackmarket.js';
 import { antiStealth } from './galacticdetect.js';
 import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots, planetRevealed } from './planetstats.js';
@@ -229,13 +230,7 @@ export function galacticTargetMatches(game, player, planet, bits) {
   if (key(planet.owner) === key(player.faction)) return !!(bits & 1);
   const faction = db.faction(planet.owner);
   if (faction?.bool('Is_Neutral')) return !!(bits & 4);
-  if (
-    db
-      .faction(player.faction)
-      ?.list('Allies')
-      .some(n => key(n) === key(planet.owner))
-  )
-    return false;
+  if (allied(player.faction, planet.owner)) return false;
   return !!(bits & 2);
 }
 
@@ -682,7 +677,7 @@ export class GalacticMind extends Reason {
             }
       let mask = 0;
       for (const t of units) {
-        const i = types.indexOf(key(t.name));
+        const i = types.indexOf(key(baseOf(t).name));
         if (i >= 0) mask |= 1 << i;
         const cats = t.categories();
         entries.forEach((e, j) => {

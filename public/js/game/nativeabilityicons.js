@@ -57,6 +57,7 @@ const icons = {
   SUPER_LASER: 'fire_energy_weapon',
   DEVOUR: 'drain_life', // Galactic War fork: Darth Nihilus (war/devour.js)
   MASS_SHADOW: 'weaken_enemy', // Galactic War fork (war/shadowwell.js)
+  SIEGE_SALVO: 'barrage_area', // Galactic War fork (war/siegesalvo.js)
   LASER_DEFENSE: 'laser_defense',
   FORCE_CONFUSE: 'force_confuse',
   LEECH_SHIELDS: 'leech_shields',

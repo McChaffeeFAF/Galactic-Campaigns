@@ -118,6 +118,7 @@ export function openPazaak(commander, onChange = () => {}) {
 
   function begin(amount) {
     if (!stake(s, amount, now())) return draw();
+    commander.staked?.(amount); // a hosted war's host keeps the credits (seatlink.js)
     bet = amount;
     m = newMatch();
     word = say(LINES.start);
@@ -129,6 +130,7 @@ export function openPazaak(commander, onChange = () => {}) {
     clearTimeout(timer);
     sure = false;
     if (m.winner !== null) {
+      if (m.winner === 0) commander.paid?.();
       word =
         m.winner === 0
           ? `You win ${credits(payOut(s, bet, now()))}. “${say(LINES.won)}”`
@@ -218,6 +220,14 @@ export function openPazaak(commander, onChange = () => {}) {
       row.append(button(`All in (${credits(most)})`, () => begin(maxStake(s, now())), most < 1));
     }
     box.append(row);
+    if (!playing())
+      box.append(
+        el(
+          'p',
+          'gw-pz-note',
+          `This is gambling. The house keeps ${TABLE.cut * 100}% of what you win: over an evening it comes out ahead, not you.`
+        )
+      );
     const all = [...box.querySelectorAll('button:not(:disabled)')];
     (
       all.find(b => b.textContent === had) ||

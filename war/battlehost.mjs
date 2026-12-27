@@ -19,6 +19,9 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BattleSession, startRelay } from './battlerelay.mjs';
+import { Seating } from './battleseating.mjs';
+import { warNearestArrival } from '../public/js/game/war/arrivals.js';
+import { warCodec } from '../public/js/game/war/battlepatch.js';
 
 const TICK = 1 / 30;
 // the AI's goal work per step, as on the page (main.js AI_STEP_MS)
@@ -81,16 +84,35 @@ export async function stageWarBattle({ game, db, planet, me, foe, mine, allies =
  * { port, room, world, game, net, session, stats(), step(n), stop() }. `realtime: false` leaves the stepping to the
  * caller (step(n)), for tests. `onResult` gets the battle's outcome for the galaxy (GalacticGame.applyResult) once it is
  * decided. A set-up with no human seat is fought by the battle AIs alone, and nobody can join it.
+ *
+ * A hosted war's battle (its set-up has warControls, battleseats.js) gets its players from the war: `session` is then the war's
+ * (battlewire.mjs), there is no port, and the host's `seating` (battleseating.mjs) moves them in and out. `onLeft` hears of each
+ * commander's fleet that is out of the battle, `onGoing` of whose are on their way out,
+ * `onFallen` of the ships lost so far.
  */
 export async function hostBattle(
   plainSetup,
-  { room = 'galacticwar1', port = 8390, seed = 1, log = console.log, realtime = true, onResult = null } = {}
+  {
+    room = 'galacticwar1',
+    port = 8390,
+    seed = 1,
+    log = console.log,
+    realtime = true,
+    onResult = null,
+    onLeft = null,
+    onGoing = null,
+    onFallen = null,
+    onHeld = null,
+    session: given = null
+  } = {}
 ) {
   const THREE = await import('../public/vendor/three/build/three.module.js');
   const { db } = await import('../public/js/gamedata.js');
   const S = await import('../public/js/game/sim.js');
   const { loadMap } = await import('../public/js/ted.js');
-  const { preloadModels } = await import('../public/js/model.js');
+  const { preloadModels, modelSettled } = await import('../public/js/model.js');
+  // (nothing is drawn here: no more of a model is kept than its shape)
+  (await import('../public/js/alo.js')).keepPositionsOnly();
   const { seedSim } = await import('../public/js/game/simrandom.js');
   const { setTacticalRules } = await import('../public/js/game/tacticalrules.js');
   const { TacticalMarker } = await import('../public/js/game/tacticalobjects.js');
@@ -102,19 +124,28 @@ export async function hostBattle(
   const { applyBattlePopulation } = await import('../public/js/game/cheats.js');
   const { spaceRetreat, campaignVictoryStep } = await import('../public/js/game/spacecampaign.js');
   const { ConquestFleet, SpaceDirector } = await import('../public/js/game/spacefleet.js');
-  const { SpaceShooter } = await import('../public/js/game/spaceshooter.js');
-  const { SeatBoard } = await import('../public/js/game/spacegunner.js');
+  const { standInShooter } = await import('./standin.mjs');
+  const { withChoices, withControlRules, modesWith } = await import('../public/js/game/gamemodes.js');
+  const { ForceRules } = await import('../public/js/game/forcerules.js');
+  const { ControlScreens } = await import('../public/js/game/controlscreens.js');
+  const { ControlRules } = await import('../public/js/game/controlrules.js');
+  const { ScriptHost } = await import('../public/js/game/scripts.js');
   const { SkirmishAI } = await import('../public/js/game/ai.js');
   const { SpaceGoals } = await import('../public/js/game/spacegoals.js');
   const { execute } = await import('../public/js/game/commands.js');
+  const { SpaceOverlord } = await import('../public/js/game/spaceoverlord.js');
   const { warBattleMap } = await import('../public/js/game/war/battlemap.js');
   const { warBattleAI } = await import('../public/js/game/war/battleai.js');
-  const { warOwnCraft } = await import('../public/js/game/war/battlefront.js');
+  const { warOwnCraft, warControlRules } = await import('../public/js/game/war/battlefront.js');
+  const { warShipRules } = await import('../public/js/game/war/repairs.js');
+  const { reinforcementArrived } = await import('../public/js/game/shiprecords.js');
   const { warHardpointsFor } = await import('../public/js/game/war/hardpoints.js');
   const { warCraftSpeedFor } = await import('../public/js/game/war/craftspeed.js');
 
   // the set-up the pages get stays plain JSON; the host's copy gets type records for placement (as main.js does)
   const plain = JSON.parse(JSON.stringify({ ...plainSetup, spaceShooter: true, seed: plainSetup.seed ?? seed }));
+  // the mode whose rules hold (upstream's Battlefront), as main.js adds it; the pages get it with the set-up
+  plain.modes = await withChoices(await withControlRules(plain));
   const cb = JSON.parse(JSON.stringify(plain.campaign));
   for (const k of ['attacker', 'defender']) cb[k].units = cb[k].units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
   for (const s of cb.warSides || []) s.units = s.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
@@ -129,20 +160,51 @@ export async function hostBattle(
     for (const u of [...cb.attacker.units, ...cb.defender.units, ...(cb.warSides || []).flatMap(s => s.units)])
       S.modelsForType(u.type, null, names, seen);
     for (const o of map.objects) if (o.type) S.modelsForType(o.type, null, names, seen);
-    await preloadModels([...names].filter(Boolean));
+    // (a few at a time: the files are large)
+    const list = [...names].filter(Boolean);
+    while (list.length) await preloadModels(list.splice(0, 8));
   }
   await loadPrioritySets().catch(e => log('targeting priorities not loaded: ' + e.message));
   S.resetEntityIds();
   seedSim(plain.seed >>> 0);
-  const w = new S.World({ scene: new THREE.Scene(), fx: nothing, audio: nothing, map });
+  // decision 369: ships come as damaged as they are, and leave so
+  const battleRules = warShipRules(null),
+    w = new S.World({ scene: new THREE.Scene(), fx: nothing, audio: nothing, map, battleRules });
   w.warHardpoints = warHardpointsFor(setup); // as main.js: decisions 33 and 161
   w.warCraft = warCraftSpeedFor(setup, S.sizeClass); // decision 170
+  // before the host role starts: SpaceNet copies the rules and screens when it hooks the world
+  w.forceRules = await ForceRules.of(setup);
+  w.controlScreens = new ControlScreens();
+  w.controlRules = warControlRules(new ControlRules(), setup);
   w.modelOpts = { headless: true };
   w.artReady = () => true;
-  w.lateArt = () => {};
+  // a ship type that wasn't there at the start (a late fleet's) takes its model, with its hardpoints, once that is loaded
+  const art = async type => {
+    const want = [...S.modelsForType(type, null, new Set(), new Set())].filter(n => n && !modelSettled(n));
+    if (want.length) await preloadModels(want);
+  };
+  w.lateArt = unit => {
+    art(unit.type)
+      .then(() => unit.takeLateModel())
+      .catch(e => log('a late model failed: ' + e.message));
+  };
   w.bring = () => {};
   w.craftScale = Math.max(1, Math.min(4, +(plain.craftScale ?? 1) || 1));
   w.fog = false;
+  // the mode's own ship sizes and pilot abilities, as main.js: both change the fight, so host and pages must agree
+  for (const [part, load] of [
+    ['trueSizes', async mode => (w.trueSizes = await (await import('../public/js/game/truesizes.js')).loadTrueSizes(mode, w))],
+    [
+      'pilotAbilities',
+      async () => {
+        const file = await (await import('../public/js/game/abilityfile.js')).loadPilotAbilities(setup);
+        if (file) w.pilotAbilities = new (await import('../public/js/game/pilotabilities.js')).PilotAbilities(w, file);
+      }
+    ]
+  ]) {
+    const [mode] = await modesWith(part, setup);
+    if (mode) await load(mode);
+  }
   w.campaign = true;
   w.skirmish = false;
   w.tacticalRules = setTacticalRules({ campaign: true, skirmish: !!cb.skirmishRules, corrupted: (cb.corruption ?? -1) !== -1 });
@@ -164,14 +226,12 @@ export async function hostBattle(
     else if (p.human && p.warAIType) pl.aiPlayerType = p.warAIType;
   });
   if (cb.tech) for (const p of w.players) if (p.id >= 0 && cb.tech[p.factionName] !== undefined) p.campaignTech = cb.tech[p.factionName];
-  await Promise.all(
-    w.players
-      .filter(p => !p.team.mapSide)
-      .map(async p => (p.adjust = await difficultyAdjustment(p.factionName, p.difficulty || 'medium').catch(() => null)))
-  );
+  const adjust = async p => (p.adjust = await difficultyAdjustment(p.factionName, p.difficulty || 'medium').catch(() => null));
+  await Promise.all(w.players.filter(p => !p.team.mapSide).map(adjust));
   applyBattlePopulation(w, plain.popFree, faction => w.players.filter(p => p.factionName?.toUpperCase() === faction));
   const wc = cb.warControl,
-    seated = wc ? w.players[wc.seats.commander] : w.players.find(p => p.human),
+    // (in a hosted war everyone has a seat of their own, and this is only whose side the host itself looks from)
+    seated = cb.warControls ? null : wc ? w.players[wc.seats.commander] : w.players.find(p => p.human),
     human = seated || w.players.find(p => p.id >= 0);
   w.viewer = human;
   // the map's markers and spawn points (main.js placeMap, its campaign part; map-placed units and fields are not
@@ -189,14 +249,14 @@ export async function hostBattle(
   // the rest of main.js's campaign set-up, but for planet weapons and the treasury (NETWORK.md, known limits)
   giveEntryMarkersToAttacker(w, cb);
   w.overrunSides = [teams[cb.attacker.team], teams[cb.defender.team]];
-  for (const p of w.players)
-    if (p.id >= 0)
-      giveFreeUpgrades(
-        cb.upgrades?.[p.factionName]?.space,
-        p.factionName,
-        t => p.upgrades.has(t.name.toUpperCase()),
-        t => w.applyUpgrade(p, t)
-      );
+  const upgrades = p =>
+    giveFreeUpgrades(
+      cb.upgrades?.[p.factionName]?.space,
+      p.factionName,
+      t => p.upgrades.has(t.name.toUpperCase()),
+      t => w.applyUpgrade(p, t)
+    );
+  for (const p of w.players) if (p.id >= 0) upgrades(p);
   if (cb.abilityOverrides && Object.keys(cb.abilityOverrides).length) w.powerOverrides = JSON.parse(JSON.stringify(cb.abilityOverrides));
   if (cb.reinforcementsOff?.length) w.reinforcementsOff = new Set(cb.reinforcementsOff.map(f => String(f).toUpperCase()));
   book.called = new Map();
@@ -205,6 +265,7 @@ export async function hostBattle(
     const id = e.player.team.id;
     if (!book.called.has(id)) book.called.set(id, []);
     book.called.get(id).push(e.entity);
+    reinforcementArrived(w, book, e.entity, id);
   };
 
   // ---- the game the host role reads: what hookHost, hostStep and hostMessage touch ----
@@ -220,6 +281,9 @@ export async function hostBattle(
     tacticalVictory: new TacticalVictory(),
     ui: { select() {} },
     message() {},
+    modeVictory() {},
+    showModeLine() {},
+    runModeInput() {},
     command: cmd => execute(w, human, cmd),
     autoResolveNow: () => false,
     gameOver(winner) {
@@ -230,23 +294,7 @@ export async function hostBattle(
   };
   game.retreat = spaceRetreat({ world: w, setup, human, audio: nothing, tacticalVictory: game.tacticalVictory }, cb);
   // the host's shooter: no cockpit, no screen; only its director, gunner seats and rules (spaceshooter.js)
-  const shooter = Object.assign(Object.create(SpaceShooter.prototype), {
-    world: w,
-    game,
-    r: null,
-    net: null,
-    state: 'deploy',
-    me: null,
-    ent: null,
-    seatPicks: new Map(),
-    seats: new SeatBoard(w),
-    typeCount: new Map(),
-    fleet: new Map(),
-    say() {},
-    tone() {},
-    voice() {},
-    sound() {},
-    announce() {},
+  const shooter = standInShooter(w, game, {
     // retreat and auto resolve from a joiner are refused in phase 1 (decision 158 is phase 2)
     resolveFor: () => false
   });
@@ -255,30 +303,65 @@ export async function hostBattle(
   game.spaceShooter = shooter;
 
   // ---- the battle AIs: every computer player, and in Battlefront the commander's player for its unflown ships ----
-  const ais = w.players.filter(p => p.id >= 0 && !p.team.mapSide).map(p => new SkirmishAI(w, p, p.difficulty || 'medium'));
+  // (a free seat gets its AI when somebody takes it: battleseating.mjs)
+  const free = new Set((cb.warControls || []).flatMap(c => c.spare)),
+    ais = w.players.filter(p => p.id >= 0 && !p.team.mapSide && !free.has(p.id)).map(p => new SkirmishAI(w, p, p.difficulty || 'medium'));
   w.goals = new SpaceGoals(w, () => ais);
   warBattleAI(w, setup);
   await Promise.all(ais.map(a => a.brainReady));
   await w.paths?.deterministic?.();
 
+  // ---- the mode's script: the points and waits of the players, and the targets of the flights and ships the war battle
+  // AI has not taken over (Battlefront_Fleet.lua). Only the mode runs; unit, story and plan scripts stay off here.
+  const scripts = (game.scripts = await ScriptHost.create(game));
+  if (!scripts?.modes)
+    throw new Error('the Battlefront mode did not start (public/mods must be readable): ' + [...(scripts?.errors || [])].join('; '));
+
   // ---- the host role ----
-  const session = new BattleSession();
+  const session = given || new BattleSession();
   // a drop-in player says hello first (hotjoin.js connectDropIn): let them in, seated as the commander's player
-  session.on('message', (from, m) => {
-    if (!seated || m?.k !== 'hello' || session.admitted.has(from)) return;
-    session.admit(from);
-    const cfg = setup.players[human.id];
-    if (!cfg.peers?.includes(from)) cfg.peers = [...(cfg.peers || []), from];
-    log(`player ${from} (${String(m.name || '').slice(0, 24)}) joined as the commander`);
-  });
-  session.on('leave', id => {
-    const cfg = setup.players[human.id];
-    if (cfg.peers) cfg.peers = cfg.peers.filter(p => p !== id);
-    log(`player ${id} left`);
-  });
-  const net = new WarSpaceNet(game, { role: 'host', session, name: 'Battle server' }, { plain, warOwnCraft });
+  if (!given)
+    session.on('message', (from, m) => {
+      if (!seated || m?.k !== 'hello' || session.admitted.has(from)) return;
+      session.admit(from);
+      const cfg = setup.players[human.id];
+      if (!cfg.peers?.includes(from)) cfg.peers = [...(cfg.peers || []), from];
+      log(`player ${from} (${String(m.name || '').slice(0, 24)}) joined as the commander`);
+    });
+  if (!given)
+    session.on('leave', id => {
+      const cfg = setup.players[human.id];
+      if (cfg.peers) cfg.peers = cfg.peers.filter(p => p !== id);
+      log(`player ${id} left`);
+    });
+  // the tactical view's hold on the ships it orders, against the fleet director and the side's AI; without its page (off)
+  const overlord = new SpaceOverlord(shooter, false);
+  const net = new WarSpaceNet(game, { role: 'host', session, name: 'Battle server' }, { plain, warOwnCraft, execute, overlord });
   shooter.net = net;
   await net.start();
+  const seating = cb.warControls
+    ? new Seating({
+        world: w,
+        game,
+        session,
+        net,
+        ai: w.warBattleAI,
+        db,
+        brain: p => {
+          if (!ais.some(a => a.player === p)) ais.push(new SkirmishAI(w, p, p.difficulty || 'medium'));
+        },
+        adjust,
+        upgrades,
+        art: type => art(type).catch(() => {}),
+        left: out => onLeft?.(out),
+        going: ids => onGoing?.(ids),
+        fallen: nids => onFallen?.(nids),
+        held: out => onHeld?.(out),
+        log
+      })
+    : null;
+  net.seating = seating;
+  net.battle.stream.codec = warCodec; // decision 321: small updates
 
   // ---- the loop ----
   const stepMs = [];
@@ -303,10 +386,13 @@ export async function hostBattle(
         const out = campaignVictoryStep(game);
         if (out) {
           game.gameOver(w.winner);
-          onResult?.(JSON.parse(JSON.stringify({ ...out, mode: 'space' })));
+          onResult?.(JSON.parse(JSON.stringify({ ...out, ...seating?.result(w.winner), mode: 'space' })));
         }
+        seating?.step();
         game.retreat?.step?.(TICK);
+        overlord.tickHeld();
         if (!game.over) shooter.director.step(TICK);
+        scripts.modes.update();
       }
       net.hostStep();
       steps++;
@@ -322,6 +408,7 @@ export async function hostBattle(
       time: +w.time.toFixed(1),
       steps,
       over: game.over,
+      scriptErrors: [...scripts.errors].map(e => String(e).slice(0, 300)),
       units: w.units.filter(u => !u.dead).length,
       shots: w.projectiles.length,
       stepMs: {
@@ -335,6 +422,7 @@ export async function hostBattle(
     };
   }
   let timer = null,
+    pace = 1, // battle seconds in a second (decision 387)
     stopped = false,
     relay = null;
   async function stop() {
@@ -345,41 +433,65 @@ export async function hostBattle(
     net.dispose();
     await relay?.close();
   }
-  relay = await startRelay({ session, room, port, stats, shutdown: () => stop().then(() => realtime && process.exit(0)) });
+  if (!given) relay = await startRelay({ session, room, port, stats, shutdown: () => stop().then(() => realtime && process.exit(0)) });
   // real time drives battle time; a slow moment catches up at most 4 steps at once (as main.js frame)
   if (realtime) {
     let last = performance.now(),
+      failed = NaN,
       owed = 0;
     const loop = () => {
       if (stopped) return;
       const now = performance.now();
-      owed = Math.min(owed + (now - last) / 1000, 4 * TICK);
+      owed = Math.min(owed + ((now - last) / 1000) * pace, 4 * TICK * pace);
       last = now;
       while (owed >= TICK) {
         // a failing step is logged and the battle goes on: one bad step must not take every player's battle down
         try {
           step(1);
         } catch (e) {
-          log('step failed: ' + (e?.stack || e));
+          // (a battle that fails at every step stands still, and says so once a minute)
+          if (!(now - failed < 60000))
+            console.error(`a step of the battle at ${plain.mapFile} failed at ${w.time.toFixed(0)} s:`, e?.stack || e);
+          if (!(now - failed < 60000)) failed = now;
         }
         owed -= TICK;
       }
-      timer = setTimeout(loop, Math.max(1, (TICK - owed) * 1000));
+      timer = setTimeout(loop, Math.max(1, ((TICK - owed) / pace) * 1000));
     };
     loop();
   }
   log(
-    `battle up at ${plain.mapFile} on port ${relay.port}, room ${room}: ${w.units.filter(u => !u.dead).length} units, commander ${human.factionName} (player ${human.id})`
+    `battle up at ${plain.mapFile} on port ${relay?.port ?? 'none'}, room ${room}: ${w.units.filter(u => !u.dead).length} units, commander ${human.factionName} (player ${human.id})`
   );
-  return { port: relay.port, room, world: w, game, net, session, stats, step, stop };
+  return { port: relay?.port ?? 0, room, world: w, game, net, session, seating, stats, step, stop, setPace: n => (pace = n) };
 }
 
 // SpaceNet's host role with the war's rules: decision 122 on every way a player takes a ship, and the set-up the
 // pages get kept as plain JSON.
 const { SpaceNet } = await import('../public/js/game/spacenet.js');
+// what a joined player may order from the tactical view; each reaches that player's own ships only (commands.js).
+// Retreat and auto resolve are not among them: they are refused in phase 1 (decision 158)
+const OFFICER_ORDERS = new Set(['warSkill', 'warAuto', 'warFleet']);
+const JOINED_ORDERS = new Set([
+  'move',
+  'face',
+  'formmove',
+  'attack',
+  'guard',
+  'stop',
+  'ability',
+  'auto',
+  'autofire',
+  'reinforce',
+  'special'
+]);
+// those of them that move ships: such a ship is held to its order until it is done (spaceoverlord.js)
+const HELD_ORDERS = new Set(['move', 'face', 'formmove', 'attack', 'guard', 'stop']);
 class WarSpaceNet extends SpaceNet {
-  constructor(game, cfg, { plain, warOwnCraft }) {
+  constructor(game, cfg, { plain, warOwnCraft, execute, overlord }) {
     super(game, cfg);
+    this.execute = execute;
+    this.overlord = overlord;
     this.plain = plain;
     this.ownCraft = (e, p) => warOwnCraft({ world: this.world, setup: this.game.setup }, e, p);
   }
@@ -397,7 +509,32 @@ class WarSpaceNet extends SpaceNet {
         return;
       }
     }
+    // a page sends its tactical orders, and upstream's host has no ear for them
+    if (m && m.k === 'ss-cmd') {
+      // (leaving a hosted war's battle, and thinking better of it: decision 158)
+      if (m.cmd?.c === 'retreat' && this.seating && this.seatOf(from)) {
+        const why = this.seating.retreat(from);
+        return why && this.session.send(from, { k: 'ss-why', t: why });
+      }
+      // (and of a commander's own: the officer's abilities and auto command)
+      if (!this.seatOf(from) || !(JOINED_ORDERS.has(m.cmd?.c) || (this.seating && OFFICER_ORDERS.has(m.cmd?.c)))) return;
+      const p = this.playerOf(from),
+        near = m.cmd.c === 'reinforce' ? this.nearest(p, m.cmd) : null,
+        submit = () => this.execute(this.world, p, near ? { ...m.cmd, ...near } : m.cmd),
+        ids = [...(Array.isArray(m.cmd.u) ? m.cmd.u : []), ...(Array.isArray(m.cmd.p) ? m.cmd.p.map(o => o?.[0]) : [])],
+        ships = HELD_ORDERS.has(m.cmd.c) ? [...new Set(ids)].map(id => this.find(+id)).filter(e => e && !e.dead && e.player === p) : [];
+      const r = ships.length ? this.overlord.issue(m.cmd, ships, submit) : submit();
+      if (r?.why) this.session.send(from, { k: 'ss-why', t: r.why });
+      return;
+    }
     return super.hostMessage(from, m);
+  }
+
+  /** A ship called in comes at the free spot nearest to the one pointed at (decision 375). */
+  nearest(p, { type, x, y, h }) {
+    const t = p.reinforcements.find(r => r.name === type);
+    if (!t || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return warNearestArrival(this.world, p, t, x, y, Number.isFinite(h) ? h : undefined);
   }
 
   // the stand-in pilot's G orders read the war's rules from its game (spaceshooter.js fleetOrder, war/battlefront.js)
@@ -409,9 +546,11 @@ class WarSpaceNet extends SpaceNet {
 
   // the pages get the plain set-up (no type records), with this battle's colours and seats
   setupFor() {
+    const seats = this.seating && forPages(this.plain.campaign, this.game.setup.campaign);
     const out = JSON.parse(
       JSON.stringify({
         ...this.plain,
+        ...(seats ? { campaign: seats } : {}),
         players: this.game.setup.players,
         benchmark: 0,
         spaceShooter: true,
@@ -424,6 +563,15 @@ class WarSpaceNet extends SpaceNet {
     });
     return out;
   }
+}
+
+/**
+ * What the page of a hosted war's player gets of the campaign: the seats as they are now, and nothing of the war's own plans (its
+ * stories, its scripts' values, what the Global AI reads, the other commanders' kits). Nobody is told ahead what is to come.
+ */
+function forPages(campaign, now) {
+  const { storyPlots, globalValues, galacticPerceptions, treasury, warCommanders, galaxy, ...rest } = campaign;
+  return { ...rest, storyPlots: [], globalValues: {}, galacticPerceptions: {}, warControls: now.warControls };
 }
 
 // ---- the command line: a battle staged in a headless war galaxy ----

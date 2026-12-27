@@ -1,5 +1,7 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { fetchText } from '../vfs.js';
 import { loadTextureCanvas } from '../dds.js';
+import { lingers, stillFrame } from './war/steadypointer.js'; // Galactic War fork
 
 let defs = null;
 const DEFAULT = { texture: 'DEFAULTPOINTER_00.TGA', x: 0, y: 0, delay: 5 };
@@ -92,6 +94,7 @@ export class Pointers {
   }
   // Sets the pointer at once when it is loaded; the first use of a pointer waits for its frames.
   set(name) {
+    if (lingers(this, name)) return; // Galactic War fork: no flicker while ships pass under it
     if (name === this.name || !this.el?.style) return;
     this.name = name;
     clearInterval(this.timer);
@@ -113,10 +116,11 @@ export class Pointers {
       showFrame(this.el, null);
       return;
     }
-    let i = 0;
-    this.el.style.cursor = p.frames[0];
-    showFrame(this.el, p, 0);
-    if (p.frames.length > 1)
+    const still = stillFrame(this.name, p.frames.length); // Galactic War fork
+    let i = Math.max(0, still);
+    this.el.style.cursor = p.frames[i];
+    showFrame(this.el, p, i);
+    if (p.frames.length > 1 && still < 0)
       this.timer = setInterval(() => {
         i = (i + 1) % p.frames.length;
         this.el.style.cursor = p.frames[i];
@@ -131,6 +135,9 @@ export function tacticalPointer(f) {
   if (f.direct) return f.direct === 'in' ? 'POINTER_ATTACK' : 'POINTER_NORMAL';
   if (f.box) return 'POINTER_DRAG_SELECT_MODE';
   const a = f.armed;
+  // An empty build pad shows the build pointer whatever is selected, also while an attack move or a guard order is
+  // armed, as in the original game. pad is a function, so the pad is looked for only when it decides the pointer.
+  if ((!a || a === 'attackmove' || a === 'guard') && !f.placing && f.pad?.()) return 'POINTER_TACTICAL_BUILD';
   if (a && a.startsWith('ability:'))
     return (
       'POINTER_TARGET_SPECIAL_ABILITY_TO_' +

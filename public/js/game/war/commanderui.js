@@ -4,7 +4,11 @@
 //   - openCommanderPanel: the flagship, modules, rank and perks, skills and avatar. Yard-only actions (swap, modules) open when the fleet is parked over a shipyard of its faction, and show greyed with the reason when not;
 //   - installCommanderButton: the galaxy HUD's button that opens the panel;
 //   - drawCommanderBadge: the commander's portrait beside their fleet on the galaxy map.
+import { db } from '../../gamedata.js';
+import { shapeText } from './repairs.js';
+import { WIN_SHARE, warStandings } from './warend.js';
 import { typeLabel, FLAGSHIPS, DESCRIPTION_MAX } from './commander.js';
+import { tipLine } from './commanderhover.js';
 import {
   MODULES,
   MODULE_KINDS,
@@ -15,7 +19,12 @@ import {
   rankOf,
   skillPoints,
   perksOwed,
-  moduleCost
+  moduleCost,
+  REFITS,
+  REFIT_COSTS,
+  refitGrade,
+  refitCost,
+  refitText
 } from './commanderkit.js';
 import { TREES, MAX_TREES, openTrees } from './skills.js';
 import { officerPowers, useOfficerPower } from './officergalaxy.js';
@@ -23,15 +32,31 @@ import { enemyMoves, chartedWorlds } from './officersight.js';
 import { openSkillTrees } from './skilltreeui.js';
 import { openPazaak } from './pazaakui.js';
 import { ERAS } from './eras.js';
+import { hangingTabs, holoPage } from './holo.js';
+import { giftSection } from './giftui.js';
+import { missionSection } from './missionui.js';
+import { shipPicker } from './shippicker.js';
 import { warStyle } from './warstyle.js';
-import { holdTime } from './ai/goals.js';
-import { AVATAR_LIMITS, commanderFace, commanderFaceImage, setCommanderAvatar, clearCommanderAvatar, onAvatarChange } from './avatar.js';
+import { WAIT } from './scout.js';
+import { holdTime, eraRelief, goalHeld, mayMiss } from './ai/goals.js';
+import { clock } from './wayfinding.js';
+import {
+  AVATAR_LIMITS,
+  commanderFace,
+  commanderFaceImage,
+  setCommanderAvatar,
+  clearCommanderAvatar,
+  onAvatarChange,
+  pickPortrait
+} from './avatar.js';
+import { portraitsFor, stockRef, stockUrl } from './portraits.js';
 import { WAR_TITLE } from './wargalaxy.js';
 
 const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const credits = n => '$' + Math.round(n || 0).toLocaleString('en-US');
 const planetName = p => p?.name.replace(/_GC$/, '').replace(/_/g, ' ') || 'your capital';
 const FACTION_LABELS = { EMPIRE: 'Galactic Empire', REBELALLIANCE: 'Rebel Alliance', CRIMINALUNDERWORLD: 'Zann Consortium' };
+const factionLabel = f => FACTION_LABELS[String(f).toUpperCase()] || f;
 const playerFactionName = (g, k) => (g.players || []).find(p => String(p.faction).toUpperCase() === k)?.faction || null;
 
 const BTN = 'gw-btn gw-row',
@@ -55,33 +80,20 @@ function dialog(label, width = 520) {
   return { root, box, close: () => root.remove() };
 }
 
-function hullButton(t, right, onClick, block = null) {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.className = BTN;
-  b.innerHTML = `<span>${escapeHtml(typeLabel(t))}</span><span class="gw-dim">${right}</span>`;
-  if (block) {
-    b.disabled = true;
-    b.title = block;
-  } else b.onclick = onClick;
-  return b;
-}
-
 /** The flagship list in a box; calls onPick(type). */
-function flagshipList(commander, onPick) {
-  const list = document.createElement('div');
-  list.style.cssText = 'display:flex;flex-direction:column;gap:6px';
-  for (const t of commander.flagshipOptions()) list.append(hullButton(t, `${t.num('Population_Value', 0)} pop`, () => onPick(t)));
-  return list;
-}
+const flagshipList = (commander, onPick) =>
+  shipPicker(
+    commander.flagshipOptions().map(type => ({ type })),
+    onPick
+  );
 
 /** Shows the faction's flagship list; calls onPick(type) once, when the player picks. */
 export function pickFlagship(commander, onPick) {
   if (!commander.flagshipOptions().length) return;
-  const { box, close } = dialog('Choose your flagship');
+  const { box, close } = dialog('Choose your flagship', 640);
   const lost = commander.state.nids.length === 0 && commander.state.paidOnce;
   box.innerHTML = `<div class="gw-h" style="margin-bottom:4px">${lost ? 'Your fleet was lost' : 'Choose your flagship'}</div>
-    <div class="gw-dim" style="margin-bottom:14px">You command one fleet of up to 150 population for ${escapeHtml(commander.faction)}. It starts at ${escapeHtml(
+    <div class="gw-dim" style="margin-bottom:14px">You command one fleet of up to 150 population for the ${escapeHtml(factionLabel(commander.faction))}. It starts at ${escapeHtml(
       planetName(commander.spawnPlanet())
     )}.</div>`;
   const list = flagshipList(commander, t => {
@@ -107,11 +119,18 @@ export function playerFactions(g) {
  */
 export function openStartScreen(commander, onPick) {
   const game = commander.game,
-    { box, close } = dialog('Start your command', 560);
+    { box, close } = dialog('Start your command', 640);
   let step = 1;
+  const host = document.createElement('div');
+  box.append(host);
   const header = n => `<div class="gw-dim gw-face gw-small" style="margin-bottom:6px">${WAR_TITLE} · Step ${n} of 3</div>`;
-  const render = () => {
-    box.replaceChildren();
+  const go = to => {
+    const dir = Math.sign(to - step);
+    step = to;
+    holoPage(host, page, dir);
+    host.querySelector('[data-first] button:not([disabled])')?.focus();
+  };
+  const page = box => {
     if (step === 1) {
       box.innerHTML = `${header(1)}<div class="gw-h" style="margin-bottom:4px">Choose your faction</div>
         <div class="gw-dim" style="margin-bottom:14px">You join the war as one of its sector commanders.</div>`;
@@ -125,10 +144,7 @@ export function openStartScreen(commander, onPick) {
         b.className = BTN + (mine ? ' on' : '');
         b.innerHTML = `<span>${escapeHtml(FACTION_LABELS[k] || k)}</span><span class="gw-dim">${mine ? 'selected' : ''}</span>`;
         b.onclick = () => {
-          if (mine) {
-            step = 2;
-            return render();
-          }
+          if (mine) return go(2);
           // the player takes that side's seat in this galaxy (the engine's switchSides; the Global AI runs every
           // side either way), and the new commander serves it
           const faction = playerFactionName(commander.g, k);
@@ -138,14 +154,14 @@ export function openStartScreen(commander, onPick) {
             return;
           }
           commander.state.faction = game.me;
+          if (game.human) game.human.factionName = game.me; // (whose leader speaks: omens.js sideOf)
           game.ui?.refresh?.();
-          step = 2;
-          render();
+          go(2);
         };
         list.append(b);
       }
+      list.dataset.first = '1';
       box.append(list);
-      list.querySelector('button:not([disabled])')?.focus();
     } else if (step === 2) {
       box.innerHTML = `${header(2)}<div class="gw-h" style="margin-bottom:12px">Name your commander</div>`;
       box.append(identityEditor(commander));
@@ -155,18 +171,18 @@ export function openStartScreen(commander, onPick) {
       back.type = 'button';
       back.className = SMALL;
       back.textContent = 'Back';
-      back.onclick = () => ((step = 1), render());
+      back.onclick = () => go(1);
       const next = document.createElement('button');
       next.type = 'button';
       next.className = SMALL + ' on';
       next.textContent = 'Next: your ship';
       next.dataset.next = '1';
-      next.onclick = () => ((step = 3), render());
+      next.onclick = () => go(3);
       row.append(back, next);
       box.append(row);
     } else {
       box.innerHTML = `${header(3)}<div class="gw-h" style="margin-bottom:4px">Choose your flagship</div>
-        <div class="gw-dim" style="margin-bottom:14px">You command one fleet of up to 150 population for ${escapeHtml(commander.faction)}. It starts at ${escapeHtml(
+        <div class="gw-dim" style="margin-bottom:14px">You command one fleet of up to 150 population for the ${escapeHtml(factionLabel(commander.faction))}. It starts at ${escapeHtml(
           planetName(commander.spawnPlanet())
         )}.</div>`;
       const list = flagshipList(commander, t => {
@@ -179,12 +195,12 @@ export function openStartScreen(commander, onPick) {
       back.className = SMALL;
       back.style.marginTop = '12px';
       back.textContent = 'Back';
-      back.onclick = () => ((step = 2), render());
+      back.onclick = () => go(2);
       box.append(back);
-      list.querySelector('button')?.focus();
+      list.dataset.first = '1';
     }
   };
-  render();
+  go(1);
 }
 
 /** The name field and the avatar upload, shared by the start screen and the panel. */
@@ -237,7 +253,7 @@ function identityEditor(commander, onChange = () => {}) {
   file.style.display = 'none';
   const note = document.createElement('div');
   note.className = 'gw-dim gw-small';
-  note.textContent = `PNG, JPG or WebP. Resized to ${AVATAR_LIMITS.px} px and at most ${AVATAR_LIMITS.bytes / 1024} KB. Kept in this browser.`;
+  note.textContent = `PNG, JPG or WebP. Resized to ${AVATAR_LIMITS.px} px and at most ${AVATAR_LIMITS.bytes / 1024} KB. The other players of a war see a small copy.`;
   const buttons = document.createElement('div');
   buttons.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px';
   const up = document.createElement('button');
@@ -270,8 +286,48 @@ function identityEditor(commander, onChange = () => {}) {
       note.textContent = error.message || String(error);
     }
   };
-  buttons.append(up, reset);
-  side.append(name, story, count, buttons, note, file);
+  // our own portraits, which everyone sees (decision 351)
+  const gallery = document.createElement('div');
+  gallery.className = 'gw-portraits';
+  gallery.style.cssText = 'display:none;max-height:260px;overflow:auto';
+  const pick = document.createElement('button');
+  pick.type = 'button';
+  pick.className = SMALL;
+  pick.textContent = 'Choose a portrait';
+  pick.setAttribute('aria-expanded', 'false');
+  pick.onclick = () => {
+    const open = gallery.style.display === 'none';
+    gallery.style.display = open ? '' : 'none';
+    pick.setAttribute('aria-expanded', String(open));
+    if (!open) return;
+    gallery.replaceChildren();
+    for (const set of portraitsFor(s.faction || commander.faction)) {
+      const cap = document.createElement('div'),
+        row = document.createElement('div');
+      cap.className = 'gw-dim gw-small';
+      cap.textContent = set.name;
+      row.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:6px;margin:4px 0 10px';
+      set.names.forEach((n, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.setAttribute('aria-label', `${set.name}, ${i + 1}`);
+        b.setAttribute('aria-pressed', String(s.avatar === stockRef(n)));
+        b.style.cssText = `padding:0;border:2px solid ${s.avatar === stockRef(n) ? '#f2d27a' : 'transparent'};background:none;cursor:pointer;line-height:0`;
+        b.innerHTML = `<img alt="" loading="lazy" src="${stockUrl(stockRef(n))}" style="width:100%;aspect-ratio:1">`;
+        b.onclick = () => {
+          pickPortrait(s, stockRef(n));
+          img.src = commanderFace(s);
+          gallery.style.display = 'none';
+          pick.setAttribute('aria-expanded', 'false');
+          onChange();
+        };
+        row.append(b);
+      });
+      gallery.append(cap, row);
+    }
+  };
+  buttons.append(pick, up, reset);
+  side.append(name, story, count, buttons, gallery, note, file);
   wrap.append(img, side);
   // a portrait that finishes loading later shows too
   const off = onAvatarChange(() => (img.isConnected ? (img.src = commanderFace(s)) : off()));
@@ -280,7 +336,7 @@ function identityEditor(commander, onChange = () => {}) {
 
 // ---- the commander panel (decisions 142 to 150) ---------------------------------------------------------------------
 
-const section = (title, note = '') => {
+export const section = (title, note = '') => {
   const d = document.createElement('section');
   d.className = 'gw-part';
   d.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px"><span class="gw-cap">${escapeHtml(
@@ -299,6 +355,24 @@ const greyed = (el, why) => {
  * The war's era (war/ai/goals.js, decision 184): this faction's checklist, and how far the other main factions are.
  * Null where the Global AI doesn't run (a client of a war server).
  */
+/** The named worlds of a goal, the ones that are theirs in the light. */
+const goalWorlds = (g, mine, c) =>
+  c.at?.length && !c.done
+    ? `<br><span class="gw-small gw-dim">${c.at
+        .map(i => {
+          const p = g.planets[i],
+            name = escapeHtml(planetName(p));
+          return String(p.owner).toUpperCase() === mine ? `<span style="color:#8fd98f">${name} ✓</span>` : name;
+        })
+        .join(', ')}</span>`
+    : '';
+/** What the panel says of the goals a faction may leave unmet. */
+const missed = (ai, faction) => {
+  const n = mayMiss(ai.chains?.[faction]);
+  return n > 0
+    ? `${eraRelief(ai) ? ' This era has gone on for long.' : ''} You may leave ${n === 1 ? 'one goal' : n + ' goals'} unmet.`
+    : '';
+};
 export function eraSection(commander) {
   const ai = commander.game.ai,
     era = ai?.era;
@@ -313,7 +387,7 @@ export function eraSection(commander) {
       c =>
         `<div style="display:flex;gap:8px;margin-bottom:3px"><span aria-hidden="true" style="width:14px;color:${c.done ? '#8fd98f' : '#75839a'}">${c.done ? '✓' : '○'}</span><span style="flex:1${
           c.done ? ';color:#a3b6d2' : ''
-        }">${escapeHtml(c.label)}</span><span class="gw-dim">${c.done ? 'done' : c.have >= c.need ? 'holding' : c.need > 1 ? `${c.have} of ${c.need}` : 'not yet'}</span></div>`
+        }">${escapeHtml(c.label)}${goalWorlds(commander.g, mine, c)}</span><span class="gw-dim">${c.done ? 'done' : goalHeld(ai, c) ? `held ${goalHeld(ai, c).map(clock).join(' of ')}` : c.need > 1 ? `${c.have} of ${c.need}` : 'not yet'}</span></div>`
     )
     .join('');
   const others = Object.keys(FACTION_LABELS)
@@ -328,13 +402,30 @@ export function eraSection(commander) {
     rows +
       `<div style="color:#a3b6d2;font-size:12px;margin-top:6px">${
         last
-          ? 'This is the last era.'
-          : `${era.ready?.[mine] !== undefined ? 'Your faction is ready for the next era. ' : ''}The next era begins when two of the three main factions are ready. Worlds count once held for ${holdTime(era.level) / 60} minutes.${
+          ? 'This is the last era: no goals are left, only the war.'
+          : `${era.ready?.[mine] !== undefined ? 'Your faction is ready for the next era. ' : ''}The next era begins when two of the three main factions are ready. Worlds count once held for ${holdTime(era.level) / 60} minutes.${missed(ai, mine)}${
               others.length ? '<br>' + others.join(' · ') : ''
             }`
       }</div>`
   );
+  d.insertAdjacentHTML('beforeend', `<div style="font-size:12px;margin-top:8px">${escapeHtml(scoreText(commander.game))}</div>`);
   return d;
+}
+
+/** Decision 372: who leads the war and what decides it. */
+export function scoreText(game) {
+  const table = game.warLink?.state?.common.war.score || warStandings(game.galaxy),
+    ends = game.ai?.ending?.endsAt,
+    left = ends ? Math.max(0, ends - (game.ai.time || 0)) : 0;
+  return (
+    `Worlds held: ${table
+      .slice(0, 5)
+      .map(([f, n]) => `${db.t(db.faction(f)?.str('Text_ID')) || f} ${n}`)
+      .join(' · ')}. ` +
+    (ends
+      ? `The war ends in ${Math.floor(left / 3600)}:${String(Math.floor((left % 3600) / 60)).padStart(2, '0')} h; most worlds wins.`
+      : `${Math.round(100 * WIN_SHARE)}% of all worlds wins the war.`)
+  );
 }
 
 /** The skill trees' line in the commander panel: points left, the trees in use, and the way into their window (skilltreeui.js). */
@@ -438,60 +529,133 @@ export function reportSection(commander) {
   return d;
 }
 
+/** Who else commands in this war: only a page in somebody's hosted war has it (seatlink.js). */
+export function playersSection(commander) {
+  const list = commander.link?.players?.();
+  if (!list) return null;
+  const here = list.filter(p => p.online).length,
+    d = section('Players', `${here} here now`);
+  d.classList.add('gw-players');
+  for (const p of list) {
+    const row = document.createElement('div');
+    row.style.cssText = `display:flex;justify-content:space-between;gap:16px;padding:4px 0;${p.online ? '' : 'opacity:.6'}`;
+    const right = [p.online ? '' : 'away', p.ally && !p.me ? p.at : ''].filter(Boolean).join(' · ');
+    row.innerHTML = `<span style="display:flex;gap:10px;align-items:center"><img alt="" src="${commanderFace(p)}" class="gw-face-img" style="width:36px;height:36px;flex:none"><span>${p.me ? '<b>' : ''}${escapeHtml(p.name)}${p.me ? '</b> (you)' : ''}<br><small style="color:${p.ally ? '#9fd6a4' : '#ff9c8f'}">${escapeHtml(factionLabel(p.faction))}</small></span></span><span class="gw-dim" style="text-align:right">${escapeHtml(right)}</span>`;
+    d.append(row);
+  }
+  return d;
+}
+
+/** The commander panel's open tab, kept while the game's page is open. */
+let lastTab = 'command';
+
+/**
+ * The commander panel (decision 297): who you are on top, and under it the page of the tab picked. The tabs hang off the panel's
+ * right edge.
+ */
 export function openCommanderPanel(commander) {
   document.querySelector('.gw-commander-panel')?.remove();
-  const { root, box, close } = dialog('Commander', 640);
+  const { root, box, close } = dialog('Commander', 600);
   root.classList.add('gw-commander-panel');
+  const ships = {}, // the open tab of the flagship list
+    giving = {}; // what is typed and picked on the donations' page
   root.addEventListener('click', e => e.target === root && close());
   root.addEventListener('keydown', e => e.key === 'Escape' && close());
-  const render = () => {
+  const top = document.createElement('div'),
+    host = document.createElement('div');
+  box.append(top, host);
+  const tabs = hangingTabs(
+    root,
+    box,
+    id => {
+      lastTab = id;
+      box.scrollTop = 0;
+      render(-1); // (from the side of the tabs)
+    },
+    'Commander'
+  );
+  const render = (dir = 0) => {
     const s = commander.state,
       rank = rankOf(s),
       next = RANKS[rank + 1],
       yard = commander.yardReason(),
+      hurt = shapeText(commander),
       f = commander.fleet(),
       where = !f ? 'no fleet' : f.leg ? 'in transit' : planetName(commander.g.planets[f.planet]);
-    box.replaceChildren();
+    const pages = { command: [], ship: [], modules: [], skills: [], gifts: [], report: [], players: [], profile: [] };
     const head = document.createElement('div');
     head.style.cssText = 'display:flex;gap:14px;align-items:center';
     head.innerHTML = `<img alt="" src="${commanderFace(s)}" class="gw-face-img" style="width:64px;height:64px">
-      <div style="flex:1;min-width:0"><div class="gw-h">${escapeHtml(rankTitle(rank, s.faction))} ${escapeHtml(commander.name)}</div>
+      <div style="flex:1;min-width:0"><div class="gw-h">${escapeHtml(tipLine({ rank: rankTitle(rank, s.faction), name: commander.name }))}</div>
       <div class="gw-dim">${escapeHtml(s.flagship ? typeLabel(commander.flagshipRecord()?.type || { str: () => '', name: s.flagship }) : 'No flagship')} · ${escapeHtml(where)} · ${credits(s.credits)}</div>
+      ${hurt ? `<div class="gw-small" style="color:#f2c744">${escapeHtml(hurt)}</div>` : ''}
       <div class="gw-bar" style="margin:6px 0 4px"><i style="width:${
         next ? Math.round((100 * (s.xp - RANKS[rank])) / (next - RANKS[rank])) : 100
       }%"></i></div>
-      <div class="gw-dim gw-small">${s.xp} XP${next ? ` · next rank at ${next}, with ${SKILL_POINTS[rank + 1] - SKILL_POINTS[rank]} skill point${SKILL_POINTS[rank + 1] - SKILL_POINTS[rank] > 1 ? 's' : ''}` : ' · top rank'}</div></div>`;
+      <div class="gw-dim gw-small">${Math.round(+s.xp || 0)} XP${next ? ` · next rank at ${next}, with ${SKILL_POINTS[rank + 1] - SKILL_POINTS[rank]} skill point${SKILL_POINTS[rank + 1] - SKILL_POINTS[rank] > 1 ? 's' : ''}` : ' · top rank'}</div></div>`;
     const x = document.createElement('button');
     x.type = 'button';
     x.className = SMALL;
     x.textContent = 'Close';
     x.onclick = close;
     head.append(x);
-    box.append(head);
     const era = eraSection(commander);
-    if (era) box.append(era);
+    pages.command.push(...missionSection(commander, close));
+    if (era) pages.command.push(era);
     const yardNote = yard ? `Yard actions: ${yard}` : `At the yard of ${where}`;
     // the flagship swap (decision 143)
     {
       const d = section('Flagship', yardNote);
-      const opts = commander.swapOptions();
+      const opts = commander.swapOptions(),
+        places = commander.megaLine();
+      if (places) d.insertAdjacentHTML('beforeend', `<div class="gw-small gw-dim" style="margin-bottom:6px">${escapeHtml(places)}</div>`);
       if (!opts.length) d.insertAdjacentHTML('beforeend', '<div class="gw-dim">No bigger hull on your list at your tech yet.</div>');
-      const list = document.createElement('div');
-      list.style.cssText = 'display:flex;flex-direction:column;gap:6px';
-      for (const o of opts)
-        list.append(
-          hullButton(
-            o.type,
-            `${o.type.num('Population_Value', 0)} pop · trade-in ${credits(o.cost)}`,
-            () => {
-              commander.swap(o.type);
-              render();
-            },
-            o.block
-          )
-        );
+      const list = shipPicker(
+        opts,
+        type => {
+          commander.swap(type);
+          render();
+        },
+        { price: o => (o.cost ? `trade-in ${credits(o.cost)}` : 'free swap'), view: ships }
+      );
       d.append(list);
-      box.append(d);
+      pages.ship.push(d);
+    }
+    // the ship that goes into battles first (decision 394)
+    {
+      const own = commander.fleets().flatMap(x => x.units.filter(u => commander.owns(u) && !u.dead)),
+        d = section('Scout', 'goes into battles first'),
+        was = commander.scoutRecord();
+      d.insertAdjacentHTML(
+        'beforeend',
+        `<div class="gw-small gw-dim" style="margin-bottom:6px">${
+          own.length > 1
+            ? `The scout jumps in alone. The rest of your fleet waits outside until you call it, for ${WAIT / 60} minutes at most. You can also drag a ship to the first place of your fleet at a planet.`
+            : 'With a second ship in your fleet you can send one ahead to look.'
+        }</div>`
+      );
+      if (own.length > 1) {
+        const sel = document.createElement('select');
+        sel.setAttribute('aria-label', 'Scout');
+        sel.className = 'gw-sel';
+        // one of each type stands for all; the marked one for itself
+        const each = own.filter((u, i) => u === was || own.findIndex(x => x.type === u.type && x !== was) === i);
+        sel.innerHTML =
+          '<option value="">No scout: the whole fleet goes in</option>' +
+          each
+            .map(
+              u =>
+                `<option value="${u.nid}"${u === was ? ' selected' : ''}>${escapeHtml(typeLabel(u.carries || u.type))}${commander.isFlagship(u) ? ' (your flagship)' : ''}</option>`
+            )
+            .join('');
+        sel.onchange = () => {
+          commander.setScout(own.find(u => u.nid === +sel.value) || null);
+          sel.blur();
+          render();
+        };
+        d.append(sel);
+      }
+      pages.ship.push(d);
     }
     // modules (decisions 144 to 146)
     {
@@ -529,25 +693,41 @@ export function openCommanderPanel(commander) {
         row.append(sel);
         d.append(row);
       }
-      box.append(d);
+      pages.modules.push(d);
     }
-    box.append(skillSection(commander, render));
-    const powers = powersSection(commander, render);
-    if (powers) box.append(powers);
-    const report = reportSection(commander);
-    if (report) box.append(report);
+    // the whole fleet's refits (decision 331)
     {
-      // decision 228: what officers do with their pay
-      const d = section('Off duty', s.pazaak ? `${s.pazaak.won} won, ${s.pazaak.lost} lost` : ''),
-        b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'gw-open-pazaak';
-      b.classList.add(...BTN.split(' '));
-      b.innerHTML = '<span>Pazaak, for credits</span><span>Sit down</span>';
-      b.onclick = () => openPazaak(commander, render);
-      d.append(b);
-      box.append(d);
+      const d = section('Fleet refits', 'every ship you own, now and later');
+      for (const [id, r] of Object.entries(REFITS)) {
+        const at = refitGrade(s, id),
+          cost = refitCost(s, id),
+          why = commander.refitBlock(id),
+          row = document.createElement('div'),
+          b = document.createElement('button');
+        row.style.cssText = 'display:flex;gap:8px;align-items:center;margin-bottom:6px';
+        row.innerHTML = `<span style="flex:1">${escapeHtml(r.name)} <span aria-label="grade ${at} of ${REFIT_COSTS.length}">${'●'.repeat(at)}${'○'.repeat(REFIT_COSTS.length - at)}</span><br><span class="gw-dim gw-small">${escapeHtml(at ? refitText(id, at) + '.' : 'Not refitted yet.')}${
+          cost === null ? '' : ` Next: ${escapeHtml(refitText(id, at + 1))}.`
+        }</span></span>`;
+        b.type = 'button';
+        b.className = SMALL;
+        b.textContent = cost === null ? 'Complete' : cost ? `Refit · ${credits(cost)}` : 'Refit · free';
+        b.setAttribute('aria-label', `${r.name}: ${b.textContent}`);
+        if (why) greyed(b, why);
+        b.onclick = () => (commander.refit(id), render());
+        row.append(b);
+        d.append(row);
+      }
+      d.insertAdjacentHTML(
+        'beforeend',
+        '<div class="gw-dim gw-small">They count in every battle your flagship is in, and are never lost with a ship.</div>'
+      );
+      pages.modules.push(d);
     }
+    pages.skills.push(skillSection(commander, () => render()));
+    const powers = powersSection(commander, () => render());
+    if (powers) pages.command.push(powers);
+    const report = reportSection(commander);
+    if (report) pages.report.push(report);
     // rank and perks (decision 147)
     {
       const owed = perksOwed(s),
@@ -568,16 +748,48 @@ export function openCommanderPanel(commander) {
         list.append(b);
       }
       d.append(list);
-      box.append(d);
+      pages.skills.push(d);
     }
     // name and avatar (decision 130)
     {
       const d = section('Name and portrait');
-      d.append(identityEditor(commander, render));
-      box.append(d);
+      d.append(identityEditor(commander, () => render()));
+      pages.profile.push(d);
     }
+    {
+      // decision 228: what officers do with their pay
+      const d = section('Off duty', s.pazaak ? `${s.pazaak.won} won, ${s.pazaak.lost} lost` : ''),
+        b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'gw-open-pazaak';
+      b.classList.add(...BTN.split(' '));
+      b.innerHTML = '<span>Pazaak, for credits</span><span>Sit down</span>';
+      b.onclick = () => openPazaak(commander, () => render());
+      d.append(b);
+      pages.profile.push(d);
+    }
+    pages.gifts.push(...giftSection(commander, giving, () => render()));
+    const others = playersSection(commander);
+    if (others) pages.players.push(others);
+    const waits = commander.pointsLeft() + perksOwed(s),
+      list = [
+        { id: 'command', label: 'Command' },
+        { id: 'ship', label: 'Flagship' },
+        { id: 'modules', label: 'Upgrades' },
+        { id: 'skills', label: 'Skills', note: waits ? `${waits} to pick` : '' },
+        { id: 'gifts', label: 'Donate' },
+        { id: 'report', label: 'Intelligence' },
+        { id: 'players', label: 'Players' },
+        { id: 'profile', label: 'Profile' }
+      ].filter(t => pages[t.id].length);
+    if (!list.some(t => t.id === lastTab)) lastTab = list[0].id;
+    top.replaceChildren(head);
+    tabs.set(list, lastTab);
+    holoPage(host, page => page.append(...pages[lastTab]), dir);
   };
   render();
+  // a hosted war's word came in (seatlink.js): not under somebody's typing
+  commander.changed = () => box.isConnected && !root.contains(document.activeElement?.closest('input,textarea,select')) && render();
   return { render, close };
 }
 
@@ -599,12 +811,15 @@ export function installCommanderButton(commander) {
   b.type = 'button';
   b.className = 'gw-commander-button gw-box';
   b.setAttribute('aria-label', 'Commander');
+  let paid = ''; // (a new commander's first payday, counted down: decision 356)
   const sync = () => {
     const s = commander.state,
-      owed = perksOwed(s);
+      owed = perksOwed(s),
+      pay = commander.firstPayday();
+    paid = pay === null ? '' : `First payday in ${clock(pay)}: ${credits(commander.nextPay())}`;
     b.innerHTML = `<img alt="" src="${commanderFace(s)}"><span><b>${escapeHtml(
       commander.name
-    )}</b><br><span class="gw-dim">${escapeHtml(rankTitle(rankOf(s), s.faction))}${commander.pointsLeft() ? ' · <span style="color:#ffd27a">skill point</span>' : owed ? ' · <span style="color:#ffd27a">perk ready</span>' : ''}</span></span>`;
+    )}</b><br><span class="gw-dim">${paid ? `<span style="color:#ffd27a">${paid}</span>` : escapeHtml(rankTitle(rankOf(s), s.faction))}${paid ? '' : commander.pointsLeft() ? ' · <span style="color:#ffd27a">skill point</span>' : owed ? ' · <span style="color:#ffd27a">perk ready</span>' : ''}</span></span>`;
   };
   for (const ev of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'wheel']) b.addEventListener(ev, e => e.stopPropagation());
   b.onclick = e => {
@@ -622,6 +837,7 @@ export function installCommanderButton(commander) {
       const hide = game.battle || game.over || game.pendingBattle?.request || (globalThis.window?.game && globalThis.window.game !== game);
       b.style.display = hide ? 'none' : 'flex';
       if (hide) return;
+      if (paid || commander.firstPayday() !== null) sync();
       place();
       // and out of the way of a hover popup that opens over it (the hero row's encyclopedia, a tooltip, a menu)
       const at = b.getBoundingClientRect(),
@@ -658,12 +874,13 @@ export function installCommanderButton(commander) {
   return { el: b, sync };
 }
 
-/** The commander's portrait at the top left of their fleet's pane on the galaxy map. */
-export function drawCommanderBadge(game, x, sx, sy, ui, r) {
-  const img = commanderFaceImage(game.commander?.state);
+/** A commander's portrait (state: ours, or another player's) at the top left of their fleet's pane on the galaxy map; `n`: how many are
+ *  there already, each further one goes to the left. */
+export function drawCommanderBadge(game, x, sx, sy, ui, r, state = game.commander?.state, n = 0) {
+  const img = commanderFaceImage(state);
   if (!img) return;
   const size = Math.round(15 * ui * r),
-    px = Math.round((sx - 20 * ui) * r - size / 2),
+    px = Math.round((sx - 20 * ui) * r - size / 2) - n * (size + 5),
     py = Math.round((sy - 14 * ui) * r - size / 2);
   x.save();
   x.fillStyle = '#000';

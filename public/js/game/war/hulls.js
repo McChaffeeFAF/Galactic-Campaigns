@@ -10,7 +10,7 @@ import { collisionOf } from '../collmesh.js';
 
 /** The one place to tune how close hulls may be. */
 export const SPACING = {
-  gap: 60, // clear space between the hulls of ships placed at the start and of arriving ships
+  gap: 250, // clear space between the hulls of ships placed at the start and of arriving ships (decision 420; 60 before)
   exclusion: 700 // an arrival's hull stays this far from an enemy structure, capital ship or mega ship: about a Star
   // Destroyer's length (642 in EaW, 764 in Remake)
 };

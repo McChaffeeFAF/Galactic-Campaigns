@@ -18,8 +18,8 @@ if (!installed) {
   process.exit(0);
 }
 const { db } = await import('../public/js/gamedata.js');
-const { aiProductionBlock, setTechLevel } = await import('../public/js/game/galacticproduction.js');
-const { stationTypes } = await import('../public/js/game/war/ai/spending.js');
+const { aiProductionBlock, productionCost, setTechLevel } = await import('../public/js/game/galacticproduction.js');
+const { ownReach, stationTypes } = await import('../public/js/game/war/ai/spending.js');
 const { placeStartingForce } = await import('../public/js/game/galaxy.js');
 const { DARK_REAPER, REAPER, SHADOW } = await import('../public/js/game/war/heroshipdata.js');
 const { isMegaHull, isSuperweapon } = await import('../public/js/game/war/ai/megaships.js');
@@ -37,6 +37,18 @@ const g = war.galaxy,
 
 // ---- what it is ------------------------------------------------------------------------------
 assert.equal(ship.num('Build_Cost_Credits'), 100000);
+assert.deepEqual(
+  ['Sith', 'CSA', 'CIS', 'Empire', 'CriminalUnderworld'].map(f =>
+    productionCost(
+      g,
+      g.planets.findIndex(p => key(p.name) === key(REAPER.site)),
+      f,
+      ship
+    )
+  ),
+  [50000, 50000, 100000, 100000, 100000],
+  'cheaper for the Sith and the CSA (decision 421)'
+);
 assert.ok(isSuperweapon(ship) && !isMegaHull(ship) && !ship.categories().has('SUPER'));
 const odds = specialCombatant({ original: ship });
 assert.ok(!odds.super && !odds.killer);
@@ -52,6 +64,32 @@ assert.ok(
   parts.filter(h => h.str('Type') === 'HARD_POINT_ENGINE').every(h => !h.str('Model_To_Attach')),
   'not the Harrower’s engine glow'
 );
+
+// ---- a new ship follows its fleet to the world that holds (decision 357) -----------------------
+{
+  const side = ai.sides.get('SITH'),
+    at = ai.index(side),
+    fleet = ai
+      .fleetsOf(side, 'main')
+      .find(f => [...f.members].some(n => at.has(n) && !at.get(n).fleet.leg && at.get(n).fleet.planet === f.home)),
+    reach = ownReach(g, side.faction, fleet.home),
+    yard = g.planets.find(p => p.index !== fleet.home && key(p.owner) === 'SITH' && reach.has(p.index)),
+    late = { type: t('Harrower_TOR'), carries: null, nid: 987654321, dead: false },
+    was = fleet.task;
+  assert.ok(yard, 'another world of theirs');
+  const go = task => {
+    g.fleets = g.fleets.filter(f => !f.units.includes(late));
+    g.fleets.push({ owner: side.faction, units: [late], planet: yard.index, pos: null, path: [], dest: -1, leg: null, slot: 0 });
+    fleet.members.add(late.nid);
+    fleet.task = task;
+    ai.think(side);
+    return !!g.fleets.find(f => f.units.includes(late)).leg;
+  };
+  assert.equal(go({ kind: 'hold', target: fleet.home, since: ai.time }), true, 'it goes to the world they hold');
+  g.fleets = g.fleets.filter(f => !f.units.includes(late));
+  fleet.members.delete(late.nid);
+  fleet.task = was;
+}
 
 // ---- who builds it, and where ------------------------------------------------------------------
 function give(name, owner) {
@@ -113,7 +151,7 @@ assert.equal(
   undefined,
   'the Rebels never save for it'
 );
-sith.reaper.saved = 100000;
+sith.reaper.saved = 50000; // half the others' price (decision 421)
 player('Sith').credits = 300000;
 reserve(sith);
 const job = Object.values(g.planets[site].production)

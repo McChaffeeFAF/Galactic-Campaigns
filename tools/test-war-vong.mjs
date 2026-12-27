@@ -17,7 +17,9 @@ try {
 const war = await bootWar({ mod, seed: 7 }),
   { db } = await import('../public/js/gamedata.js'),
   { loadALO } = await import('../public/js/alo.js'),
-  { VONG, VONG_FACTION, callVong, entryWorlds, strongest, vongChance, vongLoose, vongStep } = await import('../public/js/game/war/vong.js'),
+  { VONG, VONG_FACTION, callVong, entryWorlds, pickEntries, strongest, vongChance, vongLoose, vongStep } = await import(
+    '../public/js/game/war/vong.js'
+  ),
   { VONG_SHIPS, WORLDSHIP } = await import('../public/js/game/war/vongdata.js'),
   { hostile } = await import('../public/js/game/war/multiside.js'),
   { shroudCaution } = await import('../public/js/game/war/shroud.js');
@@ -56,6 +58,23 @@ for (const n of crafts) {
   for (const h of t.list('HardPoints').map(x => db.hardpoint(x))) assert.ok(bones.has(h.str('Attachment_Bone').toUpperCase()), n);
 }
 
+// the computer sides' dice are the war's own, not the same in every war
+{
+  const { WarAI } = await import('../public/js/game/war/ai/warai.js'),
+    { seedSim, simRandomState, setSimRandomState } = await import('../public/js/game/simrandom.js'),
+    kept = simRandomState(),
+    dice = async seed => {
+      seedSim(seed);
+      const before = simRandomState(),
+        ai = await WarAI.create(war.game);
+      assert.deepEqual(simRandomState(), before, 'nothing is drawn for it');
+      return ai.random.seed;
+    };
+  assert.equal(await dice(1), await dice(1));
+  assert.equal(new Set([await dice(1), await dice(2), await dice(3)]).size, 3);
+  setSimRandomState(kept);
+}
+
 for (let i = 0; i < 2000 && !(war.game.ai.era && war.game.ai.fightTools && i > 20); i++) await war.step();
 const { game, galaxy: g } = war,
   ai = game.ai,
@@ -86,6 +105,33 @@ assert.ok(
 assert.ok(chances[5] - chances[4] > chances[2] - chances[1] + 0.01, 'faster in era 5');
 assert.ok(!vongLoose(ai));
 ai.roll = roll;
+
+// ---- whom they come for (decision 383): the three with the most worlds, one landing each, and never the Empire
+{
+  const owners = g.planets.map(p => p.owner),
+    edge = entryWorlds(g, VONG.clear.at(-1)),
+    three = ['CriminalUnderworld', 'CIS', 'RebelAlliance'],
+    near = from => {
+      const far = new Map([[from, 0]]);
+      for (const [p, n] of far) if (n < VONG.faces) for (const { to } of g.links[p] || []) if (!far.has(to)) far.set(to, n + 1);
+      return [...far.keys()].map(p => g.planets[p].owner);
+    };
+  // each entry world and its neighbours to one of three, by where it lies; the rest is the Empire's, which holds the most
+  for (const p of g.planets) if (g.players.some(x => x.faction.toUpperCase() === String(p.owner).toUpperCase())) p.owner = 'Empire';
+  const sorted = edge.slice().sort((a, b) => g.planets[a].pos[0] - g.planets[b].pos[0]);
+  sorted.forEach((p, i) => (g.planets[p].owner = three[Math.floor((3 * i) / sorted.length)]));
+  for (let i = 0; i < 20; i++) {
+    const at = pickEntries(ai);
+    assert.equal(new Set(at).size, VONG.entries);
+    for (const side of three)
+      assert.ok(
+        at.some(p => near(p).includes(side)),
+        side + ' has none: ' + at.map(p => g.planets[p].name)
+      );
+    assert.ok(!at.some(p => near(p).every(o => o === 'Empire')), 'none for the Empire alone');
+  }
+  g.planets.forEach((p, i) => (p.owner = owners[i]));
+}
 
 // ---- they come: three worlds at the edge, away from the capitals, in strength
 assert.ok(callVong(ai));

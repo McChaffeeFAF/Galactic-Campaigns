@@ -10,8 +10,21 @@
 // nor sent away by the result, and faces whoever holds the orbit then.
 //
 // Nothing here runs a battle: war/battlepool.mjs does, in a process of its own. The browser's war doesn't use this yet.
+import { commandersOf } from './commanders.js';
+import { stampIds } from '../galaxy.js';
+import { retreatFleet } from '../fleets.js';
+import { retreatDestination } from '../fleetretreat.js';
 import { rosterUnitIds } from '../battleunits.js';
 import { warAIType } from './battlecontrol.js';
+import { seatCommanders } from './battleseats.js';
+import { takeDamage } from './repairs.js';
+import { coopBattle } from './coop.js';
+
+/**
+ * Whether a unit in orbit is only Remake's marker of an orbital structure (`*_ORBITAL_DUMMY`). The mod's scripts take it away and put
+ * a new one there every ten seconds or so, with an id of its own each time: it is no ship that has come.
+ */
+export const isOrbitalMarker = u => /_ORBITAL_DUMMY$/i.test(u.type?.name || '');
 
 export class RunningBattles {
   constructor(game, zones, { setupFor = battleSetupFor } = {}) {
@@ -65,6 +78,49 @@ export class RunningBattles {
     return true;
   }
 
+  /**
+   * A commander's fleet is out of a battle that goes on (decision 158). `lost`, `gone` and `stay` are its ships' ids. The lost are
+   * lost now, and those `coming` are on their way into it. The rest of the fleet, but for what
+   * couldn't jump, goes to the nearest friendly world as a beaten one does; without `all`, only the `gone` do.
+   */
+  leave(id, { gone, lost, stay, coming = [], all = true, kept = [] }, c) {
+    const zone = this.get(id);
+    if (!zone) return false;
+    const g = this.game.galaxy,
+      p = zone.p,
+      planet = g.planets[p],
+      dead = new Set(lost),
+      left = new Set([...stay, ...coming]),
+      out = new Set([...gone, ...lost]);
+    takeDamage(this.game, new Map(kept)); // decision 369
+    zone.running.nids = zone.running.nids.filter(n => !out.has(n));
+    const to = retreatDestination(g, planet, c.faction),
+      killer = [zone.attacker, zone.defender].find(f => String(f).toUpperCase() !== String(c.faction).toUpperCase());
+    for (const f of [...g.fleets]) {
+      if (f.planet !== p || f.leg || !f.units.some(u => c.owns(u))) continue;
+      for (const u of f.units)
+        if (dead.has(u.nid)) {
+          this.game.story?.combatDeath?.(u, planet, c.faction, killer);
+          u.dead = true;
+        }
+      f.units = f.units.filter(u => !u.dead);
+      const away = f.units.filter(u => c.owns(u) && !left.has(u.nid) && (all || out.has(u.nid)));
+      if (!away.length || !to) continue;
+      let mover = f;
+      if (away.length < f.units.length) {
+        f.units = f.units.filter(u => !away.includes(u));
+        g.fleets.push((mover = { owner: f.owner, units: away, planet: p, pos: null, path: [], dest: -1, leg: null, slot: 0 }));
+        stampIds(g);
+      }
+      retreatFleet(g, mover, to.index);
+    }
+    g.fleets = g.fleets.filter(f => f.units.length);
+    // (what stayed comes after the fleet when the battle is over: officergalaxy.js gather)
+    if (stay.length) c.state.coming = [...new Set([...(c.state.coming || []), ...stay])];
+    this.game.syncFleetViews?.();
+    return true;
+  }
+
   /** A battle that can't go on (its process died, or a save was loaded) is held again, and resolved if nobody joins. */
   cancel(id) {
     const zone = this.get(id);
@@ -84,15 +140,15 @@ export class RunningBattles {
   }
 }
 
-/** Takes the ships at p that are not in `fought` out of the galaxy's fleets; putBack returns them. */
+/** Takes the ships at p that are not in `fought` out of the galaxy's fleets; putBack returns them. (A marker goes with its side.) */
 function takeLate(g, p, fought) {
   const late = [];
   for (const f of g.fleets) {
     if (f.planet !== p || f.leg) continue;
-    const units = f.units.filter(u => !fought.has(u.nid));
+    const units = f.units.filter(u => !fought.has(u.nid) && !isOrbitalMarker(u));
     if (!units.length) continue;
     late.push({ fleet: f, units, whole: units.length === f.units.length });
-    f.units = f.units.filter(u => fought.has(u.nid));
+    f.units = f.units.filter(u => !units.includes(u));
   }
   g.fleets = g.fleets.filter(f => f.units.length);
   return late;
@@ -136,12 +192,21 @@ export function battleSetupFor(game, zone) {
   setup.warBattle = true;
   // always the Battlefront rules, which the battle host runs
   setup.spaceShooter = true;
-  if (![zone.attacker, zone.defender].some(f => game.commander?.fightsAt(zone.p, f)))
+  // (a hosted war's commanders get seats of their own below, on any side)
+  if (!game.commander || ![zone.attacker, zone.defender].some(f => commandersOf(game).some(c => c.fightsAt(zone.p, f))))
     for (const p of setup.players) {
       if (!p.human) continue;
       const type = warAIType(game, p.faction || setup.teamFactions[p.team]);
       Object.assign(p, { human: false, difficulty: game.setup?.difficulty || 'medium', ...(type ? { aiPlayerType: type } : {}) });
       delete p.warAIType;
     }
-  return setup;
+  // (the campaign means the player's faction to have a person: warAIType)
+  for (const p of setup.players)
+    if (!p.human && !p.aiPlayerType) {
+      const type = warAIType(game, p.faction || setup.teamFactions[p.team]);
+      if (type) p.aiPlayerType = type;
+    }
+  const coop = coopBattle(game.ai);
+  if (coop) setup.campaign.warCoop = coop;
+  return game.seats ? seatCommanders(game, setup, zone.players) : setup;
 }

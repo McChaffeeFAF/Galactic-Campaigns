@@ -20,6 +20,8 @@ CARDS = [
     ("card_station", "WAR_CARD_CENTERPOINT", "card", 0, 1.5),
     ("radar_reaper", "WAR_RADAR_DARK_REAPER", "radar", 180, 1.0),
     ("radar_shadow", "WAR_RADAR_MASS_SHADOW_GENERATOR", "radar", 180, 1.0),
+    ("radar_vengeance", "WAR_RADAR_VENGEANCE", "radar", 90, 1.0),
+    ("card_rebel", "WAR_CARD_REBEL_DREADNOUGHT", "alive", 0, 0.95),  # keeps its red
     ("card_worldship", "WAR_CARD_WORLDSHIP", "card", 0, 1.9),
     ("radar_worldship", "WAR_RADAR_WORLDSHIP", "radar", 0, 1.0),
     # the Yuuzhan Vong's: what is alive keeps its colours

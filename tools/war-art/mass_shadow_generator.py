@@ -7,14 +7,17 @@
 # ask for. The bow is at -Y, up is +Z.
 #
 # Only the right half (x >= 0) is built, unwrapped and painted; the left is its mirror image and shares its texels.
-# SHAPE_ONLY=<folder> renders the bare shape there and stops.
+# Its guns turn (public/js/game/war/gunturrets.js), on bones of their own, with one shape that all share. Whenever the model was built again, run
+# node tools/war-art/turret_clearance.mjs, which works out how far each may turn, and node tools/test-war-turrets.mjs.
+#
+# SHAPE_ONLY=<folder> renders the bare shape there and stops; SHIP_OUT=<folder> writes the files there.
 import math, os, random, struct, sys
 import bpy, bmesh
 import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'public', 'war-art')
+OUT = os.environ.get('SHIP_OUT') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'public', 'war-art')
 NAME = 'WAR_MASS_SHADOW_GENERATOR'
 SIZE = 2048
 random.seed(252)
@@ -537,15 +540,27 @@ GUNS = [
     ('HP_05', 36, 14, 1.0), ('HP_06', -36, 14, 1.0), ('HP_07', 33, -124, 0.8), ('HP_08', -33, -124, 0.8),
 ]
 GUNS = [(n, x, y, float(top(x, y)), k) for n, x, y, k in GUNS]
+# They turn on the block they stand on: `GUN_1_R@0` for HP_01, `GUN_1_L@0` for HP_02 across from it, and so on. The faces of each one's
+# housing are marked with its own odd number, those of its barrels with the next.
+MIDDLE = Vector((0, 0.9, 1.0))  # where the housing turns, and from there where the barrels lift, as they lie: a little up
+BREECH = Matrix.Translation((0, -2.3, 0.35)) @ Matrix.Rotation(-math.atan(0.03), 4, 'X')
+STANDS = []
+
+
+def mark(ob, k):
+    ob.data.attributes.new('gun', 'INT', 'FACE').data.foreach_set('value', [k] * len(ob.data.polygons))
+
+
 for n, x, y, z, k in GUNS:
     if x < 0:
         continue
     p, q = on(x, y)
     box(p + q @ Vector((0, 0, 0.2 * k)), (7.4 * k, 10 * k, 1.6 * k), METAL, q, 0.3, 0.92)
-    box(p + q @ Vector((0, 0.9 * k, 1.35 * k)), (4.6 * k, 5.6 * k, 1.5 * k), HULL, q, 0.25, 0.78)
+    STANDS.append((Matrix.Translation(p) @ q.to_4x4() @ Matrix.Scale(k, 4) @ Matrix.Translation(MIDDLE), k))
+    mark(box(p + q @ Vector((0, 0.9 * k, 1.35 * k)), (4.6 * k, 5.6 * k, 1.5 * k), HULL, q, 0.25, 0.78), 2 * len(STANDS) - 1)
     for s in (1, -1):
         c = p + q @ Vector((s * 1.05 * k, -1.4 * k, 1.35 * k))
-        turn([(0.36 * k, 0), (0.36 * k, 2.2 * k), (0.26 * k, 2.3 * k), (0.26 * k, 6 * k), (0, 6 * k)], c, q @ Vector((0, -1, 0.03)), METAL, 6)
+        mark(turn([(0.36 * k, 0), (0.36 * k, 2.2 * k), (0.26 * k, 2.3 * k), (0.26 * k, 6 * k), (0, 6 * k)], c, q @ Vector((0, -1, 0.03)), METAL, 6), 2 * len(STANDS))
 
 # pipes and boxes in the waterline gap
 r_ = random.Random(21)
@@ -1115,7 +1130,9 @@ def mini(kind, data):
 
 BONES = [('Root', -1, (0, 0, 0)), ('Hull', 0, (0, 0, 0)), ('Collision', 0, (0, 0, 0)), ('Lights', 0, (0, 0, 0)), ('Shield', 0, (0, 0, 0))]
 for n_, x, y, z, k_ in GUNS:
-    BONES += [(n_, 0, (x, y, z + 1.4)), (n_ + '_FP_01', 0, (x + 1.05 * k_, y - 8 * k_, z + 1.8 * k_)), (n_ + '_FP_02', 0, (x - 1.05 * k_, y - 8 * k_, z + 1.8 * k_))]
+    # (a fire point's X is the way its arc looks: outward, as on the ship whose names these are)
+    out_ = lambda *at: Matrix.Translation(at) @ Matrix.Diagonal((-1, -1, 1, 1)) if x < 0 else at
+    BONES += [(n_, 0, (x, y, z + 1.4)), (n_ + '_FP_01', 0, out_(x + 1.05 * k_, y - 8 * k_, z + 1.8 * k_)), (n_ + '_FP_02', 0, out_(x - 1.05 * k_, y - 8 * k_, z + 1.8 * k_))]
 BONES += [
     ('HP_Shield_Generator', 0, (0, 120, 60)), ('HP_Hangar', 0, (0, 30, -18)), ('HP_Gravity_Well', 0, tuple(CORE)),
     ('PE_Sith_Interdictor_L', 0, (0, 156, 3)), ('PE_Sith_Interdictor_S', 0, (32, 154, 2.6)), ('PE_Sith_Interdictor_S', 0, (-32, 154, 2.6)),
@@ -1123,7 +1140,7 @@ BONES += [
 
 
 def bone(name, parent, at):
-    m = (1, 0, 0, at[0], 0, 1, 0, at[1], 0, 0, 1, at[2])
+    m = [v for row in at[:3] for v in row] if isinstance(at, Matrix) else (1, 0, 0, at[0], 0, 1, 0, at[1], 0, 0, 1, at[2])
     return chunk(0x202, chunk(0x203, text(name)) + chunk(0x206, struct.pack('<iII12f', parent, 1, 0, *m)), True)
 
 
@@ -1140,13 +1157,15 @@ def material(shader, params):
     return chunk(0x10100, out_, True)
 
 
-def geometry(me, both=False):
-    """Corners with the same position, normal and texture point are one vertex. `both` adds the mirror image."""
+def geometry(me, both=False, some=None, frame=None):
+    """Corners with the same position, normal and texture point are one vertex. `both` adds the mirror image. `some`: only those faces; `frame`: as they lie there."""
     me.calc_loop_triangles()
     me.calc_tangents() if me.uv_layers else None
     uv = me.uv_layers.active.data if me.uv_layers else None
     seen, verts, idx = {}, [], []
     for t in me.loop_triangles:
+        if some is not None and not some[t.polygon_index]:
+            continue
         for li in t.loops:
             l = me.loops[li]
             p, nn = me.vertices[l.vertex_index].co, l.normal
@@ -1159,6 +1178,10 @@ def geometry(me, both=False):
                 b = -l.bitangent if uv else Vector((0, 1, 0))  # the texture's v runs down
                 verts.append((p.copy(), nn.copy(), tu, tan.copy(), b.copy()))
             idx.append(i)
+    if frame:
+        back = frame.inverted()
+        way = back.to_3x3()
+        verts = [(back @ p, (way @ nn).normalized(), tu, (way @ tan).normalized(), (way @ b).normalized()) for p, nn, tu, tan, b in verts]
     if both:
         flip = lambda v: Vector((-v.x, v.y, v.z))
         k = len(verts)
@@ -1173,12 +1196,16 @@ def geometry(me, both=False):
     return chunk(0x10000, g, True)
 
 
-def mesh(name, me, mat_, hidden=False, collision=False, both=False):
+def mesh(name, me, mat_, hidden=False, collision=False, both=False, some=None, frame=None):
     c = np.array([v.co for v in me.vertices])
+    if some is not None:
+        c = c[sorted({v for p in me.polygons if some[p.index] for v in p.vertices})]
+    if frame:
+        c = np.array([frame.inverted() @ Vector(v) for v in c])
     if both:
         c = np.concatenate([c, c * (-1, 1, 1)])
     info = struct.pack('<I6fIII', 1, *c.min(0), *c.max(0), 0, int(hidden), int(collision)) + b'\0' * 88
-    return chunk(0x400, chunk(0x401, text(name)) + chunk(0x402, info) + mat_ + geometry(me, both), True)
+    return chunk(0x400, chunk(0x401, text(name)) + chunk(0x402, info) + mat_ + geometry(me, both, some, frame), True)
 
 
 # lights: only the faces that have any, a hair above the hull
@@ -1189,7 +1216,11 @@ def light_mesh():
     uvl = bm.loops.layers.uv.active
     bright = glow.max(-1)
     drop = []
+    guns = bm.faces.layers.int['gun']
     for f in bm.faces:
+        if f[guns]:
+            drop.append(f)
+            continue
         us = [(l[uvl].uv.x * SIZE, (1 - l[uvl].uv.y) * SIZE) for l in f.loops]
         x0, x1 = int(min(p[0] for p in us)), int(max(p[0] for p in us)) + 1
         y0, y1 = int(min(p[1] for p in us)), int(max(p[1] for p in us)) + 1
@@ -1261,10 +1292,13 @@ def bubble(bm):
     bmesh.ops.create_icosphere(bm, subdivisions=3, radius=1, matrix=Matrix.Translation((0, -18, 14)) @ Matrix.Diagonal((80, 205, 62, 1)))
 
 
-meshes = [
-    (1, mesh('Hull', ship.data, material('MeshBumpColorize.fx', [
+turning = np.empty(len(ship.data.polygons), dtype=np.int32)
+ship.data.attributes['gun'].data.foreach_get('value', turning)
+skin = material('MeshBumpColorize.fx', [
         ('Emissive', (0.0, 0.0, 0.0, 0.0)), ('Diffuse', (1.0, 1.0, 1.0, 0.0)), ('Specular', (1.0, 1.0, 1.0, 0.0)), ('Shininess', 32.0),
-        ('Colorization', (0.75, 0.08, 0.08, 1.0)), ('UVOffset', (0.0, 0.0, 0.0, 0.0)), ('BaseTexture', NAME + '.PNG'), ('NormalTexture', NAME + '_B.PNG')]), both=True)),
+        ('Colorization', (0.75, 0.08, 0.08, 1.0)), ('UVOffset', (0.0, 0.0, 0.0, 0.0)), ('BaseTexture', NAME + '.PNG'), ('NormalTexture', NAME + '_B.PNG')])
+meshes = [
+    (1, mesh('Hull', ship.data, skin, both=True, some=turning == 0)),
     (2, mesh('Collision', plain(hull_shape), material('MeshCollision.fx', [('Color', (0.0, 0.0, 1.0, 0.5))]), True, True)),
     (3, mesh('Lights', light_mesh(), material('MeshAdditive.fx', [
         ('BaseTexture', NAME + '_L.PNG'), ('UVScrollRate', (0.0, 0.0, 0.0, 0.0)), ('Color', (1.0, 1.0, 1.0, 0.0))]), both=True)),
@@ -1277,6 +1311,21 @@ meshes = [
         ('BaseUVScrollRate', 1.0), ('WaveUVScrollRate', 1.0), ('DistortUVScrollRate', 1.0),
         ('BaseTexture', 'None'), ('WaveTexture', 'None'), ('DistortionTexture', 'None')]), True)),
 ]
+
+def gun(i):
+    """The housing and the barrels of one stand's gun, each about where it moves."""
+    return [mesh(n, ship.data, skin, some=turning == 2 * i + k, frame=STANDS[i][0] @ at)
+            for n, k, at in (('Turret', 1, Matrix.Identity(4)), ('Barrels', 2, BREECH))]
+
+
+# one shape for the two large guns and one for the six others, whose plates are darker
+large, small = gun(0), gun(2)
+flip = Matrix.Diagonal((-1, 1, 1, 1))
+for i, (m, k) in enumerate(STANDS):
+    house, barrels = small if i else large
+    for side_, at in (('R', m), ('L', flip @ m @ flip)):
+        BONES += [(f'GUN_{i + 1}_{side_}@0', 0, at), (f'GUN_{i + 1}_{side_}@0B', len(BONES), BREECH)]
+        meshes += [(len(BONES) - 2, house), (len(BONES) - 1, barrels)]
 names = [b[0] for b in BONES]
 joins = chunk(0x601, mini(1, struct.pack('<I', len(meshes))) + mini(4, struct.pack('<I', 3)))
 for i, (b, _) in enumerate(meshes):

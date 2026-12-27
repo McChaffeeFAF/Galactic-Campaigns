@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { heardFeeding } from './warsounds.js';
 import { Ribbons, clamp01, jagged, kink, line, rnd, shake, smooth } from './ribbons.js';
+import { shownTurn } from './shownpose.js';
 
 const LOOK = { ships: 14, streams: 3, steps: 22, crackle: 0.08, quiet: 1.3, fade: 0.8, bolts: 14, boltSteps: 9 };
 const CORE = [0, 0, 230]; // the harvester in the ship's model (tools/war-art/dark_reaper.py HP_Harvester), and how large it is
@@ -50,7 +51,8 @@ void main() {
   gl_FragColor = vec4(max(c, vec3(0.0)), clamp(a, 0.0, 1.0));
 }`;
 
-const _p = new THREE.Vector3(),
+const _turn = new THREE.Quaternion(),
+  _p = new THREE.Vector3(),
   _q = new THREE.Vector3(),
   _m = new THREE.Vector3(),
   _side = new THREE.Vector3(),
@@ -115,7 +117,7 @@ export class ReaperFx extends Ribbons {
     return out
       .set(...CORE)
       .multiplyScalar(by.scale || 1)
-      .applyQuaternion(by.obj.quaternion)
+      .applyQuaternion(shownTurn(by.obj, _turn))
       .add(by.obj.position);
   }
 

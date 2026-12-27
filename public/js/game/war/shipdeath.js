@@ -19,6 +19,7 @@ import { cutHull, hullParts, hullSpots, seedOf, seeded, without } from './shipcu
 import { isMegaType } from './battleai.js';
 import { breakUp } from './breakup.js';
 import { warFx } from './fxlevel.js';
+import { shownTurn } from './shownpose.js';
 
 const MOST = 9000; // vertices
 const PUFFS = 1500,
@@ -41,11 +42,13 @@ const [FIRE, SMOKE, CORE, RING, SPARK, CHUNK, TRAIL, RAY, VOID, HEART] = [0, 1, 
 /** How a unit dies here: { seconds, vong, mega, cuts, booms }, or null for one that dies as it always has. */
 export function deathPlan(u) {
   if (!u || u.isFighter || u.isSquad || u.squad || u.isStation || u.isPad || u.isMobile === false) return null;
-  const type = u.type;
-  let plan = plans.get(type);
-  if (plan !== undefined) return plan;
-  const cats = type.categories?.() || new Set(),
+  const type = u.type,
     r = u.visualRadius || 0,
+    known = plans.get(type);
+  // (kept with the size it was made for: a ship that comes in before its model has loaded has next to none yet)
+  if (known && known.r === r) return known.plan;
+  let plan;
+  const cats = type.categories?.() || new Set(),
     large = [...cats].some(c => LARGE.has(c)) || LARGE.has(sizeClass(type));
   if (!large || [...cats].some(c => SMALL.test(c) && !/^ANTI/.test(c)) || r < 42) plan = null;
   else {
@@ -59,7 +62,7 @@ export function deathPlan(u) {
       booms: mega ? 40 : Math.round(8 + 14 * full)
     };
   }
-  plans.set(type, plan);
+  plans.set(type, { r, plan });
   return plan;
 }
 const plans = new WeakMap();
@@ -458,7 +461,7 @@ export class ShipDeaths extends Ribbons {
     this.plot(d, spots);
     const holder = new THREE.Group();
     holder.position.copy(u.obj.position);
-    holder.quaternion.copy(u.obj.quaternion);
+    shownTurn(u.obj, holder.quaternion);
     holder.scale.copy(u.obj.scale);
     holder.updateMatrixWorld(true);
     d.place = holder;
@@ -578,7 +581,11 @@ export class ShipDeaths extends Ribbons {
       if (!plan || !(plan.mega || u.health < u.maxHealth * PREPARE)) continue;
       const entry = this.cut.get(u.type.name);
       if (entry) entry.used = this.clock;
-      else if (!this.uncut.has(u.type.name) && !this.breaksItself(u) && this.room(60)) this.order(u, plan);
+      else if (!this.uncut.has(u.type.name) && !this.breaksItself(u)) {
+        const parts = hullParts(u.obj, u.hardpoints);
+        // (none yet: its model is still to come, and must not count as a hull that can't be cut)
+        if (parts.length && this.room(60)) this.order(u, plan, parts);
+      }
     }
   }
 
@@ -1425,7 +1432,7 @@ const NONE = {},
 
 /** Frees what the fork's own effects of a renderer hold (Renderer.dispose). */
 export function freeWarEffects(renderer) {
-  for (const k of ['devours', 'massShadows', 'reapers', 'vongShots', 'watcher', 'shipDeaths', 'hyperJumps']) {
+  for (const k of ['devours', 'massShadows', 'sieges', 'reapers', 'vongShots', 'watcher', 'shipDeaths', 'hyperJumps', 'abilityLooks']) {
     letGo(renderer[k]);
     renderer[k] = null;
   }

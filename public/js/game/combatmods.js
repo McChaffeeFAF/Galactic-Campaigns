@@ -1,4 +1,5 @@
 // Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
+import { baseOf } from './madetypes.js';
 export const MOD = Object.freeze({
   DEFENSE: 0,
   DAMAGE: 1,
@@ -225,7 +226,7 @@ export function bonusSourceDefs(type, mode) {
 export function bonusTypeFits(def, type, alias = '') {
   const cats = type.categories();
   if (!cats.size) return false;
-  const name = type.name.toUpperCase();
+  const name = baseOf(type).name.toUpperCase();
   if (def.unique.has(name)) return false;
   if (def.types.has(name) || (alias && def.types.has(alias))) return true;
   if (!def.cats.length || def.exTypes.has(name)) return false;

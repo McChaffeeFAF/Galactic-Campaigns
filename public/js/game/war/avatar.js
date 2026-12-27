@@ -7,6 +7,8 @@
 // same three async calls (save, load, remove) and be installed with setAvatarStore. Every place a hero portrait shows
 // reads commanderFace(state), which is synchronous and falls back to the default portrait while an image loads.
 
+import { stockUrl } from './portraits.js';
+
 export const AVATAR_LIMITS = { bytes: 512 * 1024, px: 512, input: 10 * 1024 * 1024, types: ['image/png', 'image/jpeg', 'image/webp'] };
 
 /** The interface a store implements: save(blob) → ref, load(ref) → data URL or null, remove(ref). */
@@ -88,7 +90,7 @@ export async function prepareAvatar(file) {
 
 // ---- the default portrait -------------------------------------------------------------------------------------------
 
-const FACTION_INK = { EMPIRE: '#9aa7b4', REBELALLIANCE: '#e08a3c', CRIMINALUNDERWORLD: '#9bd04a' };
+const FACTION_INK = { EMPIRE: '#9aa7b4', REBELALLIANCE: '#e0483c', CRIMINALUNDERWORLD: '#f2c81e' };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 /** Our own default portrait (an SVG, no game art): a helmeted silhouette in the faction's colour with an initial. */
@@ -130,10 +132,56 @@ function entry(ref) {
   return e;
 }
 
-/** The commander's portrait as a URL: their avatar once loaded, else the default portrait. */
+// ---- everyone's portraits (decision 351) ------------------------------------------------------------------------------
+// An upload stays in its player's browser. In a hosted war the page sends the host a small copy, and the host sends it to every other
+// page, which keeps it here by the same reference. A battle's page is a frame of the map's, and asks there.
+
+/** What goes to the others: at most this wide, and this long as a data URL. */
+export const SHARED_PICTURE = { px: 160, length: 40000 };
+const PICTURE = /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
+export const isPicture = url => typeof url === 'string' && url.length <= SHARED_PICTURE.length && PICTURE.test(url);
+/** A reference a player may have: a portrait of ours, or an upload in their browser. */
+export const isAvatarRef = ref => typeof ref === 'string' && (!!stockUrl(ref) || /^local:[a-z0-9]{1,40}$/.test(ref));
+
+const faces = (globalThis.gwFaces ||= new Map());
+const faceOf = new Map(); // player's id -> the reference of the one picture kept of them
+/** Another player's picture has come: it takes the place of their last. */
+export function learnFace(ref, url, id) {
+  if (!isAvatarRef(ref) || !isPicture(url)) return;
+  const old = faceOf.get(id);
+  if (old !== ref) faces.delete(old);
+  faceOf.set(id, ref);
+  faces.set(ref, url);
+  changed();
+}
+function sharedFace(ref) {
+  let url = faces.get(ref);
+  try {
+    url ||= globalThis.parent?.gwFaces?.get(ref);
+  } catch {} // (another site's page around ours)
+  return isPicture(url) ? url : null;
+}
+/** The small copy of an upload of this browser's, or null when it isn't here. */
+export async function faceToShare(ref) {
+  const url = !stockUrl(ref) && (await store.load(ref).catch(() => null));
+  if (!url) return null;
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const { w, h } = fitSize(img.naturalWidth, img.naturalHeight, SHARED_PICTURE.px),
+    canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+  canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+  for (const q of [0.85, 0.7, 0.5, 0.3]) {
+    const out = canvas.toDataURL('image/webp', q);
+    if (isPicture(out)) return out;
+  }
+  return null;
+}
+
+/** The commander's portrait as a URL: the one they picked or uploaded once loaded, else the default portrait. */
 export function commanderFace(state) {
   const ref = state?.avatar;
-  return (ref && entry(ref).url) || defaultPortrait(state?.faction, state?.name);
+  return stockUrl(ref) || (ref && (entry(ref).url || sharedFace(ref))) || defaultPortrait(state?.faction, state?.name);
 }
 
 /** The portrait as a loaded image for canvas drawing, or null while it loads. */
@@ -163,6 +211,16 @@ export async function setCommanderAvatar(state, file) {
   if (old && old !== ref) store.remove(old).catch(() => {});
   changed();
   return ref;
+}
+
+/** Takes one of our own portraits. */
+export function pickPortrait(state, ref) {
+  const old = state.avatar;
+  if (!stockUrl(ref)) return false;
+  state.avatar = ref;
+  if (old && old !== ref) store.remove(old).catch(() => {});
+  changed();
+  return true;
 }
 
 /** Goes back to the default portrait. */

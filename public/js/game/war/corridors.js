@@ -33,7 +33,12 @@ export const WAR_ROUTES_ADDED = [
   ['Abregado_Rae_GC', 'Hosnian_Prime_GC'],
   // decision 240: ways west for the Sith, who were shut in the corner behind the CSA
   ['Korriban_GC', 'Serenno_GC'],
-  ['Kaas_GC', 'Telos_GC']
+  ['Kaas_GC', 'Telos_GC'],
+  // decision 349: a third way to Byss, from the south
+  ['Abregado_Rae_GC', 'Byss_GC'],
+  // decision 346: the CSA's way to Raxus, and the Core's two sides joined
+  ['Etti_IV_GC', 'Raxus_GC'],
+  ['Aargau_GC', 'Alderaan_GC']
 ];
 
 /** Planets nearer each other than this, in map units, are moved apart (decision 185). Most have 33 to their nearest. */

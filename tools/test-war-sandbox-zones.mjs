@@ -7,7 +7,17 @@ import { existsSync } from 'node:fs';
 import { GalacticBattles } from '../public/js/game/galacticbattles.js';
 import { setDiplomacy } from '../public/js/game/galacticrelation.js';
 import { AI_BATTLE_HOLD_SECONDS } from '../public/js/game/war/conflictzones.js';
-import { installSandboxZones, zoneCountdowns, drawZoneMark } from '../public/js/game/war/sandboxzones.js';
+import { installSandboxZones, zoneCountdowns, drawZoneMark, fleetPanesBottom } from '../public/js/game/war/sandboxzones.js';
+
+// the hosted war's battle box keeps clear of an open planet's fleets
+{
+  const pane = bottom => ({ label: { getBoundingClientRect: () => ({ bottom }) } }),
+    overview = { root: { hidden: false }, fleets: [pane(371), pane(372), {}] };
+  assert.equal(fleetPanesBottom({ overview }), 378);
+  overview.root.hidden = true;
+  assert.equal(fleetPanesBottom({ overview }), 0, 'on the map it stays at the top');
+  assert.equal(fleetPanesBottom({}), 0);
+}
 
 const key = x => String(x || '').toUpperCase();
 const standInCommander = (g, faction) => ({
@@ -75,6 +85,15 @@ const standInCommander = (g, faction) => ({
     drawZoneMark(game, ctx, 0, { x: 10, y: 10 }, 1, 1);
     drawZoneMark(game, ctx, 1, { x: 10, y: 10 }, 1, 1);
     assert.deepEqual(texts, ['03:00']);
+    // and who is leaving the battle there (decision 355)
+    g.warLeaving = [
+      { name: 'Ada', leaving: 0 },
+      { name: 'Bo', leaving: 0 },
+      { name: 'Cy', leaving: 1 }
+    ];
+    drawZoneMark(game, ctx, 0, { x: 10, y: 10 }, 1, 1);
+    assert.deepEqual(texts.slice(1), ['03:00', 'Retreating: Ada, Bo']);
+    delete g.warLeaving;
   }
   for (const t of [10, 90, AI_BATTLE_HOLD_SECONDS - 0.01]) {
     g.time = t;

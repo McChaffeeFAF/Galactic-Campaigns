@@ -8,6 +8,7 @@
 // Heroes and players' own ships are immune. Mega ships, superweapons and stations are not.
 //
 // Deterministic: no random numbers. The levels on the map are the Global AI's to save (`ai.reap`), by ship id.
+import { commanderNids, commanderOfShip, isAnyFlagship } from './commanders.js';
 import { addStatus } from '../abilities.js';
 import { enemy } from '../galacticrelation.js';
 import { DARK_REAPER as R, REAPER, heroOf } from './heroshipdata.js';
@@ -29,7 +30,7 @@ export function reapers(g) {
 }
 
 /** Decision 256: a player's flagship and the heroes lose nothing. */
-const spared = (g, u) => heroic(typeOf(u)) || (Number.isInteger(u.nid) && u.nid === g.warSandbox?.commander?.flagshipNid);
+const spared = (g, u) => heroic(typeOf(u)) || isAnyFlagship(g, u);
 
 /** Steps the drain on the map. `ai.reap`: { at, left: { ship id: level }, worlds: { world: [owners, whether it is there] } }. */
 export function reapStep(ai, foe = enemy) {
@@ -50,8 +51,8 @@ export function reapStep(ai, foe = enemy) {
   if (!by.size && !Object.keys(s.left).length) return;
   const step = (R.rate * Math.min(passed, R.every * 2)) / 60, // never a leap, whatever the clock did
     left = {},
-    mine = new Set(g.warSandbox?.commander?.nids || []);
-  let caught = null;
+    mine = commanderNids(g),
+    caught = new Map(); // a commander's state -> where, and whose it is
   for (const f of g.fleets) {
     const owner = f.leg ? null : by.get(f.planet)?.owners.find(o => foe(o, f.owner));
     for (const u of f.units) {
@@ -59,11 +60,11 @@ export function reapStep(ai, foe = enemy) {
       const was = s.left[u.nid] || 0,
         now = owner ? Math.min(R.most, was + step) : was - step;
       if (now > 1e-6) left[u.nid] = now;
-      if (owner && !was && mine.has(u.nid)) caught = { p: f.planet, owner };
+      if (owner && !was && mine.has(u.nid)) caught.set(commanderOfShip(g, u), { p: f.planet, owner });
     }
   }
   s.left = left;
-  if (caught) ai.game?.warReaper?.('drain', g.planets[caught.p], caught.owner);
+  for (const [s, { p, owner }] of caught) ai.game?.warReaper?.('drain', g.planets[p], owner, s);
 }
 
 /** How much more a fleet with a Dark Reaper counts for: whoever meets it is that much weaker (autoresolve, below). */

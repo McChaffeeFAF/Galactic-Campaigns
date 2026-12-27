@@ -17,7 +17,7 @@ export const HERO_REVIEW = 600;
 export function createHeroes(ai) {
   return function assign({ side, at }) {
     if ((side.heroReview ?? -Infinity) > ai.time - HERO_REVIEW) return;
-    const mains = ai.fleetsOf(side, 'main').filter(f => f.split);
+    const mains = ai.fleetsOf(side, 'main').filter(f => f.split && !f.extra);
     if (!mains.length) return;
     side.heroReview = ai.time;
     const leader = ai.fleetsOf(side, 'leader')[0];

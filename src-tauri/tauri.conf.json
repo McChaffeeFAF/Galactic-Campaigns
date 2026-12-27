@@ -36,9 +36,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIzNDNCOTgyNEJBODM4QjEKUldTeE9LaExncmxESTczS0VFTXJaYnEwdWFDOCtYNGZjN2JuanlwQ1puMmYvcVJIejZtdkVyY2kK",
-      "endpoints": [
-        "https://github.com/Glenn332/Empire-At-War-Browser-Edition/releases/latest/download/latest.json"
-      ],
+      "endpoints": [],
       "windows": {
         "installMode": "passive"
       }

@@ -5,8 +5,9 @@ See `docs/galactic-war/DESIGN.md` §3 and §4.2.
 
 | File | What it does |
 |---|---|
-| `headless.mjs` | `bootWar()` builds a full `GalacticGame` with every faction on the war's Global AI (`ai: 'engine'` for the engine's own). It has no lockstep and no human seats. It also handles the war save and restore. |
+| `headless.mjs` | `bootWar()` builds a full `GalacticGame` with every faction on the war's Global AI (`ai: 'engine'` for the engine's own). It has no lockstep; players' seats come from `warseats.mjs`. It also handles the war save and restore. |
 | `server.mjs` | The always-on server. It runs real time, autosaves, and answers `GET /health`, `GET /state` and `POST /shutdown` on `localhost:8376`. |
+| `warseats.mjs` | Players in the hosted war: one commander per seat, their orders checked, the map streamed to their pages. `server.mjs --players <port> [--room <name>]` opens it (`docs/galactic-war/LAUNCHER.md`). |
 | `soak.mjs` | Runs an all-AI galaxy as fast as it goes and reports stalls, errors, battles and planets changing hands. |
 | `test-save.mjs` | Saves, restores and checks that the restored galaxy hashes the same. |
 | `battlehost.mjs` | Network phase 1: runs one war Space Battlefront battle headless as SpaceNet's host, and browsers join it (`docs/galactic-war/NETWORK.md`). |
@@ -113,9 +114,9 @@ rest of your faction's side, the Global AI's fleets, the station, its orbital st
 planet's weapons, goes to a second, computer-run player of your faction on your team (the engine's
 mission-ally shape). The battle AI runs it on the campaign AI type the mod's other campaigns give
 your faction (your own campaign gives it to the human; Remake's Empire gets `CampaignAi`), attacking and defending beside you; you can't select,
-order or take direct control of it, and it shows in dark green. Your ships take the field first
-and the AI's fill the faction's cap that is left; each part waits in its own reserve, and the side
-shares one cap, with room kept for your own waiting ships before the AI calls its reserve in. The
+order or take direct control of it, and it shows in dark green. Your
+fleet has the faction's battle cap to itself, as every commander's has, and the AI's ships share
+another one (decision 329); each part waits in its own reserve. The
 faction's battle credits are the AI's. Only you can retreat, and your retreat ends the battle for
 the side as before (provisional: the AI's ships stay on the field and count as survivors). The
 result goes back to the galaxy by roster id, losses on both parts included.
@@ -270,7 +271,7 @@ window can't keep up with.
 
 ## Known limits (thin slice)
 
-- No players yet. Commander fleets, joining a zone, and battles hosted by players are the next stage.
+- Players can't fight their battles there yet: those are autoresolved when the zone's timer ends.
 - A restored galaxy hashes the same as the saved one. Running two galaxies in one process makes
   them drift apart later, because some engine state is global. A server only restores into a fresh
   process, so this doesn't affect it.

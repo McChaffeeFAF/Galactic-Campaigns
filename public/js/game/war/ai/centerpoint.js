@@ -15,7 +15,7 @@ const popOf = u => typeOf(u).num('Population_Value', 0);
 /** PROVISIONAL, all of it. The odds they want over Corellia, the least population worth it, and the most risk they take. */
 export const SEIZE_ODDS = 0.8;
 export const SEIZE_LEAST = 100;
-export const SEIZE_RISK = 0.25;
+export const SEIZE_RISK = 0.46; // (the first five battles, as before decision 382)
 /** A world of theirs is sealed when its odds against what is coming are under this, and it earns or holds something. */
 export const SEAL_ODDS = 0.4;
 /** What Corellia is worth to a side that doesn't hold it, beside its goals (goals.js goalBonus). */

@@ -1,3 +1,7 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
+import { FailedSearch } from './war/failedsearch.js'; // Galactic War fork
+import { wrecksInTheWay } from './wreckroute.js';
+
 const MOVING = 1,
   STILL = 2,
   FIELD = 4;
@@ -171,6 +175,23 @@ const WASM_BASE = 1 << 20;
 const STILL_CELLS = 48;
 const STILL_CELL_MIN = 400;
 
+// Galactic War fork: states a search may take with a mega ship on its way. At the usual number twelve fleets with six of them ran at half speed
+const MEGA_SEARCH = 6000;
+// Galactic War fork: whether a place is within `room` of a mega ship's hull (an entry of `still`)
+function inHull(e, x, y, room) {
+  const dx = x - e.x,
+    dy = y - e.y;
+  return Math.abs(dx * e.dx + dy * e.dy) < e.ext.ax + room && Math.abs(dy * e.dx - dx * e.dy) < e.ext.sd + room;
+}
+
+// ... and whether she lies near the straight way from a ship to its goal: elsewhere she isn't why there is none
+function nearWay(e, u, gx, gy) {
+  const dx = gx - u.x,
+    dy = gy - u.y,
+    k = Math.max(0, Math.min(1, ((e.x - u.x) * dx + (e.y - u.y) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(u.x + dx * k - e.x, u.y + dy * k - e.y) < e.ext.r + 2000;
+}
+
 export class PathCore {
   constructor(world, K, ringStep) {
     this.world = world;
@@ -229,7 +250,9 @@ export class PathCore {
   }
 
   sees(u, o) {
-    const layer = o.pathExt?.stationaryLayer || o.layer;
+    let layer = o.pathExt?.stationaryLayer || o.layer;
+    // Galactic War fork: for a ship that found no way around a mega ship, she is only in the way of her own layer again
+    if (o.pathExt?.row && u.throughMegas > this.world.time) layer = o.pathExt.ownLayer || o.layer;
     return o !== u && (o.isStructure || (layer & u.layer) === u.layer);
   }
 
@@ -543,7 +566,9 @@ export class PathCore {
     let touchedKinds = 0;
     for (const field of hazards) if (touches(u.x, u.y, field) || touches(gx, gy, field)) touchedKinds |= kindOf(field);
     this.avoidedFor = u;
-    return (this.avoidedFields = touchedKinds ? hazards.filter(field => !(kindOf(field) & touchedKinds)) : hazards);
+    const avoided = touchedKinds ? hazards.filter(field => !(kindOf(field) & touchedKinds)) : hazards,
+      wrecks = wrecksInTheWay(this.world.wreckCircles, u, reach);
+    return (this.avoidedFields = wrecks.length ? avoided.concat(wrecks) : avoided);
   }
 
   // The fields that are hazards to the unit, in field order. Without a fly-through order they depend only on
@@ -615,6 +640,42 @@ export class PathCore {
   }
 
   find(u, gx, gy, face) {
+    // Galactic War fork: the detour's first leg often asks for the very search that just failed (war/failedsearch.js)
+    const failed = (this.failedSearch ||= new FailedSearch());
+    failed.begin(this.searchMs);
+    // Galactic War fork: with a mega ship on the way a short look, as the way around her comes from the detour, not from a long search
+    const budget = this.expBudget,
+      megas =
+        !(u.throughMegas > this.world.time) &&
+        this.still.some(e => e.ext?.row && e.o !== u && !(e.ext.ownLayer & u.layer) && this.sees(u, e.o) && nearWay(e, u, gx, gy));
+    let found;
+    if (megas) this.expBudget = Math.min(budget, MEGA_SEARCH);
+    try {
+      found = this.findWay(u, gx, gy, face);
+    } finally {
+      failed.end();
+      this.expBudget = budget;
+    }
+    // Galactic War fork: no whole way there, and mega ships of other layers about: through them, as it would be without the war, and so
+    // for a while (sees). `next` and `takeRoute` (pathfind.js) keep it for the ship
+    if (!megas || !found || (found.length && !found.at(-1).partial)) return found;
+    const states = this.statesUsed || 0,
+      before = u.throughMegas;
+    u.throughMegas = Infinity;
+    failed.begin(this.searchMs);
+    try {
+      const through = this.findWay(u, gx, gy, face);
+      this.statesUsed = states + (this.statesUsed || 0);
+      if (!through || !through.length) return found;
+      through.at(-1).throughMegas = true;
+      return through;
+    } finally {
+      failed.end();
+      u.throughMegas = before;
+    }
+  }
+
+  findWay(u, gx, gy, face) {
     const pts = this.engineFind(u, gx, gy, face);
     if (!pts || pts.length) return pts;
     const engineStates = this.statesUsed || 0,
@@ -654,6 +715,22 @@ export class PathCore {
       holds = (x, y, ox, oy, reach) => (x - ox) ** 2 + (y - oy) ** 2 < reach * reach;
     for (const e of this.still) {
       if (e.o === u || !this.sees(u, e.o)) continue;
+      // Galactic War fork: a mega ship is a row of circles down her length (pathfind.js ext). In one circle as wide as she is long, ships
+      // beside her were inside it, found no detour and crept along
+      if (e.ext?.row) {
+        if (inHull(e, gx, gy, shipStill.r)) continue;
+        const { ax, sd, row } = e.ext,
+          reach = Math.hypot(sd, ax / row) + shipStill.r;
+        for (let i = 0; i < row; i++) {
+          const along = (-1 + (2 * i + 1) / row) * ax,
+            x = e.x + e.dx * along,
+            y = e.y + e.dy * along;
+          // (one it is beside, or that lies where it is going, only counts as far as that leaves room)
+          const hard = Math.min(reach, Math.hypot(u.x - x, u.y - y) - 1, Math.hypot(gx - x, gy - y) - 1);
+          if (hard > 0) obstacles.push({ x, y, hard, padded: 0 });
+        }
+        continue;
+      }
       // Left out by the radius it is marked with, so a ship (or goal) inside that radius never finds its own
       // cell walled in.
       const hard = (e.ext?.r || 0) + shipStill.r;
@@ -669,6 +746,7 @@ export class PathCore {
       if (holds(u.x, u.y, field.x, field.y, field.r + q.r) || holds(gx, gy, field.x, field.y, field.r + q.r)) droppedKinds |= fieldKind(field);
     for (const field of hazards)
       if (!(fieldKind(field) & droppedKinds)) obstacles.push({ x: field.x, y: field.y, hard: field.r + q.r, padded: 0 });
+    for (const wreck of wrecksInTheWay(this.world.wreckCircles, u, q.r)) obstacles.push({ x: wreck.x, y: wreck.y, hard: wreck.r + q.r, padded: 0 });
     return obstacles;
   }
 
@@ -944,6 +1022,11 @@ export class PathCore {
       gy = free.y;
     }
     this.fieldsAvoidedOn(u, gx, gy);
+    // Galactic War fork: this search failed a moment ago
+    if (this.failedSearch?.is(u, gx, gy, loose, face, this.expBudget)) {
+      this.statesUsed = this.failedSearch.states;
+      return [];
+    }
     const q = this.ext(u),
       v = Math.max(1, u.cruise || u.maxSpeed || 40),
       d = len(gx - u.x, gy - u.y);
@@ -951,6 +1034,7 @@ export class PathCore {
     this.cand = this.courseObstacles(u);
     this.index(this.cand, this.K.horizon);
     const inside = e => {
+      if (e.ext?.row && inHull(e, gx, gy, q.r)) return true; // Galactic War fork: whoever is sent to a mega ship itself gets there
       // The search can leave a crowded start. Keep ships in the sweep so
       // later steps cannot cross them just because the route started nearby.
       if (!loose && !e.structure) return false;
@@ -1019,6 +1103,12 @@ export class PathCore {
         }
         progress = Math.max(progress, this.dbg.farthestTravelled);
         if (performance.now() > until) break;
+        // Galactic War fork: the second try has the first one's settings and states, so it fails the same way: only
+        // its states are counted. (Not with a clock on the search, or with too few states left for the same try.)
+        if (k === 0 && K.tries > 1 && until === Infinity && this.expBudget - this.statesUsed >= maxExp) {
+          this.statesUsed += this.dbg.pushed || 0;
+          k = 1;
+        }
         maxExp = nextTryStates(K, k, maxExp);
         if (k < 1) continue;
         rotMult += K.rotInc;
@@ -1030,6 +1120,7 @@ export class PathCore {
         soft = true;
         if (k >= SOFT_HAZARD_TRY) speed *= 0.5;
       }
+      this.failedSearch?.keep(u, gx, gy, loose, face, this.expBudget, this.statesUsed); // Galactic War fork
       return [];
     } finally {
       this.cand = null;

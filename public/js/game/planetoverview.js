@@ -1,6 +1,8 @@
 // Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { slotFor, activateSlot, isHero } from './abilityslots.js';
 import { db } from '../gamedata.js';
+import { usesRecords } from './shiprecords.js';
+import { hideShipBadges, shipBadges } from './shipbadges.js';
 import { iconCanvasRect, iconUrl } from '../icons.js';
 import { isRaidForce } from './raid.js';
 import { strategicStealth } from './galacticfog.js';
@@ -13,9 +15,10 @@ import { canOpenPlanetInfo } from './planetinfodata.js';
 import { dropOverviewUnits, pathfinderCell, pathfinderAuto } from './fleetmanagement.js';
 import { orders } from './galacticnet.js';
 import { canSell, sellPrice } from './galacticsell.js';
-import { allied } from './humanroute.js';
+import { allied } from './galacticrelation.js';
 import { Pointers } from './pointers.js';
 import { surfaceReachable } from './galacticpolitics.js';
+import { playersLeading } from './war/commanderhover.js'; // Galactic War fork
 import { commanderFace } from './war/avatar.js'; // Galactic War fork: the commander's portrait (decision 130)
 
 const nameOf = type => type && (db.t(type.str('Text_ID')) || type.name);
@@ -59,7 +62,7 @@ export function overviewContents(g, p) {
   const v = p && intelligence(g, p),
     open = !!p && !g.warNoGround && surfaceReachable(p), // Galactic War fork: the war has no ground forces or bases
     viewer = g.visibility?.viewer;
-  const ground = open && v?.groundCount ? p.garrison.filter(u => allied(u.owner, p.owner)).map(u => (unitVisible(g, u, viewer, p, { ground: true }) ? u : null)) : [];
+  const ground = open ? p.garrison.filter(u => (v?.groundCount ? allied(u.owner, p.owner) : u.owner === viewer)).map(u => (unitVisible(g, u, viewer, p, { ground: true }) ? u : null)) : [];
   const structures = open && v?.groundLevel ? p.groundStructures.map(u => (unitVisible(g, u, viewer, p, { ground: true, structure: true }) ? u : null)) : [];
   const here = p ? g.fleets.filter(f => f.planet === p.index && !f.leg && f.units.length) : [];
   const fleets = [],
@@ -138,12 +141,12 @@ const orderOf = type => {
   return typeOrder.get(type) ?? Infinity;
 };
 
-export function packOverviewFleet(units, cells, indices, prefix = '', pf = '0000', auto = false) {
+export function packOverviewFleet(units, cells, indices, prefix = '', pf = '0000', auto = false, scout = null) {
   const groups = [],
     byType = new Map(),
     positions = new Map(cells.map((s, i) => [s.name.slice(-4), i]));
   let lead = null;
-  const flagged = units.find(u => u?.pathfinder) || (auto ? units.find(Boolean) : null);
+  const flagged = scout || units.find(u => u?.pathfinder) || (auto ? units.find(Boolean) : null);
   for (const unit of units) {
     if (unit && unit === flagged && pf && positions.has(pf) && !lead) {
       lead = { unit, count: 1 };
@@ -300,17 +303,21 @@ export class PlanetOverview extends NativePanel {
   offerSale(slot, e) {
     const game = this.game,
       rec = slot.record,
-      tip = game.galacticLog?.encyclopedia;
-    if (!tip || !rec || !canSell(game.galaxy, rec, game.me)) return;
-    const text = ` ${db.t('TEXT_BUTTON_SELL')} ${nameOf(rec.carries || rec.type)} ($ ${sellPrice(rec)}) `;
+      tip = game.galacticLog?.encyclopedia,
+      // Galactic War fork: a commander sells only their own ships, for credits of their own (war/commander.js)
+      war = game.commander,
+      may = () => (war ? !war.saleBlock(rec) : canSell(game.galaxy, rec, game.me));
+    if (!tip || !rec || !may()) return;
+    const text = ` ${db.t('TEXT_BUTTON_SELL')} ${nameOf(rec.carries || rec.type)} ($ ${war ? war.salePrice(rec) : sellPrice(rec)}) `;
     tip.menu(
       text,
       e.clientX,
       e.clientY,
       () => {
-        if (!canSell(game.galaxy, rec, game.me)) return;
+        if (!may()) return;
         game.audio.play('GUI_Structure_Sold');
-        game.order(orders.sell(game.galaxy, rec));
+        if (war) war.sell(rec);
+        else game.order(orders.sell(game.galaxy, rec));
       },
       { button: 'g_ground_sell', pointer: 'POINTER_TACTICAL_SELL', over: [slot.el] }
     );
@@ -540,11 +547,13 @@ export class PlanetOverview extends NativePanel {
     this.paintChosen();
   }
 
-  badge(slot, record) {
+  badge(slot, record, members = record ? [record] : []) {
     const type = record && (record.carries || record.type),
       on = !!type && strategicStealth({ type }, record.owner);
     (slot.grab ||= new Pointers(slot.el)).set(slot.source ? 'POINTER_CAN_GRAB' : null);
-    this.heroFace(slot, record); // Galactic War fork: the commander's portrait on their flagship (war/avatar.js)
+    this.heroFace(slot, members); // Galactic War fork: the commander's portrait on their flagship (war/avatar.js)
+    if (usesRecords(this.game.shipRules) && record) shipBadges(slot, slot.records?.includes(record) ? slot.records : [record], this.game.shipRules);
+    else hideShipBadges(slot);
     if (!on) {
       if (slot.badgeEl) slot.badgeEl.hidden = true;
       return;
@@ -565,24 +574,27 @@ export class PlanetOverview extends NativePanel {
     slot.badgeEl.style.top = top + 'px';
   }
 
-  // Galactic War fork: a round portrait at the bottom right of the commander's flagship's slot (decision 130)
-  heroFace(slot, record) {
+  // Galactic War fork: round portraits at the bottom of the slot that holds the commander's flagship (decision 130), or other
+  // players' in a hosted war. `members`: every ship the slot stands for.
+  heroFace(slot, members) {
     const C = this.game.commander,
-      face = C?.isFlagship(record) ? commanderFace(C.state) : null;
-    if (!face) {
-      if (slot.heroEl) slot.heroEl.hidden = true;
-      return;
+      faces = playersLeading(this.game.galaxy, members).map(p => commanderFace(p));
+    if (C && members.some(u => C.isFlagship(u))) faces.unshift(commanderFace(C.state));
+    if (slot.heroFaces === faces.join('|')) return;
+    slot.heroFaces = faces.join('|');
+    slot.heroEl?.remove();
+    slot.heroEl = null;
+    if (!faces.length) return;
+    slot.heroEl = document.createElement('div');
+    slot.heroEl.style.cssText = 'position:absolute;left:1px;bottom:1px;display:flex;pointer-events:none;z-index:2';
+    for (const face of faces) {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.src = face;
+      img.style.cssText = 'width:18px;height:18px;object-fit:cover;border-radius:50%;border:1px solid #ffd27a';
+      slot.heroEl.appendChild(img);
     }
-    if (!slot.heroEl) {
-      slot.heroEl = document.createElement('img');
-      slot.heroEl.alt = '';
-      slot.heroEl.style.cssText =
-        'position:absolute;right:1px;bottom:1px;width:18px;height:18px;object-fit:cover;border-radius:50%;border:1px solid #ffd27a;pointer-events:none;z-index:2';
-      slot.el.appendChild(slot.heroEl);
-    }
-    if (slot.heroEl.getAttribute('src') !== face) slot.heroEl.src = face;
-    slot.heroEl.title = C.name;
-    slot.heroEl.hidden = false;
+    slot.el.appendChild(slot.heroEl);
   }
 
   movePad(source, target) {
@@ -698,7 +710,7 @@ export class PlanetOverview extends NativePanel {
       const fleet = state.fleets[i]?.fleet,
         units = state.fleets[i]?.units || [],
         pf = pathfinderCell(),
-        packed = packOverviewFleet(units, f.slots, this.fleetIndices, this.prefix, pf, pathfinderAuto());
+        packed = packOverviewFleet(units, f.slots, this.fleetIndices, this.prefix, pf, pathfinderAuto(), (!i && units.find(u => u && this.game.commander?.isScout(u))) || null); // Galactic War fork: the commander's scout
       const mark = this.fleetIcons[i],
         raid = !!fleet && isRaidForce(fleet),
         stealth = !!fleet && fleet.units.length > 0 && fleet.units.every(u => strategicStealth(u, fleet.owner)),
@@ -730,7 +742,7 @@ export class PlanetOverview extends NativePanel {
           packed: packed.compact
         });
         if (anchor !== undefined) this.emptyControl(s);
-        this.badge(s, anchor !== undefined ? null : record);
+        this.badge(s, anchor !== undefined ? null : record, packed.slots[n]?.members);
         this.track(s, record?.structure || record);
       });
     });

@@ -12,6 +12,7 @@ import {
   officerDeath,
   officerBattle
 } from '../public/js/game/war/officergalaxy.js';
+import { autoCombatant } from '../public/js/game/galacticautoresolve.js';
 import { skillEffects } from '../public/js/game/war/skills.js';
 import { within, officerSight, enemyMoves, chartedWorlds, enemyForces, officerEyes } from '../public/js/game/war/officersight.js';
 import { stepFleets, orderMove } from '../public/js/game/fleets.js';
@@ -279,6 +280,7 @@ const full = tree => ({ [tree]: Array(9).fill(0) });
   Object.assign(foe, { planet: 2, leg: null });
   const [force] = enemyForces(w.g, 2, 'Empire');
   assert.deepEqual([force.owner, force.pop, force.ships[0][1]], ['RebelAlliance', 30, 3]);
+  assert.equal(force.aiPop, 30, "none of them a commander's");
   // False signals: the enemy AI counts half the fleet until it has fought it
   s.skills = {};
   const t = w.ai.fightTools,
@@ -387,6 +389,31 @@ const full = tree => ({ [tree]: Array(9).fill(0) });
   Object.assign(w.g.planets[4], { warHoldings: 1000 });
   const both = ['Empire', 'RebelAlliance'],
     end = winner => (s.tally = { p: 4, sunk: 0, lost: 0, there: true }) && officerBattle(w.g, w.g.planets[4], both, winner);
+  {
+    // decision 334: experience for a win nobody commanded, by what was beaten, and only with a ship of one's own in it
+    const at = s.xp || 0,
+      row = (owner, nid) => {
+        const type = T('Frigate', { Population_Value: 9 }); // (rows as autoresolve makes them)
+        return autoCombatant(type, owner, { record: { type, nid } });
+      },
+      foe = n => Array.from({ length: n }, () => row('RebelAlliance')),
+      settled = (mine, foes, winner = 0) =>
+        (s.tally = { p: 4, sunk: 0, lost: 0, there: true }) && officerBattle(w.g, w.g.planets[4], both, winner, [mine, foes]),
+      own = [row('Empire', s.nids[0])],
+      each = 9;
+    const { skills } = s;
+    s.skills = {}; // (no Saboteurs yet)
+    settled(foe(1), foe(9));
+    assert.equal(s.xp || 0, at, 'none of theirs was in it');
+    settled(own, foe(2));
+    assert.equal(s.xp, at + 2 * each);
+    settled(own, foe(50));
+    assert.equal(s.xp, at + 2 * each + 50, 'no more than that');
+    settled(own, foe(2), 1);
+    assert.equal(s.xp, at + 2 * each + 50, 'nothing for a defeat');
+    s.skills = skills;
+    s.credits = 0;
+  }
   end(1);
   assert.equal(s.credits, 0, 'nothing for a defeat');
   assert.equal(sabotagePace(w.g, w.g.planets[4], 'RebelAlliance'), 1);

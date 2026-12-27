@@ -98,9 +98,10 @@ const worlds = need => ({ id: 'worlds', label: `Hold ${need} worlds`, need, hold
 /** Win this many space battles this era, against one faction or anyone. */
 const wins = (need, foe = null) => ({
   id: 'wins',
-  label: `Win ${need} battles${foe ? ' against ' + FOES[foe] : ''}`,
+  foe, // (missions.js)
+  label: `Win ${need === 1 ? 'a battle' : need + ' battles'}${foe ? ' against ' + FOES[foe] : ''}`,
   need,
-  have: c => (foe ? c.tally.won[foe] || 0 : Object.values(c.tally.won).reduce((n, x) => n + x, 0)),
+  have: c => (foe ? (c.tally.won[foe] || 0) + (c.tally.also?.[foe] || 0) : Object.values(c.tally.won).reduce((n, x) => n + x, 0)),
   aim: foe ? (g, side) => nearestHeld(g, side, [foe]) : null
 });
 /** Take this many worlds this era from one main faction, or from any of them. */
@@ -389,10 +390,26 @@ function hopsFrom(g, from, limit) {
  * opening by design; most of the war is eras 3 to 5); an objective once met stays met for the era. Every line
  * must be met, or `enough` of them where the era says so.
  */
-export const ERA_RULES = { majors: 2, hold: [0, 300, 300, 600, 600] };
+export const ERA_RULES = { majors: 2, hold: [0, 300, 300, 600, 600], relief: 900 };
+
+/**
+ * PROVISIONAL (decision 332): how many lines of its checklist a main faction may leave unmet, one more for every `relief`
+ * seconds the era has gone on. Never more than half of them: one goal that is out of reach doesn't hold the war for everybody.
+ */
+export const eraRelief = (ai, rules = ERA_RULES) =>
+  rules.relief ? Math.max(0, Math.floor((ai.time - (ai.era?.since ?? ai.time)) / rules.relief)) : 0;
+const linesNeeded = (all, enough, relief) => Math.max(Math.min(enough || all, Math.ceil(all / 2)), (enough || all) - relief);
+
+/** How many of its goals a faction may leave unmet now; `chain`: its entry in ai.chains. */
+export const mayMiss = chain => (chain?.needed && chain.checks?.length ? chain.checks.length - chain.needed : 0);
 
 /** How long a world is held before it counts, in an era. */
 export const holdTime = (level, rules = ERA_RULES) => rules.hold[level] ?? 600;
+/** How long a goal that is met but doesn't count yet has been held, and has to be: [seconds, seconds], else null. */
+export const goalHeld = (ai, c) => {
+  const hold = holdTime(ai.era.level);
+  return !c.done && c.met !== undefined && c.have >= c.need ? [Math.min(hold, Math.max(0, ai.time - c.met)), hold] : null;
+};
 
 /**
  * The shared era: `ai.era` = { level, since, ready: { faction: time }, tally: { faction: { won, taken } } }, the last
@@ -409,11 +426,25 @@ export function createEras(ai, log, rules = ERA_RULES, raise = raiseTech) {
   const count = (what, by, from) => {
     const k = key(by);
     if (!ai.era || !MAJORS.includes(k) || k === key(from)) return;
-    const t = tallyOf(k)[what];
+    const t = (tallyOf(k)[what] ||= {});
     t[key(from)] = (t[key(from)] || 0) + 1;
   };
   /** A space battle ended (galacticstory.js battleFinished): `winner` indexes `owners`. */
   ai.battleFought = (owners, winner) => count('won', owners[winner], owners[1 - winner]);
+  /**
+   * And with more than two sides in it (`teams`: each one's factions; `winner`: a faction of the winning one): battleFought
+   * counts one winner over one loser, `told`. The others it beat count against those, not as more battles.
+   */
+  ai.battleAlso = (teams, winner, told) => {
+    const team = teams.find(t => t.some(f => key(f) === key(winner))),
+      beaten = team && teams.filter(t => t !== team).flat();
+    for (const f of team || []) {
+      if (!ai.era || !MAJORS.includes(key(f))) continue;
+      const first = told.some(o => key(o) === key(f)) ? told.find(o => key(o) !== key(f)) : beaten[0];
+      if (!told.some(o => key(o) === key(f))) count('won', f, first);
+      for (const o of beaten) if (key(o) !== key(first)) count('also', f, o);
+    }
+  };
   /** A world was taken (warai.js captured). */
   ai.worldTaken = (former, taker) => count('taken', taker, former);
 
@@ -448,13 +479,13 @@ export function createEras(ai, log, rules = ERA_RULES, raise = raiseTech) {
         tally: tallyOf(k)
       };
       const lines = [
-        ...(now.steerOnly ? [] : [{ id: now.id, label: now.label, hold: true, need: named.need, have: () => named.have }]),
+        ...(now.steerOnly ? [] : [{ id: now.id, label: now.label, hold: true, need: named.need, have: () => named.have, at: named.at }]),
         ...now.also
       ];
       s.checks = lines.map(line => {
         const old = s.checks.find(c => c.id === line.id),
           have = Math.min(line.need, line.have(ctx)),
-          c = { id: line.id, label: line.label, have, need: line.need, done: !!old?.done };
+          c = { id: line.id, label: line.label, have, need: line.need, done: !!old?.done, ...(line.at?.length ? { at: line.at } : {}) };
         if (c.done) return c;
         if (have >= line.need) {
           c.met = old?.met ?? ai.time;
@@ -463,7 +494,8 @@ export function createEras(ai, log, rules = ERA_RULES, raise = raiseTech) {
         }
         return c;
       });
-      if (s.checks.filter(c => c.done).length >= (now.enough || s.checks.length) && ai.era.ready[k] === undefined) {
+      s.needed = linesNeeded(s.checks.length, now.enough, eraRelief(ai, rules));
+      if (s.checks.filter(c => c.done).length >= s.needed && ai.era.ready[k] === undefined) {
         ai.era.ready[k] = ai.time;
         log(side, { event: 'era-met', target: `era ${ai.era.level}` });
       }
@@ -569,7 +601,8 @@ export function createGoals(ai) {
       lacking = (now.must || []).some(n => targets.includes(byName.get(n)) && !mine.includes(byName.get(n))),
       have = lacking ? Math.min(mine.length, need - 1) : mine.length;
     s.story = need ? Math.min(1, have / need) : 1;
-    eras.judge(side, s, now, { have, need });
+    // (a short list is shown by name)
+    eras.judge(side, s, now, { have, need, at: targets.length <= 12 ? targets : [] });
     // the named worlds held: on to what else is on the list, else to the next era's
     let open = targets,
       aimed = now;
@@ -584,6 +617,8 @@ export function createGoals(ai) {
     s.goal = aimed.id;
     const unmet = open.filter(i => real(g.planets[i]) && !held(g.planets[i], side));
     fields.set(key(side.faction), {
+      worlds: unmet,
+      label: aimed.label,
       hops: hopsFrom(g, unmet, GOAL_HOPS),
       way: MAJORS.includes(key(side.faction)) || aimed.march ? way(side, unmet, Math.max(1, need - have), now.must) : new Set()
     });
@@ -640,6 +675,11 @@ export function createGoals(ai) {
     w *= GOAL_BONUS * urgency(ai.time - ai.era?.since);
     if (lean && !held(planet, side) && (leanPlanets.get(k).has(p) || lean.favours?.(planet))) w += LEAN_BONUS;
     return w;
+  };
+  /** The worlds a side still wants for its goals, those on the way to the easiest of them, and the goal's name (missions.js). */
+  ai.goalWorlds = side => {
+    const f = fields.get(key(side.faction));
+    return f ? { label: f.label, worlds: f.worlds, way: f.way } : null;
   };
   /** What a side adds to the odds it needs against an owner: its temper, or its feud's while that lasts. */
   ai.temper = (side, owner) => {

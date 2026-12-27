@@ -47,9 +47,9 @@ import { applyWarTypes, WAR_TYPES } from '../public/js/game/war/typeoverlay.js';
     for (const c of ['_raw', '_num', '_list', '_bool', '_levels', '_cat']) assert.equal(t[c], undefined, `${t.name} ${c} cleared`);
 
   const values = t => ['Tech_Level', 'Build_Cost_Credits', 'Build_Time_Seconds', 'Population_Value'].map(k => n(t, k));
-  assert.deepEqual(values(assertor), [3, 100000, 300, 80], 'decision 111');
-  assert.deepEqual(values(ge), [3, 100000, 300, 80], 'the GalacticEmpire copy too');
-  assert.deepEqual(values(mp), [99, 100000, 300, 80], 'a child follows but keeps its own tech');
+  assert.deepEqual(values(assertor).slice(0, 3), [3, 200000, 300], 'decision 111');
+  assert.deepEqual(values(ge).slice(0, 3), [3, 200000, 300], 'the GalacticEmpire copy too');
+  assert.deepEqual(values(mp).slice(0, 3), [99, 200000, 300], 'a child follows but keeps its own tech');
   assert.deepEqual(values(tmpl), [5, 1, 1, 1], 'the template is left alone');
   assert.deepEqual(values(ds).slice(0, 3), [4, 500000, 900], 'decisions 70, 113 and 227');
   assert.deepEqual(values(ds2), [5, 750000, 3, 3], 'the Death Star II keeps its own values');
@@ -89,14 +89,58 @@ if (!installed) {
   const t = name => db.type(name);
   const vals = (name, keys) => keys.map(k => t(name).num(k, NaN));
   const ALL = ['Tech_Level', 'Build_Cost_Credits', 'Build_Time_Seconds', 'Population_Value'];
-  assert.deepEqual(vals('Assertor_Super_Star_Destroyer', ALL), [3, 100000, 300, 80]);
-  assert.deepEqual(vals('Assertor_Super_Star_Destroyer_GE', ALL), [3, 100000, 300, 80]);
+  assert.deepEqual(vals('Assertor_Super_Star_Destroyer', ALL), [3, 200000, 300, 60]);
+  assert.deepEqual(vals('Assertor_Super_Star_Destroyer_GE', ALL), [3, 200000, 300, 60]);
   assert.equal(t('Assertor_Super_Star_Destroyer_MP').num('Tech_Level'), 99, 'the multiplayer copy stays out');
   assert.deepEqual(vals('Death_Star', ALL.slice(0, 3)), [4, 500000, 900]);
   assert.equal(t('Death_Star_II').num('Build_Cost_Credits'), 750000, 'decision 227');
   assert.deepEqual(vals('Galaxy_Gun_E', ALL.slice(0, 2)), [99, 1000000]);
+  // decision 366: every version of a class alike, heroes' own included
+  const tough = name => ['Tactical_Health', 'Shield_Points', 'Shield_Refresh_Rate', 'Build_Cost_Credits'].map(k => t(name).num(k, NaN));
+  for (const n of ['Viscount_Star_Defender_RA', 'War_Mon_Mothma_Viscount', 'War_Viscount_Hunter'])
+    assert.deepEqual(
+      [...tough(n), t(n).str('Armor_Type')],
+      [450000, 300000, 2000, 1250000, t('Assertor_Super_Star_Destroyer').str('Armor_Type')],
+      n
+    );
+  // decision 379: her rating follows, below an Executor's; the hunter's is half as much again
+  const rated = n => t(n).num('AI_Combat_Power', 0);
+  assert.deepEqual(['Viscount_Star_Defender_RA', 'War_Mon_Mothma_Viscount', 'War_Viscount_Hunter'].map(rated), [55000, 55000, 80000]);
+  assert.ok(rated('Viscount_Star_Defender_RA') < rated('Executor_Star_Dreadnought'));
+  for (const n of ['Eclipse_Star_Dreadnought', 'War_Palpatine_Eclipse_II', 'War_Tyber_Zann_Eclipse'])
+    assert.deepEqual(tough(n), [640000, 300000, 2000, 1500000], n);
+  for (const n of ['Executor_Star_Dreadnought', 'Piett_Executor', 'War_Wedge_Lusankya'])
+    assert.deepEqual(tough(n), [450000, 300000, 2000, 1250000], n);
+  for (const n of ['Subjugator_CIS', 'Subjugator_Zann_CU', 'War_Tyber_Zann_Subjugator'])
+    assert.deepEqual(tough(n), [340000, 190000, 1300, 600000], n);
+  for (const n of ['Assertor_Super_Star_Destroyer', 'War_Palpatine_Assertor']) assert.deepEqual(tough(n), [190000, 130000, 500, 200000], n);
+  for (const n of ['Mandator_II_E', 'Mandator_II_TR']) assert.deepEqual(tough(n), [300000, 90000, 900, 300000], n);
+  assert.deepEqual(tough('Praetor_Battlecruiser_E'), [335000, 75000, 750, 500000]);
+  assert.deepEqual(tough('MC80A_Star_Cruiser_RA'), [120000, 90000, 900, 22000]);
+  for (const n of ['Karabos_Destroyer_CU', 'Invincible_E']) assert.deepEqual(tough(n), [100000, 50000, 400, 14250], n);
   // the AI's catalogue was filled after the overlay
-  assert.equal(catalogue('Empire').find(c => c.type === t('Assertor_Super_Star_Destroyer'))?.pop, 80, 'catalogue sees 80 population');
+  assert.equal(catalogue('Empire').find(c => c.type === t('Assertor_Super_Star_Destroyer'))?.pop, 60, 'catalogue sees 60 population');
+  // decision 322: every version of a class takes the same room, heroes' own included
+  const room = {
+    Mandator_II_E: 65,
+    Mandator_II_R: 65,
+    Praetor_Battlecruiser_U: 80,
+    War_Vengeance_Dreadnaught_E: 90,
+    War_Expanse_Dreadnought_RA: 100,
+    War_Consortium_Dreadnought_CU: 100,
+    War_Tyber_Zann_Consortium: 100,
+    Subjugator_Zann_CU: 100,
+    Executor_Star_Dreadnought: 110,
+    Piett_Executor: 110,
+    Viscount_Star_Defender_RA: 110,
+    War_Mon_Mothma_Viscount: 110,
+    War_Viscount_Hunter: 110,
+    Eclipse_Star_Dreadnought: 110,
+    War_Palpatine_Eclipse_II: 110,
+    War_Palpatine_Assertor: 60,
+    Assertor_Encounter: 1
+  };
+  for (const [name, pop] of Object.entries(room)) assert.equal(t(name)?.num('Population_Value', 0), pop, name);
   // idempotent on a restore-style second run
   const before = JSON.stringify(vals('Assertor_Super_Star_Destroyer', ALL));
   prepareWarGalaxy(g, { restore: true });

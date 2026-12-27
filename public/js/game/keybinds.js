@@ -71,11 +71,17 @@ export const ACTIONS = [
   { id: 'ORBITAL_MAP', page: 5, extra: { col: 1, row: 18 }, label: 'Planetary: Map', keys: ['KeyM'] },
   // Galactic War fork: auto command in a war battle (war/autocommand.js, decision 160); U is free in RTS and Battlefront
   { id: 'WAR_AUTO_COMMAND', page: 5, extra: { col: 1, row: 19 }, label: 'Auto command', keys: ['KeyU'] },
+  // Galactic War fork: brings in the fleet that waits for its scout (war/scout.js)
+  { id: 'WAR_FLEET', page: 5, extra: { col: 0, row: 22 }, label: 'Bring in the fleet', keys: ['Shift+KeyU'] },
   // Galactic War fork: the officer's active skills (war/skillbar.js); at most two trees reach one
   { id: 'WAR_SKILL_1', page: 5, extra: { col: 0, row: 20 }, label: 'Officer ability 1', keys: ['KeyJ'] },
   { id: 'WAR_SKILL_2', page: 5, extra: { col: 1, row: 20 }, label: 'Officer ability 2', keys: ['Shift+KeyJ'] },
   // Galactic War fork: the war's missions, in a battle (war/battlenews.js)
   { id: 'WAR_MISSIONS', page: 5, extra: { col: 0, row: 21 }, label: 'War missions', keys: ['F4'] },
+  // Galactic War fork: the list of ships, in a war battle (war/roster.js)
+  { id: 'WAR_ROSTER', page: 5, extra: { col: 1, row: 22 }, label: 'Ships in the battle (hold)', keys: ['Tab'] },
+  // Galactic War fork: the chat window of a hosted war, in a battle (war/warchat.js); Enter has other work there
+  { id: 'WAR_CHAT', page: 5, extra: { col: 1, row: 21 }, label: 'War chat', keys: ['Backslash'] },
   { id: 'ORBITAL_SWITCH', page: 5, extra: { col: 0, row: 18 }, label: 'RTS: Switch Space / Land', keys: ['KeyO'] },
   // galactic map: step the selection through the player's own planets
   { id: 'NEXT_PLANET', page: 5, extra: { col: 0, row: 17 }, label: 'Next Own Planet', keys: ['Period'] },
@@ -253,6 +259,10 @@ const FALLBACK = {
   NumpadSubtract: 'Num -',
   NumpadDecimal: 'Num .',
   NumpadDivide: 'Num /',
+  ShiftLeft: 'Shift',
+  ShiftRight: 'Right Shift',
+  ControlLeft: 'Ctrl',
+  ControlRight: 'Right Ctrl',
   CapsLock: 'Caps Lock',
   ScrollLock: 'Scroll Lock',
   NumLock: 'Num Lock',

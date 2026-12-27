@@ -5,7 +5,7 @@
 //
 // No imports: vfs.js loads this.
 const OWN =
-  /^Data[\\/]+Art[\\/]+(?:Models|Textures)[\\/]+(WAR_(?:CARD_|RADAR_)?(?:MASS_SHADOW_GENERATOR|DARK_REAPER|CENTERPOINT|WORLDSHIP|TF_CARRIER(?:_PLAIN)?|VONG_[A-Z]+)(?:_[BL])?\.(?:ALO|PNG|DDS))$/i;
+  /^Data[\\/]+Art[\\/]+(?:Models|Textures)[\\/]+(WAR_(?:CARD_|RADAR_)?(?:MASS_SHADOW_GENERATOR|DARK_REAPER|CENTERPOINT|WORLDSHIP|TF_CARRIER(?:_PLAIN)?|VENGEANCE|(?:REBEL|ZANN)_DREADNOUGHT|VONG_[A-Z]+|PLATING_[A-Z]+|MISSILE)(?:_[BL])?\.(?:ALO|PNG|DDS))$/i;
 
 /** The address of one of the fork's own art files, or null for any other file. */
 export function warArt(path) {

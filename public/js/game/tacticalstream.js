@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 // Transport boundary for a tactical simulation. Peers own separate baselines.
 // A delayed peer skips intermediate poses but keeps the intervening effects.
 import { tacticalChanges, tacticalPatched } from './spacepatch.js';
@@ -5,6 +6,11 @@ import { CampaignPublisher, CampaignSubscriber } from './campaignstream.js';
 
 const outgoing = { campaignState: 'battleState', campaignRefresh: 'battleRefresh', campaignAck: 'battleAck' };
 const incoming = Object.fromEntries(Object.entries(outgoing).map(([name, wire]) => [wire, name]));
+
+// 15 updates a second. The battle steps 30 times a second, so an update falls due just as a step ends: one that ends
+// a little early still sends it instead of leaving it to the step after.
+const INTERVAL = 1000 / 15,
+  EARLY = 12;
 
 export class TacticalStream {
   constructor(lock, view) {
@@ -95,7 +101,8 @@ export class TacticalStream {
   }
 
   record(events) {
-    for (const event of events) this.events.push([++this.sequence, event]);
+    // Galactic War fork: `codec` (war/battlepatch.js), set by the host of a war's battle, sends smaller updates
+    for (const event of events) this.events.push([++this.sequence, this.codec ? this.codec.tidyEvent(event) : event]);
     // Expire old cosmetic effects if a connection stops acknowledging.
     if (this.events.length > 2048) this.events.splice(0, this.events.length - 2048);
   }
@@ -105,9 +112,10 @@ export class TacticalStream {
     if (!publisher || !lock.started || lock.closed || lock.resyncing || !this.view.available()) return;
     const { paused, speed, over } = lock.game;
     const stopped = !!(paused || over);
-    if (now < this.next && this.stopped === stopped) return;
+    if (now < this.next - EARLY && this.stopped === stopped) return;
+    const onTime = !stopped && this.stopped === false && Math.abs(now - this.next) < INTERVAL;
     this.stopped = stopped;
-    this.next = now + (stopped ? 250 : 1000 / 15);
+    this.next = onTime ? this.next + INTERVAL : now + (stopped ? 250 : INTERVAL);
     const peers = lock.peers.filter(peer => !lock.gone.has(peer));
     const ready = peers.filter(peer => {
       const connection = publisher.connections.get(peer);
@@ -121,11 +129,11 @@ export class TacticalStream {
       return connection.refresh;
     });
     if (!ready.length) return;
-    const snapshot = this.view.capture();
-    const common = { tick: this.view.tick ?? lock.tick, paused: !!paused, speed, snapshot };
+    const snapshot = this.codec ? this.codec.tidy(this.view.capture()) : this.view.capture(); // Galactic War fork
+    const common = { tick: this.view.tick ?? lock.tick, paused: !!paused, speed, snapshot, report: lock.game.reportView?.outcome?.() || null };
     const differences = new Map();
     const difference = (before, after) => {
-      if (!differences.has(before.common)) differences.set(before.common, tacticalChanges(before.common, after.common));
+      if (!differences.has(before.common)) differences.set(before.common, (this.codec?.changes || tacticalChanges)(before.common, after.common));
       const patch = differences.get(before.common);
       if (!patch && before.through === after.through) return null;
       const result = patch ? { common: patch } : {};
@@ -154,6 +162,7 @@ export class TacticalStream {
     const fresh = events.filter(([id]) => id > this.sequence).map(([, event]) => event);
     await this.view.apply(common.snapshot, fresh);
     if (lock.closed) return;
+    if (common.report) lock.game.reportView?.receiveOutcome?.(common.report);
     this.sequence = through;
     lock.tick = common.tick;
     if (!lock.applyPause) return;

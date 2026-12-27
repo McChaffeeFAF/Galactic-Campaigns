@@ -4,6 +4,7 @@
 // and nothing of it is remembered from one frame to the next: each jet is what its number and the time make it.
 import * as THREE from 'three';
 import { Ribbons, line, smooth } from './ribbons.js';
+import { ASTERN, shownTurn } from './shownpose.js';
 
 const MOST = 12000; // vertices
 const [JET, GLOW, SPARK, STEAM, SMOKE] = [0, 1, 2, 3, 4];
@@ -71,7 +72,8 @@ void main() {
   gl_FragColor = vec4(c * power, clamp(a * power, 0.0, 1.0));
 }`;
 
-const _o = new THREE.Vector3(),
+const _q = new THREE.Quaternion(),
+  _o = new THREE.Vector3(),
   _n = new THREE.Vector3(),
   _d = new THREE.Vector3(),
   _x = new THREE.Vector3(),
@@ -99,11 +101,12 @@ export class HullFires extends Ribbons {
     const s = object.scale.x || 1,
       own = scar.own,
       r = scar.r * s;
-    _o.set(scar.x, scar.y, scar.z).multiply(object.scale).applyQuaternion(object.quaternion).add(object.position);
+    shownTurn(object, _q);
+    _o.set(scar.x, scar.y, scar.z).multiply(object.scale).applyQuaternion(_q).add(object.position);
     const far = this.cam.distanceTo(_o),
       t = this.time;
     if (r < far * 0.002) return; // (a point or two of the picture)
-    _n.set(scar.nx, scar.ny, scar.nz).applyQuaternion(object.quaternion);
+    _n.set(scar.nx, scar.ny, scar.nz).normalize().applyQuaternion(_q);
     // it gasps: some seconds of fire, and then less
     const gasp = smooth(
         Math.min(1, Math.max(0, 0.68 + 0.6 * Math.sin(t * (0.55 + 0.4 * own) + own * 60) + 0.25 * Math.sin(t * 2.7 + own * 90)))
@@ -120,7 +123,7 @@ export class HullFires extends Ribbons {
     _y.crossVectors(_n, _x);
     if (!flesh && away > 0) {
       // smoke behind the flames, that the ship leaves astern
-      _d.set(-1, 0, 0).applyQuaternion(object.quaternion);
+      _d.set(...ASTERN).applyQuaternion(_q);
       for (let i = 0; i < POINTS; i++) {
         const v = i / (POINTS - 1);
         this.path[i]

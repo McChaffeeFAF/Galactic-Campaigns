@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { shakeCamera } from './camerashake.js';
@@ -91,6 +92,25 @@ export class Cinematic {
     return shot;
   }
 
+  /**
+   * Galactic War fork: seconds of the battle since the last picture. The battle's own clock goes in steps, 30 a second and only some 15 in
+   * a battle that is streamed from a host, while its ships are drawn moving between them: a camera that went by it stood still and
+   * leapt. This one runs with the pictures, at the battle's pace, and is drawn to the battle's clock; it stops when that does.
+   */
+  elapsed(time, dt) {
+    const before = this.lastTime ?? time;
+    this.stood = time === this.stepAt ? (this.stood || 0) + (dt || 0) : 0;
+    this.stepAt = time;
+    if (!(dt > 0) || Math.abs(time - before) > 1) {
+      this.lastTime = time;
+      return Math.max(0, time - before);
+    }
+    if (this.game.paused || this.stood > 0.5) return 0;
+    const step = Math.max(0, dt * (this.game.speed || 1) + (time - before) * (1 - Math.exp(-2 * dt)));
+    this.lastTime = before + step;
+    return step;
+  }
+
   frame(dt) {
     if (this.sequence) {
       if (!this.sequence.frame(dt)) this.stop();
@@ -105,10 +125,7 @@ export class Cinematic {
       return;
     }
     const time = this.game.world.time;
-    if (Number.isFinite(time)) {
-      dt = Math.max(0, time - (this.lastTime ?? time));
-      this.lastTime = time;
-    }
+    if (Number.isFinite(time)) dt = this.elapsed(time, dt); // Galactic War fork: smoothly
     let shot = this.shot;
     if (shot) shot.t += dt;
     if (!shot || shot.t + 1e-8 >= shot.duration || !this.visible(shot.unit)) shot = this.shot = this.nextShot();

@@ -14,6 +14,8 @@ import {
 } from '../public/js/game/war/ai/goals.js';
 
 // a line of planets: Coruscant - Kuat - Fondor - Byss - The Maw - Far, plus a rich enemy world off Fondor
+const { mayMiss } = await import('../public/js/game/war/ai/goals.js');
+const { foughtBetween } = await import('../public/js/game/war/multiside.js');
 const names = ['Coruscant_GC', 'Kuat_GC', 'Fondor_GC', 'Byss_GC', 'The_Maw_GC', 'Far_GC', 'Rich_GC'];
 const lanes = [
   [0, 1],
@@ -128,6 +130,35 @@ const think = (a, run, dt = 10) => {
   assert.deepEqual(begun, [2]);
   assert.equal(g.warEra, 2);
   assert.deepEqual([a.era.ready, a.era.tally], [{}, {}], 'the new era counts afresh');
+  // a battle of three sides: one battle won, but every main faction beaten in it counts against the goals that name it
+  a.battleFought(['CIS', 'RebelAlliance'], 1);
+  a.battleAlso([['CIS'], ['RebelAlliance'], ['Empire']], 'RebelAlliance', ['CIS', 'RebelAlliance']);
+  assert.deepEqual(a.era.tally.REBELALLIANCE.won, { CIS: 1 });
+  assert.deepEqual(a.era.tally.REBELALLIANCE.also, { EMPIRE: 1 });
+  a.battleAlso([['CIS'], ['RebelAlliance']], 'RebelAlliance', ['CIS', 'RebelAlliance']);
+  assert.deepEqual(a.era.tally.REBELALLIANCE.also, { EMPIRE: 1 }, 'two sides: nothing more to count');
+  // a fought one a third team won: that team is heard as the winner, not the defender (multiside.js foughtBetween)
+  {
+    const r = {
+        sides: ['CIS', 'RebelAlliance', 'Empire'],
+        warWinner: 'Empire',
+        warTeams: [['CIS'], ['RebelAlliance'], ['Empire']].map(factions => ({ factions }))
+      },
+      [between, won] = foughtBetween(r, 1);
+    assert.deepEqual([between, won], [['Empire', 'RebelAlliance'], 0]);
+    assert.deepEqual(foughtBetween({ ...r, warWinner: 'RebelAlliance' }, 1), [r.sides, 1]);
+    assert.deepEqual(foughtBetween({ sides: ['CIS', 'Empire'] }, 0), [['CIS', 'Empire'], 0]);
+    a.era.tally = {};
+    a.battleFought(between, won);
+    a.battleAlso(
+      r.warTeams.map(t => t.factions),
+      r.warWinner,
+      between
+    );
+    assert.deepEqual([a.era.tally.EMPIRE.won, a.era.tally.EMPIRE.also], [{ REBELALLIANCE: 1 }, { CIS: 1 }]);
+    assert.equal(a.era.tally.REBELALLIANCE, undefined, 'the beaten defender won nothing');
+  }
+  a.era.tally = {};
   assert.deepEqual(judge('RebelAlliance', 3), [false, false]);
   // a dead main faction isn't waited for
   g.planets[1].owner = g.planets[2].owner = 'Pirates';
@@ -136,6 +167,27 @@ const think = (a, run, dt = 10) => {
   a.era.level = 5;
   judge('Empire', 0, loose);
   assert.equal(a.era.level, 5, 'the last era stays');
+  // decision 332: an era that goes on for long asks for a line less, and later another, never fewer than half
+  const long = { ...goalNow, also: ['a', 'b', 'c'].map(id => ({ id, label: id, need: 1, have: () => (id === 'a' ? 1 : 0) })) };
+  a.era = { level: 3, since: a.time, ready: {}, tally: {} };
+  g.planets[1].owner = 'Empire';
+  a.time += ERA_RULES.hold[3];
+  const ready = () => 'EMPIRE' in a.era.ready;
+  judge('Empire', 3, long);
+  a.time = a.era.since + ERA_RULES.relief * 2 - 10;
+  judge('Empire', 3, long);
+  assert.ok(!ready(), 'two of four, with one to spare');
+  assert.equal(mayMiss(states.Empire), 1, 'and the panel says so');
+  a.time += 20;
+  judge('Empire', 3, long);
+  assert.equal(a.era.level, 4, 'two to spare');
+  a.era = { level: 3, since: a.time - ERA_RULES.relief * 9, ready: {}, tally: {} };
+  states.Empire = {};
+  const none = { ...long, also: long.also.map(l => ({ ...l, have: () => 0 })) };
+  judge('Empire', 3, none);
+  a.time += ERA_RULES.hold[3];
+  judge('Empire', 3, none);
+  assert.equal(a.era.level, 3, 'one of four never is');
 }
 
 {

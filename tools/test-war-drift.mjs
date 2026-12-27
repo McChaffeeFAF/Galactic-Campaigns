@@ -10,7 +10,7 @@ const ship = (guns, more = {}) => ({
   y: 0,
   heading: Math.PI,
   sizeClass: 'CAPITAL',
-  type: { categories: () => new Set(more.categories || []) },
+  type: { categories: () => new Set(more.categories || []), str: () => '' },
   engineAlive: () => true,
   guns,
   ...more
@@ -40,7 +40,7 @@ const fly = (w, u, steps = 400, t = target) => {
     seen = fly(world, u);
   assert.equal(seen.length, 400, 'it always has somewhere to go');
   assert.ok(
-    seen.every(p => p.d < RANGE * 0.9 && p.d > RANGE * 0.4),
+    seen.every(p => p.d < RANGE && p.d > RANGE * 0.5),
     'on its ring'
   );
   assert.equal(u.warDrift.dir, -1, 'its stronger side in');
@@ -51,7 +51,7 @@ const fly = (w, u, steps = 400, t = target) => {
   const seen = fly(world, ship([100, 0, 0, 0])),
     ds = seen.map(p => p.d);
   assert.equal(seen.length, 400);
-  assert.ok(Math.min(...ds) < RANGE * 0.62 && Math.max(...ds.slice(60)) > RANGE * 0.72, 'in and out');
+  assert.ok(Math.min(...ds) < RANGE * (DRIFT.near + 0.07) && Math.max(...ds.slice(60)) > RANGE * (DRIFT.far - 0.08), 'in and out');
   assert.ok(Math.max(...ds) < RANGE, 'always in firing distance');
 }
 // near the map's edge it turns back

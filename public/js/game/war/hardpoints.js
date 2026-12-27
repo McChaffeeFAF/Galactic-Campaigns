@@ -17,7 +17,9 @@
 import { db, particleFile } from '../../gamedata.js';
 import { refreshMods } from '../abilities.js';
 import { isWarBattle } from './battlemap.js';
-import { applyWarWeapons } from './typeoverlay.js';
+import { applyWarWeapons, applyWarHulls } from './typeoverlay.js';
+import { applyBigParts, applyHeroParts } from './bigparts.js';
+import { applyWarColours } from './factions.js';
 import { applyCraftPower } from './autopower.js';
 import { applyHeroCraft } from './herocraft.js';
 
@@ -43,6 +45,10 @@ export function warHardpointsFor(setup, rules = HARDPOINT_RULES) {
   if (!isWarBattle(setup)) return null;
   // every battle page, worker and host comes through here before its ships are made
   if (db.types?.size) {
+    applyWarHulls(db);
+    applyBigParts(db); // decision 343
+    applyHeroParts(db); // decision 373
+    applyWarColours(db); // decision 338
     applyWarWeapons(db);
     applyHeroCraft(db);
     applyCraftPower(db); // a battle finished without being fought goes by the map's figures
@@ -206,9 +212,9 @@ export class WarHardpoints {
 
 /**
  * The unit's turn rate from its base: the commander's fit and aura (war/commanderbattle.js, u.warCmdTurn) times the
- * hardpoint factor (u.warHpTurn). The one place a war battle sets turnRate, so neither overwrites the other.
+ * hardpoint factor (u.warHpTurn) and a charging Siege Salvo's (u.warShotTurn, war/siegesalvo.js). The one place a war battle sets turnRate, so neither overwrites the other.
  */
 export function composeTurn(u) {
   if (u.warBaseTurn === undefined) u.warBaseTurn = u.turnRate;
-  if (Number.isFinite(u.warBaseTurn)) u.turnRate = u.warBaseTurn * (u.warCmdTurn ?? 1) * (u.warHpTurn ?? 1);
+  if (Number.isFinite(u.warBaseTurn)) u.turnRate = u.warBaseTurn * (u.warCmdTurn ?? 1) * (u.warHpTurn ?? 1) * (u.warShotTurn ?? 1);
 }

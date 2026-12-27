@@ -14,6 +14,7 @@
 // Cost: each faction thinks every THINK_SECONDS, staggered across factions, and each garrison is
 // looked at once every GARRISON_SECONDS, staggered across planets (decision 86), so the work per
 // step stays flat however many ships there are.
+import { commanderNids, commandersOf, shipsAlive } from '../commanders.js';
 import { orderMove } from '../../fleets.js';
 import { isHumanFaction, stampIds } from '../../galaxy.js';
 import { STATUS } from '../../airoute.js';
@@ -38,18 +39,24 @@ import { shroudStep } from '../shroud.js';
 import { shroudWarStep } from '../shroudwar.js';
 import { drawVeil } from '../shroudtaint.js';
 import { vongStep } from '../vong.js';
+import { simRandomState } from '../../simrandom.js';
 import { createStarHunt } from './starhunt.js';
 import { createStarForge } from './starforge.js';
 import { createSaving } from './saving.js';
+import { createBreakout } from './breakout.js';
+import { createGifts } from './gifts.js';
+import { createMissions } from './missions.js';
 import { popularDiscontent } from '../rebels.js';
 import { unrest } from '../unrest.js';
 import { applyMawStarBase, raiseKaas, trimLehon } from '../mawbase.js';
 import { garrisonIndependents } from '../independents.js';
 import { heroesToCome, tendEraHeroes } from '../eraheroes.js';
 import { tendHeroShips } from '../heroships.js';
+import { tendAlarms } from '../alarm.js';
 import { leadRogues, nameRebels, tendWarEnd } from '../warend.js';
 import { nameEmpire, tendDarkEmpire } from '../darkempire.js';
 import { fillContrast } from '../autopower.js';
+import { coopIncome, coopStep, coopYards, createCoop } from '../coop.js';
 
 /**
  * A record the AI commands: a starship or a squadron. Not a company, and not one of Remake's
@@ -80,9 +87,13 @@ export const FLEET_CAPS = { leader: 150, main: 400, sector: 300, garrison: 100 }
 export class WarAI {
   static async create(game, options = {}) {
     const ai = new WarAI(game, options);
+    // Its dice begin where the war's own do: until 2026-12-25 every war threw the same ones. (Reading the state draws nothing.)
+    ai.random = { seed: simRandomState().reduce((n, x) => Math.imul(n ^ x, 0x01000193) >>> 0, 0x811c9dc5) };
     await ai.loadContrast();
     if (options.goals !== false) ai.behaviours.push(createGoals(ai, options));
+    createBreakout(ai); // a Death Star that is shut in
     createRunaway(ai); // over what the goals say: the rest turn on a side that is winning
+    createCoop(ai); // ... and those without players on the side most players are on
     if (options.spending !== false) ai.behaviours.push(createSpending(ai, options));
     if (options.fighting !== false) {
       // the hunt for a Death Star (decision 229) picks its fleets before the attacks do
@@ -95,7 +106,9 @@ export class WarAI {
       createStarForge(ai);
       createSaving(ai); // over those two; the Sith's and the Reaper's builders below count their own
       ai.behaviours.push(createHunter(ai), createMassShadow(ai), createDarkReaper(ai), createCenterpoint(ai));
+      createGifts(ai); // over all of them
     }
+    if (options.goals !== false) ai.behaviours.push(createMissions(ai)); // decision 381
     if (options.leaders !== false) ai.behaviours.push(createLeaders(ai, options));
     if (options.heroes !== false) ai.behaviours.push(createHeroes(ai, options));
     return ai;
@@ -175,6 +188,7 @@ export class WarAI {
     // regular payments only, before any stall boost below
     popularDiscontent(this.g, payments);
     unrest(this.g, payments); // and a large main faction's to those well behind it (decision 280)
+    coopIncome(this, payments); // and a little to those without players while the players crowd onto one side
     for (const pay of payments || []) {
       const side = this.sides.get(key(pay.owner));
       if (!side?.stalled || !(side.shortfall > 0) || !(pay.amount > 0)) continue;
@@ -213,19 +227,26 @@ export class WarAI {
     return true;
   }
   completed(q, record) {
-    if (q.commander) return this.game.commander?.completed(record, q);
+    if (q.commander)
+      return commandersOf(this.game)
+        .find(c => c.lane === q.lane)
+        ?.completed(record, q);
+    const side = this.sides.get(key(q.owner));
+    if (q.gift && side?.gifts?.laid) side.gifts.laid = side.gifts.laid.filter(x => x.gift !== q.gift);
     if (!record || !Number.isInteger(q.warFleet)) return;
-    const side = this.sides.get(key(q.owner)),
-      fleet = side?.fleets.get(q.warFleet);
+    const fleet = side?.fleets.get(q.warFleet);
     if (fleet && Number.isInteger(record.nid)) fleet.members.add(record.nid);
     else if (fleet) (fleet.pendingRecords ||= []).push(record);
   }
   failed() {}
 
   update(dt) {
-    this.game.commander?.update(dt);
+    const commanders = [...commandersOf(this.game)],
+      live = commanders.length ? shipsAlive(this.g) : null;
+    for (const c of commanders) c.update(dt, live);
     const before = this.time;
     this.time += dt;
+    coopStep(this, dt);
     reapStep(this); // the Dark Reaper's aura
     centerpointStep(this);
     shroudStep(this);
@@ -275,11 +296,11 @@ export class WarAI {
   /** Where every ship of a side is: nid -> { record, fleet (engine fleet object) }. */
   index(side) {
     const at = new Map(),
-      commander = this.game.commander; // the player's own fleet in the sandbox is never the AI's (war/commander.js)
+      theirs = commanderNids(this.g); // a player's own fleet is never the AI's (war/commander.js)
     for (const f of this.g.fleets) {
       if (key(f.owner) !== key(side.faction)) continue;
       for (const u of f.units)
-        if (Number.isInteger(u.nid) && !u.dead && isShip(u) && !commander?.owns(u)) at.set(u.nid, { record: u, fleet: f });
+        if (Number.isInteger(u.nid) && !u.dead && isShip(u) && !theirs.has(u.nid)) at.set(u.nid, { record: u, fleet: f });
     }
     return at;
   }
@@ -358,6 +379,7 @@ export class WarAI {
     }
     tendEraHeroes(this);
     tendWarEnd(this); // decisions 73 to 79
+    tendAlarms(this); // decisions 347 and 348
     tendDarkEmpire(this); // decision 195
     tendHeroShips(this); // decision 187
     side.counter++;
@@ -407,6 +429,7 @@ export class WarAI {
       centerpoint: this.centerpoint && structuredClone(this.centerpoint),
       shroud: this.shroud && structuredClone(this.shroud),
       vong: this.vong && structuredClone(this.vong),
+      coop: this.coop && structuredClone(this.coop),
       nextId: this.nextId,
       sides: [...this.sides.values()].map(s => ({
         faction: s.faction,
@@ -418,6 +441,8 @@ export class WarAI {
         forged: s.forged,
         shadow: s.shadow && structuredClone(s.shadow),
         reaper: s.reaper && structuredClone(s.reaper),
+        gifts: s.gifts && structuredClone(s.gifts),
+        missions: s.missions && structuredClone(s.missions),
         shortfall: s.shortfall,
         claimSkip: s.claimSkip,
         heroReview: s.heroReview,
@@ -448,6 +473,8 @@ export class WarAI {
     this.shroud = snap.shroud && structuredClone(snap.shroud);
     drawVeil(this);
     this.vong = snap.vong && structuredClone(snap.vong);
+    this.coop = snap.coop && structuredClone(snap.coop); // (none in an older save: it begins at nothing)
+    coopYards(this);
     this.nextId = snap.nextId || 1;
     this.sides = new Map();
     for (const s of snap.sides || []) {
@@ -464,6 +491,8 @@ export class WarAI {
         ...(s.forged ? { forged: true } : {}),
         ...(s.shadow ? { shadow: structuredClone(s.shadow) } : {}),
         ...(s.reaper ? { reaper: structuredClone(s.reaper) } : {}),
+        ...(s.gifts ? { gifts: structuredClone(s.gifts) } : {}),
+        ...(s.missions ? { missions: structuredClone(s.missions) } : {}),
         ...(s.shortfall !== undefined ? { shortfall: s.shortfall } : {}),
         ...(s.claimSkip ? { claimSkip: { ...s.claimSkip } } : {}),
         ...(s.heroReview !== undefined ? { heroReview: s.heroReview } : {})

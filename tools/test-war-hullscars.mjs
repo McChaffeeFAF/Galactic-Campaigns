@@ -5,6 +5,7 @@
 //   node tools/test-war-hullscars.mjs
 import assert from 'node:assert/strict';
 import * as THREE from '../public/vendor/three/build/three.module.js';
+import { HullFires } from '../public/js/game/war/hullfires.js';
 import { Hull, MOST } from '../public/js/game/war/hullcut.js';
 import { HullScars, SCARS } from '../public/js/game/war/hullscars.js';
 
@@ -138,16 +139,35 @@ assert.equal(scene.children.filter(c => c.isMesh && c.material === fx.material).
 
 // it stands where the ship stands
 u.obj.position.set(70, 5, 3);
-u.obj.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), 1);
+u.obj.matrix.makeRotationZ(1).setPosition(70, 5, 3); // (as unitposes.js does between two steps: the quaternion stays behind)
+const turned = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 1);
 fx.update(0.01, units, camera);
 const { mesh } = fx.ships.get(u);
-assert.ok(mesh.position.equals(u.obj.position) && mesh.quaternion.equals(u.obj.quaternion));
+assert.ok(mesh.position.equals(u.obj.position) && mesh.quaternion.angleTo(turned) < 1e-3, 'turned as the ship is drawn');
+{
+  // ... and so do its fires, whose smoke is left astern: the bow looks along -y
+  const fires = new HullFires(scene),
+    from = { x: 60, y: 0, z: 6, nx: 0, ny: 0, nz: 1, r: 9, own: 0.3 },
+    root = new THREE.Vector3(60, 0, 6).applyMatrix4(u.obj.matrix),
+    astern = new THREE.Vector3(0, 1, 0).applyQuaternion(turned),
+    far = camera.clone();
+  far.position.set(0, 0, 3000);
+  far.updateMatrixWorld(true);
+  fires.begin(0.1, far);
+  fires.vent(u.obj, from, 1, false, 200);
+  const at = fires.geometry.attributes.position.array,
+    middle = new THREE.Vector3();
+  for (let i = 0; i < fires.n; i++) middle.add(new THREE.Vector3().fromArray(at, i * 3).divideScalar(fires.n));
+  assert.ok(middle.distanceTo(root) < 60, 'it burns where the wound is drawn');
+  assert.ok(middle.sub(root).dot(astern) > 0);
+  fires.dispose();
+}
 u.obj.visible = false;
 fx.update(0.01, units, camera);
 assert.equal(mesh.visible, false);
 u.obj.visible = true;
 u.obj.position.set(0, 0, 0);
-u.obj.quaternion.identity();
+u.obj.updateMatrix();
 
 // a hard point lost: a wound, once
 u.hardpoints[0].alive = false;
@@ -221,6 +241,40 @@ for (let f = 0; f < 3000; f++) {
 sound(u);
 run(4);
 assert.ok(scars(u).length >= SCARS.ship - 2);
+
+{
+  // a fire keeps to its wound: hits round about move it a little at a time, it never leaps (the owner, 25 December 2026)
+  const v = ship(0, type);
+  units.push(v);
+  v.health = v.maxHealth * 0.1;
+  run(6);
+  const s = fx.ships.get(v),
+    at = () => new Map(s.burns.map(b => [b, [b.x, b.y, b.z]]));
+  assert.ok(s.burns.length >= 2);
+  let was = at(),
+    farthest = 0,
+    moved = 0;
+  for (let f = 0; f < 600; f++) {
+    if (f % 12 === 0) {
+      const o = s.burns[(f / 12) % s.burns.length].scar;
+      fx.queue.push({ u: v, x: o.x + Math.sin(f) * o.r * 0.6, y: o.y + Math.cos(f) * o.r * 0.6, z: o.z, r: o.r, kind: 0, age: 0 });
+    }
+    run(1 / 30);
+    const now = at();
+    for (const [b, p] of now) {
+      const q = was.get(b);
+      if (!q) assert.ok(b.heat < 0.1, 'a new one starts small');
+      else farthest = Math.max(farthest, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) / b.r);
+    }
+    for (const b of was.keys()) if (!now.has(b)) moved++;
+    was = now;
+  }
+  assert.ok(farthest < 0.08, `a fire leapt ${farthest.toFixed(2)} of its size in one picture`);
+  assert.ok(moved <= 3, `fires changed places ${moved} times`);
+  units.splice(units.indexOf(v), 1);
+  v.dead = true;
+  run(1 / 30);
+}
 
 // the whole battle's: bounded too, and counted right
 const fleet = Array.from({ length: 40 }, (_, i) => ship(i * 500, type, 1 + (i % 3) / 2));

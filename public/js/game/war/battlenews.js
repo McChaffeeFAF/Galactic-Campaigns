@@ -15,12 +15,17 @@ import { keyNames, keysOf, pressed } from '../keybinds.js';
 import { isWarBattle } from './battlemap.js';
 import { announceEra, leaderSays } from './eras.js';
 import { endMission, keepMissions, logMission, missionText, shroudText, sideOf, speakOmen, vongText, warMissions } from './omens.js';
+import { clearOfHeroes } from './topleft.js';
 import { warStyle } from './warstyle.js';
 
 const available = game =>
   typeof document !== 'undefined' && !!game?.human && !game.observer && !game.setup?.attract && isWarBattle(game.setup || {});
 
+// the heroes and commanders of both sides stay in sight while the player flies: Battlefront hides the whole command bar then
+const HEROES = 'body.space-shooter-on:not(.hud-hidden):not(.ss-scene) #hud#hud#hud > .heroframe:not(:empty) { display: block !important; }';
+
 export function installBattleNews(game) {
+  if (isWarBattle(game.setup)) warStyle('gw-heroes-css', HEROES);
   if (!available(game)) return;
   keepMissions(game, game.setup.warMissions);
   const at = game.ui?.bar?.movieAt;
@@ -107,7 +112,7 @@ export function installBattleNews(game) {
   // it all goes with the battle
   const timer = setInterval(() => {
     // below the line of hints across the top of the Overlord view
-    if (game.screenText) game.screenText.root.style.transform = game.spaceShooter?.state === 'command' ? 'translateY(44px)' : '';
+    clearOfHeroes(game.screenText, game.spaceShooter ? 44 : 0); // (or the heroes)
     if (!game.over && !game.modeSuspended) return;
     clearInterval(timer);
     removeEventListener('keydown', onKey, true);

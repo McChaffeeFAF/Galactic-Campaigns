@@ -3,11 +3,12 @@
 // The weapon of Malachor V, carried by an Interdictor. From era 2 (decision 258) the Sith set aside a share of their income for one and build
 // it at Malachor V, nowhere else. It travels with a main fleet. Parked one lane from a large enemy fleet it leaves that fleet
 // and deploys: everyone is told where it is aimed, and a minute later most ordinary ships there are crushed and the space
-// station with them. The planet stays. The generator is spent, and the next can't be deployed for a while.
+// station with them. The planet stays. The generator goes back to a main fleet, whose battles it
+// fights (shadowwell.js), and can't be deployed again for a while (decision 342; it was spent by the shot before).
 //
 // Three ways out: leave within the minute, destroy the carrier before it fires, or take Malachor V.
 //
-// All state is the side's own (`side.shadow`, saved by warai.js), as the ship itself is gone after the shot.
+// All state is the side's own (`side.shadow`, saved by warai.js).
 import { db } from '../../../gamedata.js';
 import { aiTypeBlocked, productionCost, queueAIProduction } from '../../galacticproduction.js';
 import { fiscalCycleSeconds, playerIncome } from '../../galacticeconomy.js';
@@ -194,13 +195,10 @@ export function createMassShadow(
       if (ai.time > due + SHADOW_PATIENCE) packUp(side, s, nid, 'battle');
       return;
     }
-    u.dead = true; // spent
-    f.units = f.units.filter(x => x !== u);
-    g.fleets = g.fleets.filter(x => x.units.length);
+    rejoin(side, nid); // decision 342: kept, and with a fleet again
     const own = deployed(side);
     if (own) side.fleets.delete(own.id);
     s.aim = null;
-    s.built = false;
     s.next = ai.time + SHADOW_EVERY;
     const planet = g.planets[p],
       there = [...new Set(g.fleets.filter(x => x.planet === p && !x.leg).map(x => x.owner))].filter(o => foe(side.faction, o)),

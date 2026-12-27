@@ -5,6 +5,7 @@ import { Beacons, beaconType } from './beacons.js';
 import { playerSpecial } from './superweapon.js';
 import { spaceCheat } from './cheats.js';
 import { useOfficerSkill } from './war/commanderbattle.js'; // Galactic War fork
+import { callFleet, fleetHeld, shipCalled } from './war/scout.js'; // Galactic War fork
 
 export const ids = list => list.map(e => e.id);
 const MANUAL = new Set(['move', 'face', 'formmove', 'attack', 'guard', 'stop']); // Galactic War fork: orders that hand a ship back
@@ -40,11 +41,16 @@ export function execute(world, player, cmd) {
   // it orders back to the commander first
   const war = world.warBattleAI;
   if (cmd.c === 'warAuto') return war ? war.setAuto(player, !!cmd.on) : { why: 'Not a war battle' };
+  if (cmd.c === 'warFleet') return callFleet(world, player); // the fleet that waits for its scout (war/scout.js)
   if (cmd.c === 'warSkill') return useOfficerSkill(world, player, cmd.slot | 0, cmd); // the officer's active skills (war/commanderbattle.js)
   if (war?.autoOn(player) && MANUAL.has(cmd.c)) war.handBack(player, cmd.c === 'formmove' ? (Array.isArray(cmd.p) ? cmd.p : []).map(([id]) => find(id)) : own());
   switch (cmd.c) {
     case 'cheat':
       return spaceCheat(world, player, cmd, own());
+    case 'pilot':
+      if (!world.squadronPilots) return { why: 'Squadrons cannot be flown in this battle' };
+      world.squadronPilots.order(player, cmd);
+      return {};
     case 'move': {
       const mine = own().filter(s => s.isSquad || s.isMobile || s.hasWeapons);
       endHunt(world, mine);
@@ -172,9 +178,14 @@ export function execute(world, player, cmd) {
     case 'reinforce': {
       const type = player.reinforcements.find(t => t.name === cmd.type);
       if (!type) return {};
+      if (fleetHeld(world, player)) return { why: 'Your fleet waits outside: bring it in first' }; // Galactic War fork
       const x = clampX(cmd.x),
         y = clampY(cmd.y);
+      // the ship of that type the player picked (reservechoice.js)
+      world.pickedShip = cmd.ship ?? null;
       const why = world.deployReinforcement(player, type, x, y, num(cmd.h));
+      world.pickedShip = null;
+      if (!why) shipCalled(player); // Galactic War fork
       return why ? { why } : {};
     }
     case 'special': {

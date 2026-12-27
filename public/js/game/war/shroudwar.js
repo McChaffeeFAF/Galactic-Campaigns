@@ -13,6 +13,7 @@
 // back: the worlds wake just the same, and it begins again from nothing.
 //
 // Deterministic, and no rolls. All state is in `ai.shroud`, saved by warai.js, in galactic seconds.
+import { commanded } from './commanders.js';
 import { db } from '../../gamedata.js';
 import { adjustCredits } from '../galacticeconomy.js';
 import { changeController } from '../galacticpolitics.js';
@@ -50,7 +51,7 @@ const log = (ai, event, planet, more) =>
   ai.goalEvents?.push({ time: Math.round(ai.time), faction: LOST, event: 'shroud-' + event, planet: planet?.name, ...more });
 
 /** Whether a ship is beyond it: heroes', players', mega ships and superweapons. */
-export const getsAway = (ai, u) => beyondReach(null, { type: typeOf(u) }) || !!ai.game?.commander?.owns?.(u);
+export const getsAway = (ai, u) => beyondReach(null, { type: typeOf(u) }) || commanded(ai.game, u);
 
 // ---- taking a world ----------------------------------------------------------------------------------------------------
 
@@ -194,7 +195,7 @@ export function swallow(ai) {
   if (!shroudVeiled(ai)) return 0;
   const zone = ai.game?.warZones?.at?.(s.home),
     here = parked(g, s.home).filter(f => key(f.owner) !== key(LOST));
-  if (!here.length || zone?.running || zone?.players?.length || here.some(f => f.units.some(u => ai.game?.commander?.owns?.(u)))) return 0;
+  if (!here.length || zone?.running || zone?.players?.length || here.some(f => f.units.some(u => commanded(ai.game, u)))) return 0;
   const ships = turn(ai, s.home, LOST);
   for (const owner of new Set(here.map(f => f.owner))) ai.game?.battles?.retreat?.(s.home, owner);
   if (ships) log(ai, 'swallowed', g.planets[s.home], { from: here[0].owner, ships });

@@ -5,11 +5,21 @@ import { db } from '../../gamedata.js';
 import { centerpointText } from './centerpointmap.js';
 import { announceEra, leaderSays } from './eras.js';
 import { endMission, logMission, shroudText, speakOmen, vongText } from './omens.js';
+import { bonusWords, missionWords } from './ai/missions.js';
+import { heardOf } from './sightings.js';
 import { showWarVictory } from './warend.js';
 
 /** A line of text on the screen for some seconds. */
-const say = (game, id, text, duration) =>
-  game.showScreenText({ id, textId: '', text, duration, variable: '', remove: false, teletype: true, color: '' });
+const say = (game, id, text, duration, color = '') => {
+  const line = { id, textId: '', text, duration, variable: '', remove: false, teletype: true, color };
+  game.showScreenText(line);
+  // in a war for many the galaxy goes on while this player is in a battle, on a page of its own over the map
+  game.warLink?.battle?.current?.frame?.contentWindow?.game?.showScreenText?.({ ...line });
+};
+const ALARM = '255 90 70';
+const planetLabel = p => db.t(p?.type.str('Text_ID')) || p?.name || '';
+const typeName = name => db.t(db.type(name)?.str('Text_ID')) || name;
+const clock = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 
 const NOTICES = {
   // the war's shared era changed (ai/goals.js, decisions 177 and 180)
@@ -128,6 +138,84 @@ const NOTICES = {
   warOmen(step) {
     if (this.commander) speakOmen(this, step);
   },
+  // a side's capital is attacked, holds, falls or is taken back; its Death Star is begun, or its shipyard is (alarm.js, decisions 347
+  // and 348). For that side's players, and who only watches
+  warAlarm(what, planet, { faction, by, capital, star, seconds = 0 } = {}) {
+    const key = x => String(x || '').toUpperCase(),
+      own = !this.galaxy?.observer && key(this.localFaction ?? this.me) === key(faction); // (who watches has a side only for the page's sake)
+    if (!this.commander || !(own || this.galaxy?.observer)) return;
+    const side = f => db.t(db.faction(f)?.str('Text_ID')) || f || 'an enemy',
+      at = db.t(planet.type.str('Text_ID')) || planet.name,
+      our = own ? 'your' : `the ${side(faction)}'s`,
+      Our = our[0].toUpperCase() + our.slice(1),
+      place = star ? `${at}, where ${our} Death Star is being built,` : `${at}, ${our} capital,`;
+    const text = {
+      attack: () =>
+        `${place} is under attack (${side(by)})! ${seconds ? `The battle opens to you for ${clock(seconds)}. Defend it.` : 'The battle is being fought. Defend it.'}`,
+      safe: () => `${at} has held.`,
+      lost: () =>
+        `${at} has fallen${by ? ` (${side(by)})` : ''}. ${star ? `${Our} Death Star is lost with it.` : `${Our} capital is lost.`}`,
+      back: () => `${at} is ${own ? 'yours' : `the ${side(faction)}'s`} again.`,
+      star: () =>
+        `${own ? 'Your side' : `The ${side(faction)}`} has begun a Death Star at ${at}. It is ready in ${clock(seconds)}. Defend ${at} until then.`,
+      built: () => `${Our} Death Star at ${at} is finished.`
+    }[what]();
+    const bad = what === 'attack' || what === 'lost';
+    if (this.planetViews) this.planetFlash(planet.index, what === 'attack');
+    if (bad && own) this.audio?.play?.('GUI_Enemy_Fleet_Alarm'); // (heard wherever the player's fleet is, unlike the map's other sounds: 162)
+    say(this, 'WAR_ALARM', text, what === 'safe' ? 6 : 15, bad ? ALARM : '');
+  },
+  // a mission for this side's commanders: a new one, one that is done, or one whose time is up (ai/missions.js, decision 381)
+  warMission(what, m = {}) {
+    if (!this.commander || this.galaxy?.observer) return; // (who watches would hear every side's)
+    const { title } = missionWords(this.galaxy, m),
+      names = m.names?.length > 1 ? `${m.names.slice(0, -1).join(', ')} and ${m.names.at(-1)}` : m.names?.[0],
+      prize = `${m.xp} XP${m.bonus ? ` and ${bonusWords(m.bonus)}` : ''}`;
+    if (what === 'new' && this.planetViews && Number.isInteger(m.p)) this.planetFlash(m.p, false);
+    if (what === 'done') this.audio?.play?.('GUI_Build_Complete');
+    say(
+      this,
+      'WAR_MISSION' + (what === 'done' ? '_DONE' : ''),
+      {
+        new: `New mission: ${title}. ${prize}.`,
+        done: `Mission done: ${title}. ${prize} for ${names}.`,
+        late: `Too late: ${title}. The mission is withdrawn.`
+      }[what],
+      what === 'late' ? 6 : 10
+    );
+  },
+  // a commander gave credits to the side, or the side used them (ai/gifts.js, decision 380). For its own players, and who only watches
+  warGift(what, { faction, who, kind, n = 0, name = '', p, type, seconds = 0 } = {}) {
+    if (!this.commander) return;
+    const at = p === undefined ? '' : planetLabel(this.galaxy.planets[p]),
+      ship = type ? typeName(type) : name,
+      sum = `${Math.round(n).toLocaleString('en-US')} credits`,
+      to = { project: `the ${name}`, flagship: `a ${name}`, chest: 'the war chest', world: `the defence of ${at}` }[kind],
+      about = at ? `the defence of ${at}` : ship ? `the ${ship}` : '';
+    const text = {
+      gave: () => `${who} gave ${sum} to ${to}.`,
+      project: () => `The ${name} is paid for, ${sum} of it by commanders. Building has begun.`,
+      flagship: () => `A ${ship} paid for by commanders is laid down at ${at}. She is ready in ${clock(seconds)}.`,
+      lost: () => `The ${ship} being built at ${at} is lost with its yard. ${sum} of what was given is left for another.`,
+      moved: () => `${sum} ${about ? `meant for ${about}` : 'left over'} went to the war chest.`
+    }[what]();
+    if (this.warLink?.chat) this.warLink.chat.add('', text);
+    else say(this, 'WAR_GIFT', text, 8);
+  },
+  // an enemy player's fleet is at a battle of this player's side (conflictzones.js greet, decision 353)
+  warFoe(planet, { id, name, faction, seconds = 0 } = {}) {
+    if (!this.commander) return;
+    const them = id && [...(this.galaxy.warOthers?.values() || [])].find(p => p.id === id);
+    if (them) heardOf(this.galaxy, (this.galaxy.warSeen ||= new Map()), them, planet.index);
+    const side = db.t(db.faction(faction)?.str('Text_ID')) || faction,
+      at = db.t(planet.type.str('Text_ID')) || planet.name;
+    say(
+      this,
+      'WAR_FOE',
+      `Commander ${name} (${side}) is at the battle at ${at}. ${seconds ? `It opens to you for ${clock(seconds)}.` : 'It is being fought.'}`,
+      10
+    );
+  },
   // the shroud takes a world, loses one, or is beaten (shroudwar.js, decision 270)
   warShroud(what, planet, { by } = {}) {
     if (!this.commander) return;
@@ -166,5 +254,8 @@ const NOTICES = {
     if (this.commander) say(this, 'WAR_GALAXY_GUN', `The Galaxy Gun has fired on ${db.t(planet.type.str('Text_ID')) || planet.name}.`, 9);
   }
 };
+
+/** Their names: a hosted war sends each to its players (war/warseats.mjs). */
+export const WAR_NOTICES = Object.keys(NOTICES);
 
 export const installWarNotices = GalacticGame => Object.assign(GalacticGame.prototype, NOTICES);

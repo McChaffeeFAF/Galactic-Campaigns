@@ -165,7 +165,7 @@ export function createOrbitals(ai) {
    * `urgent` places only those at or above ORBITAL_URGENT (shipyards, ahead of the fleets);
    * otherwise only those below it, with what the fleets left.
    */
-  return function orbitals(side, player, q, owned, reserve, urgent, most = ORBITALS_PER_THINK) {
+  function orbitals(side, player, q, owned, reserve, urgent, most = ORBITALS_PER_THINK) {
     const budget = () => player.credits - q.unpaid - reserve;
     const picks = [],
       first = !heavyAnywhere(side); // only one of them comes first
@@ -201,5 +201,20 @@ export function createOrbitals(ai) {
       placed++;
     }
     return placed;
-  };
+  }
+  /** The cheapest defence world p could get and hasn't: what its players' gifts pay for (gifts.js). */
+  orbitals.defence = (side, p) =>
+    !(p.station && p.spaceLevel > 0)
+      ? null
+      : structures(g, side.faction)
+          .filter(
+            s =>
+              ['outpost', 'cannon'].includes(s.role) &&
+              !hasRole(p, s.role) &&
+              !aiTypeBlocked(g, side.faction, s.type) &&
+              !aiProductionBlock(g, p.index, side.faction, s.type)
+          )
+          .map(s => s.type)
+          .sort((a, b) => a.num('Build_Cost_Credits', 0) - b.num('Build_Cost_Credits', 0))[0] || null;
+  return orbitals;
 }

@@ -80,11 +80,7 @@ export function stepHeroRespawns(game) {
           const sfx = type.str('SFXEvent_Hero_Respawned') || child.str('SFXEvent_Hero_Respawned');
           if (game.eventSound) game.eventSound(sfx, { story: true });
           else game.audio?.play(sfx);
-          const fleet = g.fleets.find(f => f.units.includes(record)) || null;
-          if (typeof document !== 'undefined')
-            import('./tutorialrewards.js')
-              .then(m => m.flashSpawned(game, q, fleet))
-              .catch(error => console.error(error));
+          if (typeof document !== 'undefined') game.heroRespawned?.(q, g.fleets.find(f => f.units.includes(record)) || null);
         }
         game.ai?.freeStores?.get(key(entry.owner))?.add(record);
         game.story && (game.story.objectCache = null);

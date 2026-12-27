@@ -21,6 +21,7 @@
 // loses the address's query (transit.js leaveTo).
 
 import { isWarBattle } from './battlemap.js';
+import { keyNames, keysOf } from '../keybinds.js';
 
 /**
  * Called on the sandbox galaxy's boot and restore (galactic.js), after the campaign settings set g.battleModes.
@@ -34,6 +35,12 @@ export function applyWarBattlefront(g, query = null) {
     g.warSandbox.battlefront = true;
     if (!modes.rts) modes.space = true;
   }
+  // the choices a war doesn't offer (Planetary, Battlefront Planetary), from a save made while the menu still did
+  if (modes.orbital || modes.rts) {
+    modes.space = !modes.rts;
+    delete modes.orbital;
+    delete modes.rts;
+  }
   if (query?.has('nospaceshooter')) modes.space = false;
   else if (query?.has('spaceshooter')) {
     modes.space = true;
@@ -44,6 +51,17 @@ export function applyWarBattlefront(g, query = null) {
 
 /** Whether a Battlefront battle runs the Overlord tactical view without the player's own setting: every war battle. */
 export const warOverlord = setup => isWarBattle(setup);
+
+/**
+ * What a war battle changes in the control rules of its Battlefront mode (controlrules.js), on the page and on the
+ * battle host, before the mode's script starts: no landing inside capital ships and no boarding. The openings are cut
+ * into the hulls our damage, death and hull-tone effects work on, and what boarding does to a ship is not part of the
+ * war's rules yet. The host tells its pages (ControlRules.netRows). Returns the rules.
+ */
+export function warControlRules(rules, setup) {
+  if (isWarBattle(setup)) for (const seat of ['Ship_Hangar', 'Boarding']) rules.allow(seat, false);
+  return rules;
+}
 
 /** The player a Battlefront entry (a unit, a squadron, a gunner seat pick) belongs to. */
 const ownerOf = e => (e?.isSeat ? e.ship?.player : e?.isSquad ? e.player : (e?.squad || e)?.player) || null;
@@ -74,8 +92,30 @@ export function warHasShips(world, human) {
 /** The deploy list's text with no ship to fly; null keeps upstream's ("more will be ready soon"). */
 export function warNoShipsText(game) {
   if (!warGame(game) || warHasShips(game.world, game.human)) return null;
+  // (a hosted war's: a fleet may come later, war/seatbattle.js)
+  if (game.setup?.campaign?.warControls)
+    return 'You have no ships in this battle.<br>Watch it from here, or bring in a fleet that is at the planet.';
   return 'Your fleet is gone.<br>The AI&#39;s ships fight on: watch the battle here, or retreat or auto resolve from the menu.';
 }
+
+/** The deploy list's text while the commander's next ships are still coming; null keeps upstream's (its own station's). */
+export const warWaitText = game =>
+  !warGame(game)
+    ? null
+    : game.scoutState?.s === 'lost'
+      ? 'Your scout is lost.<br>Bring in the rest of your fleet, or pull out.'
+      : 'None of your ships is ready.<br>Your next ones are on their way from your reserve.';
+
+/** The rows of the help card that hold in a war battle: nothing lands, and the tactical view is always there. */
+export const warHelpRows = (setup, rows) =>
+  isWarBattle(setup)
+    ? [
+        ...rows.filter(([, text]) => text !== 'Land on a free pad').map(([k, text]) => [k, text.replace(' (with overlord mode on)', '')]),
+        ...(keysOf('WAR_ROSTER').length
+          ? [[`${keyNames(keysOf('WAR_ROSTER').slice(0, 1))} (hold)`, 'The ships in the battle and to come']]
+          : [])
+      ]
+    : rows;
 
 /**
  * Whether the ship the player pilots passes through `o` (decision 132): in a war battle, any mobile ship of any side,

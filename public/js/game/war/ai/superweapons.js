@@ -36,7 +36,7 @@ import { db } from '../../../gamedata.js';
 import { planetCreditValue } from '../../planetstats.js';
 import { aiTypeBlocked, aiProductionBlock, queueAIProduction } from '../../galacticproduction.js';
 import { slotFor, activateSlot } from '../../abilityslots.js';
-import { hidden } from '../../galacticrelation.js';
+import { allied, hidden } from '../../galacticrelation.js';
 import { forceKind } from '../../galaxy.js';
 import { STATUS } from '../../airoute.js';
 import { applyWarTypes, DARK_EMPIRE_TYPES } from '../typeoverlay.js';
@@ -117,13 +117,6 @@ const tokens = raw =>
         .filter(Boolean)
     )
     .filter(g => g.length);
-
-const allied = (a, b) =>
-  key(a) === key(b) ||
-  !!db
-    .faction(a)
-    ?.list('Allies')
-    .some(n => key(n) === key(b));
 
 /** The engine calls this module makes, replaceable in tests. */
 export const ENGINE = {
@@ -465,6 +458,7 @@ export function createSuperweapons(ai, { engine = ENGINE } = {}) {
     const t = tools();
     // (each time, in flight too: a save doesn't keep the mark)
     if (fleet.task?.kind === 'strike' && !g.planets[fleet.task.target].destroyed) g.planets[fleet.task.target].warDoomed = side.faction;
+    delete fleet.shutIn;
     const pos = whereIs(all, weapon.nid);
     if (pos < 0) return; // in flight
     // only what is with it fights and flies with it; the rest catches up at its base (spending.js gather)
@@ -537,7 +531,10 @@ export function createSuperweapons(ai, { engine = ENGINE } = {}) {
       const here = g.planets[pos],
         // (a world it destroyed will do, as for shelter(): it flew between two of those without end)
         safe = key(here.owner) === key(side.faction) && here.spaceLevel > 0 && !(t.attackers(pos, side.faction) > 0);
-      if (safe) return; // new ships come to it here
+      if (safe) {
+        fleet.home = pos; // new ships come to it here (its base may have been lost, and it driven from there: they went on waiting for that)
+        return;
+      }
       const back = shelter(side, pos);
       if (back !== null) {
         if (!ai.moveFleet(side, fleet, back, at)) return;
@@ -551,8 +548,13 @@ export function createSuperweapons(ai, { engine = ENGINE } = {}) {
       fleet.gathering = false;
     }
     const dist = ownReach(g, side.faction, pos);
-    const best = pickTarget(g, side.faction, dist, p => odds(mine, t.defence(p, side.faction)) >= STRIKE_ODDS);
-    if (!best) return;
+    const best =
+      pickTarget(g, side.faction, dist, p => odds(mine, t.defence(p, side.faction)) >= STRIKE_ODDS) ||
+      ai.breakoutTarget?.(side, mine, dist, odds, STRIKE_ODDS);
+    if (!best) {
+      fleet.shutIn = pos; // its side opens a way (breakout.js, decision 384)
+      return;
+    }
     if (!ai.moveFleet(side, fleet, best.p, at, STATUS.ENEMY_UNDEFENDED)) return;
     const planet = g.planets[best.p];
     planet.warDoomed = side.faction;

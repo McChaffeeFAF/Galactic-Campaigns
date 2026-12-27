@@ -3,7 +3,7 @@
 //
 //   node tools/test-war-bomberroom.mjs
 import assert from 'node:assert/strict';
-import { bomberType, heldForBombers } from '../public/js/game/war/bomberroom.js';
+import { bomberType, heldForBombers, heldPlaces } from '../public/js/game/war/bomberroom.js';
 import { isWarMap } from '../public/js/game/war/entryareas.js';
 import { ConquestFleet } from '../public/js/game/spacefleet.js';
 
@@ -42,6 +42,26 @@ assert.equal(held(world(carrier(group(bomber, 4, 0, 0)))), 0, 'nor once they hav
 assert.equal(held(world({ ...carrier(group(bomber, 4)), dead: true })), 0, 'nor for a lost carrier');
 assert.equal(held(world({ ...carrier(group(bomber, 4)), hardpoints: [{ ...bay, alive: false }] })), 0, 'nor with its hangar gone');
 assert.equal(heldForBombers({ ...world(carrier(group(bomber, 4))), map: {} }, team, fighter, 50, size), 0, 'war battles only');
+
+// decision 307: beside an allied AI a third of the places is kept for the commanders' own carriers
+{
+  const ai = { id: 2, team },
+    seated = (...units) => ({ ...world(...units), warControl: { team: 1, seats: { commander: 1 }, ai: 2 } }),
+    of = (p, ...units) => units.flat().map(u => ({ ...u, player: p })),
+    kept = (w, p, t = fighter) => heldPlaces(w, team, p, t, 50, size),
+    mine = carrier(group(fighter, 4));
+  assert.equal(kept(seated(mine), ai), 17, "the AI's craft leave the commander a third");
+  assert.equal(kept(seated(mine), ai, bomber), 17, 'its bombers too');
+  assert.equal(kept(seated(mine, craft(fighter, 12)), ai), 5, 'less what the commander has up');
+  assert.equal(kept(seated(mine, craft(fighter, 17)), ai), 0, 'nothing more once the share is up');
+  assert.equal(
+    kept(seated(mine, of(ai, carrier(group(bomber, 4)))), player),
+    0,
+    "the commander's first craft don't wait for the AI's bombers"
+  );
+  assert.equal(kept(seated(mine, craft(fighter, 17), of(ai, carrier(group(bomber, 4)))), player), 17, 'past the share they do');
+  assert.equal(kept(world(mine), ai), 0, 'without a commander beside an AI all is as before');
+}
 
 // through the fleet: with 35 fighters up and bombers waiting, fighters stop and bombers launch
 const w = world(carrier(group(bomber, 4)), craft(fighter, 35)),

@@ -34,13 +34,17 @@
 //
 // Deterministic: it steps on the sim's tick (main.js stepAIs, spacebattleworker.js think) on w.time, walks the world's
 // own lists in order, breaks ties by entity id, and draws no random numbers. No state outside the world.
+import { heldBack } from './scout.js';
 import { WAR_MAP_SCALE, isWarBattle } from './battlemap.js';
 import { useAbility } from '../abilities.js';
 import { warUseAbilities } from './battleabilities.js';
 import { db } from '../../gamedata.js';
+import { sizeClass, spaceVictoryRelevant } from '../sim.js';
 import { simRandom } from '../simrandom.js';
 import { hasRetreatPrevention, retreatDisabled } from '../retreat.js';
 import { retreatPace } from './officertactics.js';
+import { megaAim } from './helm.js';
+import { behind, isInterdictor, prizeFor, prizes } from './interdiction.js';
 
 /** The values of decisions 135 to 141. Distances are at upstream's map scale; the battle multiplies them. */
 export const BATTLE_AI = {
@@ -56,6 +60,8 @@ export const BATTLE_AI = {
   retreatLost: 1 / 3, // ... and a third of the fleet lost
   reserveShare: 1, // decision 141: the waiting reserve counts in full
   screen: 3000, // decision 159: enemy craft this near a group's main ship are its fighters' first targets
+  craftOnly: 60, // decision 333: seconds a computer side of nothing but craft, its reserve too, fights a stronger one before it leaves
+  stranded: 60, // seconds a beaten side's last craft, which can't leave, hold out before they give up
   craft: true // decision 159: the AI runs its fighters and bombers with its groups (false: as before, for tests)
 };
 
@@ -76,8 +82,8 @@ export const popOf = t =>
 const heroType = t => [...t.categories()].some(c => c.includes('HERO')) || t.bool('Is_Named_Hero') || t.bool('Is_Generic_Hero');
 /** A mega ship (decision 112's list, heroes' own included: in battle it is a mobile station either way). */
 export const isMegaType = t => !!t && t.categories().has('DREADNOUGHT') && !NOT_MEGA.test(t.name);
-/** A main-ship rank: 3 a mega ship, 2 a hero capital ship, 1 a capital ship, 0 anything else. */
-export const rankOf = u => (isMegaType(u.type) ? 3 : BIG.has(u.sizeClass) ? (heroType(u.type) ? 2 : 1) : 0);
+/** A main-ship rank: 3 a mega ship, 2 a hero capital ship, 1 a capital ship, 0 anything else (an interdictor too: it stays back). */
+export const rankOf = u => (isMegaType(u.type) ? 3 : isInterdictor(u.type) ? 0 : BIG.has(u.sizeClass) ? (heroType(u.type) ? 2 : 1) : 0);
 /** Whether `a` would lead a group before `b`: rank, then population, then the older entity. */
 const before = (a, b) => rankOf(a) - rankOf(b) || popOf(a.type) - popOf(b.type) || b.id - a.id;
 
@@ -98,6 +104,8 @@ export function warship(u) {
   );
 }
 const shown = u => !!u && (!u.hyper || !!u.hyper.shown);
+/** A hero's squadron. */
+const named = q => heroType(q.type) || q.fighters.some(f => !f.dead && heroType(f.type));
 /** A squadron of corvettes. */
 const corvettes = q => q.fighters.some(f => !f.dead && f.sizeClass === 'CORVETTE');
 /**
@@ -110,6 +118,8 @@ const craft = q =>
 export const bomber = q =>
   !!q.isBomber || q.fighters.some(f => !f.dead && (f.type.bool('Is_Bomber', false) || f.type.categories().has('BOMBER')));
 const reserveShip = t => !t.list('Squadron_Units').length && !t.behaviors().has('FIGHTER_LOCOMOTOR');
+/** The same, or a squadron of corvettes: what keeps a side in a battle while it waits. */
+const reserveHull = t => reserveShip(t) || t.list('Squadron_Units').some(n => db.type(n) && sizeClass(db.type(n)) === 'CORVETTE');
 const power = t =>
   t.num('AI_Combat_Power', 0) ||
   t.list('Squadron_Units').reduce((n, m) => n + (db.type(m)?.num('AI_Combat_Power', 0) || 0), 0) ||
@@ -190,6 +200,9 @@ export function closestGroup(groups, at, r = Infinity) {
 export function chooseTarget(g, ctx) {
   const m = g.main,
     r = ctx.r;
+  // decision 363: a dreadnought the side has trapped, or the ship that traps its own
+  const prize = prizeFor(m, ctx.prizes, r, rankOf(m) > 0);
+  if (prize) return prize;
   if (g.anchor) {
     // a mega ship's group defends it first, fights what is in its own reach near it, else pushes with it
     const M = g.anchor.main,
@@ -216,7 +229,7 @@ export function chooseTarget(g, ctx) {
     }
     if (st) return { kind: 'station', unit: st };
     const any = closestGroup(ctx.enemies, m);
-    return any ? { kind: 'chase', ...any } : { kind: 'none' };
+    return any ? { kind: 'chase', ...any } : leftover(m, ctx);
   }
   let st = null,
     bd = Infinity;
@@ -234,7 +247,24 @@ export function chooseTarget(g, ctx) {
     const n = nearestIn(C, m);
     if (!big || C.pop > big.C.pop || n.d < big.d) big = { C, ...n };
   }
-  return big ? { kind: 'intercept', ...big } : { kind: 'none' };
+  return big ? { kind: 'intercept', ...big } : leftover(m, ctx);
+}
+
+/**
+ * Decision 370: with no ship and no station left to fight, the nearest of the structures that still hold an enemy side up (yards,
+ * naval outposts, cannon relays). Nobody attacked them, so a battle long won went on for an hour.
+ */
+function leftover(m, ctx) {
+  let T = null,
+    bd = Infinity;
+  for (const s of ctx.remains || []) {
+    const d = d2(s, m);
+    if (d < bd || (d === bd && s.id < T.id)) {
+      bd = d;
+      T = s;
+    }
+  }
+  return T ? { kind: 'station', unit: T } : { kind: 'none' };
 }
 
 export class WarBattleAI {
@@ -456,7 +486,34 @@ export class WarBattleAI {
       if (this.w.time - (this.hp.get(s)?.hitAt ?? -Infinity) <= k.distress) return true;
       return !!closestGroup(enemies, s, k.radius);
     });
-    const ctx = { enemies, stations: foes, distressed, defending: this.defending(team), r: k.radius, anchorChoice: null };
+    const remains =
+      enemies.length || foes.length
+        ? []
+        : this.w.units.filter(
+            u =>
+              !u.dead &&
+              !u.isMobile &&
+              !u.isStation &&
+              u.player?.id >= 0 &&
+              u.player.team !== team &&
+              !u.player.team.mapSide &&
+              u.targetableUnit !== false &&
+              !u.decorHidden &&
+              !u.outOfReach &&
+              !u.invulnerable &&
+              u.maxHealth > 0 &&
+              spaceVictoryRelevant(u.type)
+          );
+    const ctx = {
+      enemies,
+      stations: foes,
+      remains,
+      distressed,
+      defending: this.defending(team),
+      r: k.radius,
+      anchorChoice: null,
+      prizes: prizes(this.w, team, enemies)
+    };
     // mega ships' groups choose first, so the groups they anchor can push with them
     const order = [...S.groups].sort((a, b) => !!a.anchor - !!b.anchor || a.id - b.id);
     const chosen = new Map();
@@ -466,7 +523,7 @@ export class WarBattleAI {
       chosen.set(g, c);
       g.choice = c;
       g.fighting = c.kind === 'engage';
-      this.orders(g, c);
+      this.orders(g, c, enemies);
     }
   }
 
@@ -478,14 +535,33 @@ export class WarBattleAI {
     u.setOrder({ ...o, held: true, now: true });
   }
 
-  orders(g, c) {
+  /** Sends a ship to a place that moves. It moves on inside the order the ship has: a new order would drop its route each time. */
+  stayAt(u, spot) {
+    if (u.order?.warStay) Object.assign(u.order, spot);
+    else u.setOrder({ kind: 'guard', ...spot, warStay: true, held: true, now: true });
+  }
+
+  orders(g, c, enemies = []) {
+    // decision 363: a ship with a gravity well stays behind the ship it follows; alone, behind the nearest other group's
+    const lead = isInterdictor(g.main.type) && this.sides.get(g.main.player)?.groups.filter(o => o !== g && !isInterdictor(o.main.type));
+    if (lead?.length && !g.auto) {
+      const M = lead.reduce((a, b) => (d2(b.main, g.main) < d2(a.main, g.main) ? b : a)).main,
+        spot = behind(M, enemies, this.k.radius);
+      for (const u of [g.main, ...g.members]) {
+        if (spot) this.stayAt(u, spot);
+        else this.order(u, { kind: 'guard', target: M });
+        if (u.abilities?.length) warUseAbilities(this.w, u);
+      }
+      return;
+    }
     const m = g.main,
       at = g.at || m,
       k = this.k,
       kind = c.kind === 'push' ? c.was : c.kind;
     // (auto command's piloted ship is the player's own: never ordered)
     if (!g.piloted) {
-      if (kind === 'engage' || kind === 'chase' || kind === 'intercept') this.order(m, { kind: 'attack', target: nearestIn(c.C, m).ship });
+      if (kind === 'engage' || kind === 'chase' || kind === 'intercept')
+        this.order(m, { kind: 'attack', target: megaAim(m, c, enemies) || nearestIn(c.C, m).ship });
       else if (kind === 'station') {
         const T = c.unit,
           far = Math.sqrt(d2(m, T));
@@ -500,7 +576,9 @@ export class WarBattleAI {
     if (g.auto && g.piloted) this.formUp(g, c);
     else
       for (const u of g.members) {
-        if (d2(u, at) > k.keep * k.keep) this.order(u, { kind: 'guard', target: m });
+        const spot = isInterdictor(u.type) ? behind(m, enemies, k.radius) : null;
+        if (spot) this.stayAt(u, spot);
+        else if (d2(u, at) > k.keep * k.keep) this.order(u, { kind: 'guard', target: m });
         else if (kind === 'engage') this.order(u, { kind: 'attack', target: nearestIn(c.C, u).ship });
         else if (kind === 'station' && d2(u, c.unit) <= k.radius * k.radius) this.order(u, { kind: 'attack', target: c.unit });
         else this.order(u, { kind: 'guard', target: m });
@@ -823,7 +901,7 @@ export class WarBattleAI {
   reinforce(p) {
     const w = this.w;
     if (!p.aiPool?.length || !w.reinforceStep) return;
-    const entry = p.aiPool.find(x => x?.type && p.reinforcements?.includes(x.type) && w.reinforcementFits(p, x.type));
+    const entry = p.aiPool.find(x => x?.type && !heldBack(w, p, x) && p.reinforcements?.includes(x.type) && w.reinforcementFits(p, x.type));
     if (!entry) return;
     if (!this.st.has(p)) this.st.set(p, { r: 0 });
     const at = p.spawn || (p.station && !p.station.dead ? p.station : null) || { x: 0, y: 0 };
@@ -903,8 +981,14 @@ export class WarBattleAI {
     }
     for (const t of teams) {
       const ais = players.filter(p => p.team === t);
-      if (!ais.length) continue;
-      const alone = this.multi || t.players.some(p => p.human);
+      if (!ais.length) {
+        // (a side that has withdrawn, but for what could not jump)
+        if (t.players.some(p => p.warWithdrawn) && !this.withdrawals.some(W => !W.done && W.player.team === t))
+          this.stranded(t, teams, true);
+        continue;
+      }
+      // (a hosted war's free seats are nobody's)
+      const alone = this.multi || t.players.some(p => p.human && (!w.warControls || this.popOf([p]) > 0 || p.reinforcements.length > 0));
       // the part that would leave: the whole team, or the allied AI's players beside the player
       const key = ais.map(p => p.id).join(','),
         pop = this.popOf(ais),
@@ -913,7 +997,8 @@ export class WarBattleAI {
       const own = alone ? { strength: this.strengthOf(ais), lost: peak > 0 ? 1 - pop / peak : 0 } : info.get(t);
       let enemies = 0;
       for (const o of teams) if (o !== t) enemies += info.get(o).strength;
-      if (!shouldRetreat(own.strength, enemies, own.lost, this.k)) continue;
+      const beaten = shouldRetreat(own.strength, enemies, own.lost, this.k) || this.craftOnly(t, info.get(t).strength, enemies);
+      if (this.stranded(t, teams, beaten) || !beaten) continue;
       if (alone) {
         if (!this.mayWithdraw(ais)) continue;
         this.withdraw(ais);
@@ -939,6 +1024,57 @@ export class WarBattleAI {
         return;
       }
     }
+  }
+
+  /**
+   * Decision 333: whether a side has had nothing but fighters and bombers for a while, those that wait in its reserve too, against
+   * a stronger one with warships. Its squadrons kept coming, and the battle for a world went on round after round.
+   */
+  craftOnly(t, strength, enemies) {
+    const w = this.w,
+      T = this.teams.get(t),
+      mine = new Set(t.players.filter(p => p.id >= 0)),
+      only =
+        enemies > strength &&
+        (w.squads || []).some(q => !q.dead && mine.has(q.player)) &&
+        ![...mine].some(p => p.reinforcements?.some(reserveHull)) &&
+        !(w.squads || []).some(q => !q.dead && mine.has(q.player) && (q.pilot || corvettes(q) || named(q))) &&
+        !w.units.some(u => !u.dead && mine.has(u.player) && !u.isFighter && !u.squad && !u.isPad) &&
+        w.units.some(u => u.player && u.player.id >= 0 && !mine.has(u.player) && warship(u));
+    T.craft = only ? (T.craft ?? w.time) : null;
+    return only && w.time - T.craft >= this.k.craftOnly;
+  }
+
+  /**
+   * Decision 324: a badly beaten computer side (as in decision 138) whose last forces are fighters, with no station, no reserve and no way home (the pirates and other minor
+   * sides may not retreat), gives up after a while: big ships hardly hit fighters, and the battle would never end.
+   */
+  stranded(t, teams, beaten) {
+    const w = this.w,
+      T = this.teams.get(t),
+      mine = new Set(t.players.filter(p => p.id >= 0)),
+      squads = (w.squads || []).filter(q => !q.dead && mine.has(q.player)),
+      left =
+        beaten &&
+        squads.length &&
+        !squads.some(q => q.pilot || corvettes(q) || named(q)) &&
+        // (a hosted war's seats: only those whose own craft are here; and what waits for a part that withdrew stays away)
+        ![...mine].some(
+          p => (p.human && (!w.warControls || squads.some(q => q.player === p))) || (!p.warWithdrawn && p.reinforcements?.some(reserveHull))
+        ) &&
+        !w.units.some(u => !u.dead && mine.has(u.player) && !u.isFighter && !u.squad && !u.isPad) &&
+        w.units.some(u => teams.includes(u.player?.team) && u.player.team !== t && warship(u));
+    if (!left) {
+      T.stranded = null;
+      return false;
+    }
+    T.stranded ??= w.time;
+    if (w.time - T.stranded < this.k.stranded) return false;
+    // (squadrons still waiting stay away, as those of a side that withdrew do)
+    for (const p of mine) if (!p.human) [p.warWithdrawn, p.aiPool] = [true, []];
+    for (const q of squads) for (const f of [...q.fighters]) if (!f.dead) w.kill(f, null);
+    this.retreats.push({ time: w.time, kind: 'gaveUp', players: [...mine].map(p => p.id) });
+    return true;
   }
 
   /**
@@ -994,9 +1130,10 @@ export class WarBattleAI {
       p.aiPool = [];
       const list = this.leaving(p),
         f = db.faction(p.factionName);
-      // out the way it came: from the battle's centre through its entry area, else the engine's retreat direction
+      // out the way it came: straight back from its entry area's front (decision 325: that may be near the centre), else the engine's retreat direction
       let d = w.retreatDir || { x: -1, y: 0 };
-      if (p.spawn) {
+      if (Number.isFinite(p.spawn?.heading)) d = { x: -Math.cos(p.spawn.heading), y: -Math.sin(p.spawn.heading) };
+      else if (p.spawn) {
         const dx = p.spawn.x - cx,
           dy = p.spawn.y - cy,
           l = Math.hypot(dx, dy);
@@ -1043,6 +1180,8 @@ export class WarBattleAI {
         continue;
       }
       if (W.frame < 0) {
+        // (with the craft their carriers launched in the meantime: left behind, they kept the battle going)
+        W.list = [...new Set([...W.list, ...this.leaving(W.player)])];
         // the flight starts: the engine's attrition, then off the enemy's target lists
         const attrition = R ? R.attrition(W.player) - R.mitigation(W.player) : 0;
         if (attrition > 0)
@@ -1056,6 +1195,7 @@ export class WarBattleAI {
           for (const u of e.fighters || [e]) {
             u.retreatFlight = true;
             u.targetableUnit = false;
+            u.holdFire = u.noAI = u.held = true;
             u.heading = Math.atan2(W.d.y, W.d.x);
           }
         W.frame = 0;

@@ -16,6 +16,8 @@
 // Only that record is a hero: other ships of the same class stay ordinary. If the flagship is lost while the fleet
 // lives, the same hull rejoins the fleet after the respawn timer; if the whole fleet is lost the player picks a new
 // flagship at the capital as before. Modules, ranks, perks and skills live on the state (commanderkit.js).
+import { shipsAlive } from './commanders.js';
+import { locateRecord, sellPrice } from '../galacticsell.js';
 import { ERA_HULLS, regularHull } from './eras.js';
 import { db } from '../../gamedata.js';
 import { placeStartingForce, stampIds } from '../galaxy.js';
@@ -23,12 +25,17 @@ import { playerIncome, fiscalCycleSeconds } from '../galacticeconomy.js';
 import { aiProductionBlock, queueAIProduction, productionCost } from '../galacticproduction.js';
 import { catalogue } from './ai/spending.js';
 import { isSuperweapon, isMegaHull } from './ai/megaships.js';
+import { megaBlock, megaCensus, megaLine } from './megalimits.js';
 import { laneOrders } from './lanes.js';
 import {
   upgradeState,
   allowanceFactor,
   respawnFactor,
   flagshipEffects,
+  REFITS,
+  refitCost,
+  refitGrade,
+  freeRefit,
   factionFighter,
   moduleSlots,
   moduleCost,
@@ -36,7 +43,6 @@ import {
   perksOwed,
   skillPoints,
   atTopRank,
-  megaCapGrowth,
   MEGA_NEEDS_TOP_RANK,
   hyperFactor,
   MODULES,
@@ -44,6 +50,9 @@ import {
 } from './commanderkit.js';
 import { skillBlock, takeSkill, pointsSpent, skillEffects, RESPEC_FEE } from './skills.js';
 import { orderSeconds, gather } from './officergalaxy.js';
+import { HOST_NAME } from './seatwire.js';
+import { give, giftView } from './ai/gifts.js';
+import { MISSIONS, missionView } from './ai/missions.js';
 import { within } from './officersight.js';
 
 export const COMMANDER_POP = 150;
@@ -52,32 +61,27 @@ export const COMMANDER_LANE = 'commander';
 /** The first allowance, paid when the commander joins: 5 minutes' worth (§4.3). Later ones come with the galaxy's
  * fiscal cycle, the HUD's pips (decision 169), at the same rate per minute as the old 5-minute allowance. */
 export const ALLOWANCE_SECONDS = 300;
+/** What a commander has in hand when they first take command (decision 356; provisional): two or three escorts, until the first payday. */
+export const START_CREDITS = 10000;
 /** Provisional, to tune: the allowance is this share of the faction's income over a cycle, +25% per tech level. */
 export const ALLOWANCE_SHARE = 0.1;
 export const ALLOWANCE_TECH_STEP = 0.25;
 /** Seconds after the commander's fleet is lost before the player picks a new flagship at the capital. */
 export const RESPAWN_SECONDS = 60;
 
-/** Decision 100: each list by the tech that adds to it; tech-2 ships are offered from the start. */
+/** Decision 100: each list by the tech that adds to it; tech-2 ships are offered from the start. Which hulls suit a side: 298. */
 export const FLAGSHIPS = {
   EMPIRE: [
-    // Venator: decision 102; Valiant: 166; the rest of the Remake yards' medium capitals and frigates: 167
+    // Venator: decision 102; Valiant: 166; its own navy's ships only: 298
     [
       2,
       [
         'Victory_Destroyer',
+        'Victory_Destroyer_IP',
         'Victory_Destroyer_II',
         'Procursator',
         'Venator_Star_Destroyer_E',
-        'Valiant_Star_Destroyer_E',
-        'Recusant_Destroyer_E',
-        'Recusant_Destroyer_Ion_E',
-        'Providence_Destroyer_E',
-        'Invincible_E',
-        'Kandosii_E',
-        'Kyramud_E',
-        'Centurion_Battlecruiser_E',
-        'Battledragon_E'
+        'Valiant_Star_Destroyer_E'
       ]
     ],
     [3, ['Star_Destroyer', 'Star_Destroyer_Ion']],
@@ -85,12 +89,17 @@ export const FLAGSHIPS = {
     [5, ['Torpedo_Sphere']]
   ],
   REBELALLIANCE: [
-    [2, ['MC75_Cruiser_RA', 'Dauntless_Cruiser_RA', 'Rebel_One_RA']],
+    // Separatist ships the Alliance took over: decision 298; not the Rebel One, a single named ship: 300
+    [2, ['MC75_Cruiser_RA', 'Dauntless_Cruiser_RA', 'Recusant_Destroyer_R', 'Recusant_Destroyer_Ion_R', 'Providence_Destroyer_R']],
     [3, ['MC80_Star_Cruiser_RA']],
     [5, ['Endurance_Fleet_Carrier_RA', 'Nebula_Star_Destroyer_RA']]
   ],
   CRIMINALUNDERWORLD: [
-    [2, ['Recusant_Destroyer_II_CU']],
+    // Separatist and Mandalorian ships: decision 298
+    [
+      2,
+      ['Recusant_Destroyer_II_CU', 'Recusant_Destroyer_U', 'Recusant_Destroyer_Ion_U', 'Providence_Destroyer_U', 'Kyramud_U', 'Kandosii_U']
+    ],
     [3, ['Privateer_Battlecruiser_CU', 'Karabos_Destroyer_CU']],
     [4, ['Aggressor_Destroyer_CU', 'Sabaoth_Destroyer_CU', 'Batil_Cruiser_CU']]
   ]
@@ -115,10 +124,16 @@ export function cleanDescription(text) {
 
 export const typeLabel = t => db.t(t.str('Text_ID')) || t.name;
 
+/** The tech level that marks a ship a side can't have (its real levels end at 5). */
+const NEVER = 90;
+
+export const newCommanderState = faction => ({ faction, credits: 0, nids: [], flagship: null, timer: 0, lost: null });
+
 export class Commander {
-  constructor(game) {
+  /** `state`: a seated player's in a hosted war (commanders.js); alone, the sandbox's own. */
+  constructor(game, state = null) {
     this.game = game;
-    const s = (game.galaxy.warSandbox.commander ||= { faction: game.me, credits: 0, nids: [], flagship: null, timer: 0, lost: null });
+    const s = state || (game.galaxy.warSandbox.commander ||= newCommanderState(game.me));
     upgradeState(s);
     this.state = s;
     // a save from before decision 130: its flagship is the first ship of the fleet
@@ -130,7 +145,11 @@ export class Commander {
       for (const q of p.production?.space || []) if (q.commander && q.lane === undefined) Object.assign(q, { lane: this.lane, ai: false });
   }
   get lane() {
-    return COMMANDER_LANE;
+    return this.state.id ? COMMANDER_LANE + ':' + this.state.id : COMMANDER_LANE;
+  }
+  /** Whether a build order is this commander's. */
+  ordered(q) {
+    return !!q?.commander && (q.lane ?? this.lane) === this.lane;
   }
   get g() {
     return this.game.galaxy;
@@ -180,6 +199,26 @@ export class Commander {
     for (const f of this.g.fleets) for (const u of f.units) if (u.nid === n && !u.dead) return u;
     return null;
   }
+  // ---- the scout (decision 394) --------------------------------------------------------------------------------------
+
+  /** The ship that goes into battles before the rest of the fleet, or null. */
+  scoutRecord() {
+    const n = this.state.scout;
+    if (!Number.isInteger(n) || !this.nids().has(n)) return null;
+    for (const f of this.fleets()) for (const u of f.units) if (u.nid === n && !u.dead) return u;
+    return null;
+  }
+  isScout(record) {
+    return !!record && Number.isInteger(record.nid) && record.nid === this.state.scout && this.owns(record);
+  }
+  /** Marks one of the commander's ships as the scout, until they change it; null for none. */
+  setScout(record) {
+    if (record && (record.dead || !this.owns(record))) return false;
+    if (record) this.state.scout = record.nid;
+    else delete this.state.scout;
+    this.game.overview?.refresh?.();
+    return true;
+  }
   /** Gives the flagship the commander's name (after a rename too). */
   nameFlagship() {
     const r = this.flagshipRecord();
@@ -209,7 +248,7 @@ export class Commander {
       .replace(/[\u0000-\u001f<>]/g, '')
       .trim()
       .slice(0, 32);
-    if (!n) return false;
+    if (!n || n.toLowerCase() === HOST_NAME.toLowerCase()) return false; // (that one speaks for the host in the chat)
     this.state.name = n;
     this.nameFlagship();
     this.game.ui?.refresh?.();
@@ -222,33 +261,34 @@ export class Commander {
     this.game.ui?.refresh?.();
     return this.state.description;
   }
-  /** Decision 21: the fleet's population cap; it grows while the flagship is a mega ship (commanderkit.js megaCapGrowth). */
+  /** The fleet's population cap: only Extended supply adds to it (skills.js). A mega ship takes its room like any other (decision 323). */
   popCap() {
-    return this.basePop() + (this.state.megaGrow || 0);
-  }
-  /** The cap without a mega ship's growth: Extended supply adds to it (skills.js). */
-  basePop() {
     return COMMANDER_POP + this.skillFx().pop;
-  }
-  /** How far the cap would grow with `type` as the flagship in place of the current one (decision 21). */
-  growFor(type) {
-    if (!isMegaHull(type)) return 0;
-    const cur = db.type(this.state.flagship),
-      grow = this.state.megaGrow || 0,
-      base = cur ? cur.num('Population_Value', 0) - (isMegaHull(cur) ? grow : 0) : 0;
-    return megaCapGrowth(type.num('Population_Value', 0), base);
   }
   /** Decision 22: whether the commander has a mega ship besides the flagship, built or on order. */
   hasOtherMega() {
     for (const f of this.fleets())
       for (const u of f.units) if (this.owns(u) && !u.dead && !this.isFlagship(u) && isMegaHull(u.carries || u.type)) return true;
-    for (const p of this.g.planets) for (const q of p.production?.space || []) if (q.commander && isMegaHull(q.type)) return true;
+    for (const p of this.g.planets) for (const q of p.production?.space || []) if (this.ordered(q) && isMegaHull(q.type)) return true;
     return false;
   }
+  /** The faction's mega ships and who has them (decision 392); a page of a hosted war has the host's count. */
+  megaCensus() {
+    return megaCensus(this.g, this.faction);
+  }
+  megaLine() {
+    return megaLine(this.megaCensus(), this.megaOptions());
+  }
+  /** The room of a flagship who is lost and will rejoin the fleet: kept for her, so her return never goes over the cap. */
+  awayPop() {
+    const s = this.state,
+      lost = s.nids?.length && !s.nids.includes(s.flagshipNid) ? db.type(s.flagship) : null;
+    return lost ? pop({ type: this.returnsAs(lost) }) : 0;
+  }
   population() {
-    let n = 0;
+    let n = this.awayPop();
     for (const f of this.fleets()) for (const u of f.units) if (this.owns(u) && !u.dead) n += pop(u);
-    for (const p of this.g.planets) for (const q of p.production?.space || []) if (q.commander) n += q.type.num('Population_Value', 0);
+    for (const p of this.g.planets) for (const q of p.production?.space || []) if (this.ordered(q)) n += q.type.num('Population_Value', 0);
     return n;
   }
   allowance() {
@@ -262,6 +302,16 @@ export class Commander {
         (1 + ALLOWANCE_TECH_STEP * Math.max(0, (player.tech || 1) - 1)) *
         allowanceFactor(this.state)
     );
+  }
+  /** What the next payday brings: the first is five minutes' worth. */
+  nextPay() {
+    return this.state.firstOwed ? Math.round(this.allowance() * (ALLOWANCE_SECONDS / Math.max(1, fiscalCycleSeconds()))) : this.allowance();
+  }
+  /** Seconds until a new commander's first payday, or null when that has been (decision 356). */
+  firstPayday() {
+    const { fiscal, time = 0 } = this.g;
+    if (!this.state.firstOwed || !this.state.flagship) return null;
+    return Math.max(0, fiscal ? fiscal.next - time : fiscalCycleSeconds());
   }
   /** Seconds before a lost flagship comes back (the fast recovery perk halves it). */
   respawnSeconds() {
@@ -287,8 +337,12 @@ export class Commander {
   megaOptions() {
     return catalogue(this.faction)
       .map(c => c.type)
-      .filter(t => isMegaHull(t) && !isSuperweapon(t))
+      .filter(t => isMegaHull(t) && !isSuperweapon(t) && t.num('Tech_Level', 0) < NEVER)
       .sort((a, b) => a.num('Population_Value', 0) - b.num('Population_Value', 0));
+  }
+  /** The hull a lost flagship comes back in (decision 21: a mega ship's commander in the best of the list). */
+  returnsAs(lost) {
+    return (isMegaHull(lost) && (db.type(this.state.back) || this.bestHull())) || lost;
   }
   /** Decision 21: the highest-population hull of the list at the faction's tech, which a lost mega ship's commander returns in. */
   bestHull() {
@@ -314,7 +368,7 @@ export class Commander {
     this.state.flagshipNid = record.nid;
     this.state.lost = null;
     this.state.flagshipLost = null;
-    this.state.megaGrow = 0; // the pick list never holds a mega ship (decision 172)
+    delete this.state.back; // (settled for a flagship lost before the whole fleet was)
     // the modules move to the new flagship; a smaller hull's missing slots drop what was in them (decision 145)
     this.state.modules = Array.from({ length: moduleSlots(type) }, (_, i) => this.state.modules[i] || null);
     // the first allowance is paid when the commander joins
@@ -323,6 +377,7 @@ export class Commander {
       // decision 171: owed now, paid at the end of the current fiscal cycle, in step with the pips
       this.state.lastCycle = this.g.fiscal?.cycle || 0;
       this.state.firstOwed = true;
+      this.state.credits += START_CREDITS;
     }
     this.game.syncFleetViews?.();
     this.game.ui?.refresh?.();
@@ -338,12 +393,68 @@ export class Commander {
     if (f.leg || f.planet < 0) return 'Your fleet is in transit.';
     const p = this.g.planets[f.planet];
     if (key(p?.owner) !== key(this.faction)) return 'Your fleet is not at a planet of your faction.';
-    if (!this.options(p, 'space').length) return 'This planet has no shipyard that builds ships.';
+    if (!this.options(p, 'space').length) return `This planet has no shipyard that builds ships.${this.nearestText(p.index)}`;
     return null;
+  }
+  /** The same, looked up every few seconds: a page asks for each module it shows. */
+  nearestText(from) {
+    const { time } = this.g,
+      had = this.nearest;
+    if (!had || had.from !== from || !(Math.abs(time - had.time) < 5)) this.nearest = { from, time, text: this.nearestYard(from) };
+    return this.nearest.text;
+  }
+  /** " The nearest is at Kuat.": the closest world of this side where the fleet can build, from the world with index `from`; else ''. */
+  nearestYard(from) {
+    const near = new Map(),
+      seen = new Set([from]);
+    for (const r of this.g.routes || [])
+      for (const [a, b] of [
+        [r.a, r.b],
+        [r.b, r.a]
+      ])
+        near.set(a, [...(near.get(a) || []), b]);
+    for (const i of seen) {
+      const p = this.g.planets[i];
+      if (i !== from && key(p?.owner) === key(this.faction) && p.orbitalStructures?.length)
+        if (catalogue(this.faction).some(({ type: t }) => !isSuperweapon(t) && !aiProductionBlock(this.g, i, this.faction, t)))
+          return ` The nearest is at ${db.t(p.type.str('Text_ID')) || p.name}.`;
+      for (const n of near.get(i) || []) seen.add(n); // (a set grows while it is read: breadth first)
+    }
+    return '';
   }
   /** Whether the yard at p builds a hull (an era's hull: at any heavy yard in its era, war/eras.js). */
   buildsHull(p, type) {
     return !aiProductionBlock(this.g, p.index, this.faction, type, Infinity);
+  }
+  /**
+   * Where a hull can be had now, for one the fleet can't take on here: this side's yards that build it, the nearest first,
+   * or what such a yard takes when there is none. Decision 326: a player with the money must not have to guess.
+   */
+  yardsFor(type) {
+    const g = this.g,
+      name = p => p.name.replace(/_GC$/, '').replace(/_/g, ' '),
+      list = names => (names.length > 1 ? names.slice(0, -1).join(', ') + ' or ' + names.at(-1) : names[0]),
+      own = g.planets.filter(
+        p => !p.destroyed && !p.background && !p.warPlaceholder && key(p.owner) === key(this.faction) && this.buildsHull(p, type)
+      );
+    if (own.length) {
+      const f = this.fleet(),
+        at = f ? (f.leg ? f.leg.b : f.planet) : (this.spawnPlanet()?.index ?? -1),
+        far = new Map([[at, 0]]);
+      for (const a of far.keys())
+        for (const r of g.routes || []) {
+          const b = r.a === a ? r.b : r.b === a ? r.a : -1;
+          if (b >= 0 && !far.has(b)) far.set(b, far.get(a) + 1);
+        }
+      own.sort((a, b) => (far.get(a.index) ?? 999) - (far.get(b.index) ?? 999) || a.index - b.index);
+      return `Built at ${list(own.slice(0, 3).map(name))}.`;
+    }
+    const level = type.num('Required_Star_Base_Level', 0),
+      kinds = type.str('Required_Special_Structures'),
+      [light, heavy] = [/shipyard1/i.test(kinds), /shipyard2/i.test(kinds)],
+      yard = heavy && !light ? 'a heavy shipyard' : light && !heavy ? 'a small shipyard, not a heavy one' : 'a shipyard',
+      only = regularHull(g, type.name) ? [] : type.list('Required_Planets').map(n => g.planets.find(p => key(p.type.name) === key(n))).filter(p => p && !p.background && !p.destroyed); // prettier-ignore
+    return `None of your side's worlds builds it now: it takes ${yard}${level > 1 ? `${light && !heavy ? ',' : ''} and a level ${level} station` : ''}${only.length ? ` at ${list(only.map(name))}` : ''}.`;
   }
   /**
    * Decision 143: the bigger hulls (more population) of the faction's list at its tech, each with its price (the
@@ -353,11 +464,12 @@ export class Commander {
     const s = this.state,
       cur = db.type(s.flagship),
       f = this.fleet(),
-      p = f && !f.leg && f.planet >= 0 ? this.g.planets[f.planet] : null,
+      p = f && !f.leg && f.planet >= 0 ? this.g.planets[f.planet] : this.spawnPlanet(), // (under way: what it costs at the capital)
       reason = this.yardReason();
     if (!cur) return [];
     const rank = atTopRank(s),
-      tech = this.player()?.tech || 1;
+      tech = this.player()?.tech || 1,
+      census = this.megaCensus();
     return (
       // (decision 181: a hull whose era is over is still built at the old Republic worlds)
       [...this.flagshipOptions({ past: true }), ...this.megaOptions()]
@@ -374,16 +486,15 @@ export class Commander {
           // decision 172: a mega ship needs the top rank, then its tech, then the yard
           let block = null;
           if (mega && MEGA_NEEDS_TOP_RANK && !rank) block = 'Needs the top rank.'; // off for now (decision 173)
-          if (!block && mega && tech < t.num('Tech_Level', 0)) block = `Needs tech ${t.num('Tech_Level', 0)}.`;
-          block ||= reason;
-          if (!block && !this.buildsHull(p, t)) block = 'This yard does not build it.';
+          if (!block && tech < t.num('Tech_Level', 0))
+            block = `Needs tech ${t.num('Tech_Level', 0)}: era ${t.num('Tech_Level', 0)} brings it.`;
+          block ||= megaBlock(census, s.id, t, s.nids.includes(s.flagshipNid) ? cur : null); // (before the yard: none builds a hull whose places are taken)
+          if (!block && reason) block = `${reason} ${this.yardsFor(t)}`;
+          if (!block && !this.buildsHull(p, t)) block = `This yard does not build it. ${this.yardsFor(t)}`;
           if (!block && !s.nids.includes(s.flagshipNid)) block = 'Your flagship is lost; wait for it to rejoin.';
           if (!block && mega && !isMegaHull(cur) && this.hasOtherMega()) block = 'You may command only one mega ship.';
-          if (
-            !block &&
-            this.population() - cur.num('Population_Value', 0) + t.num('Population_Value', 0) > this.basePop() + this.growFor(t)
-          )
-            block = 'Your fleet would be over its population cap.';
+          const over = this.population() - cur.num('Population_Value', 0) + t.num('Population_Value', 0) - this.popCap();
+          if (!block && over > 0) block = `Your fleet would be ${over} over its population cap: sell that much of it first.`;
           if (!block && s.credits < cost) block = 'Not enough credits.';
           return { type: t, cost, block };
         })
@@ -396,8 +507,7 @@ export class Commander {
     const old = this.flagshipRecord(),
       f = this.fleet();
     if (!old || !f) return false;
-    const grow = this.growFor(type),
-      at = f.units.indexOf(old),
+    const at = f.units.indexOf(old),
       record = this.dress({ type, owner: this.faction });
     f.units.splice(at < 0 ? 0 : at, at < 0 ? 0 : 1, record);
     stampIds(this.g);
@@ -406,12 +516,50 @@ export class Commander {
     s.nids = [record.nid, ...s.nids.filter(n => n !== old.nid)];
     s.flagshipNid = record.nid;
     s.flagship = type.name;
-    s.megaGrow = grow; // decision 21
     // the modules move; new slots open empty (decision 145)
     s.modules = Array.from({ length: moduleSlots(type) }, (_, i) => s.modules[i] || null);
     this.game.syncFleetViews?.();
     this.game.ui?.refresh?.();
     return true;
+  }
+  // ---- selling (decision 330) --------------------------------------------------------------------------------------
+
+  /** Why a ship can't be sold now, or null: only the commander's own, never the flagship, parked and out of any battle. */
+  saleBlock(record) {
+    const at = record && !record.dead && this.owns(record) ? locateRecord(this.g, record) : null;
+    if (!at) return 'That ship is not yours.';
+    // (without her the last sale would lose the fleet, and the next flagship is free)
+    if (!this.state.nids.includes(this.state.flagshipNid)) return 'Not while your flagship is lost.';
+    if (this.isFlagship(record)) return "Your flagship can't be sold: trade her in at a yard.";
+    if (at.planet < 0) return 'Your fleet is in transit.';
+    const { game } = this;
+    if (game.warZones?.at(at.planet) || game.battle?.p === at.planet || game.pendingBattle?.request?.p === at.planet)
+      return 'Your fleet is in a battle.';
+    if (key((record.carries || record.type).str('Is_Sellable').trim()) === 'SELLABLE_NEVER') return "It can't be sold.";
+    return null;
+  }
+  /** Half a ship's price; half of what was paid, for one bought for less than its list price. */
+  salePrice(record) {
+    return Math.min(sellPrice(record), this.state.cheap?.[record.nid] ?? Infinity);
+  }
+  /** Sells a ship for half its price, into the commander's own credits (not the faction's). What was paid, or false. */
+  sell(record) {
+    if (this.saleBlock(record)) return false;
+    const { g, game } = this,
+      { list, fleet } = locateRecord(g, record),
+      price = this.salePrice(record);
+    list.splice(list.indexOf(record), 1);
+    if (fleet && !fleet.units.length) g.fleets = g.fleets.filter(f => f !== fleet);
+    record.dead = true;
+    const object = game.story?.objectWrappers?.get(record)?.__object;
+    if (object) object.dead = true;
+    this.state.nids = this.state.nids.filter(n => n !== record.nid);
+    if (this.state.cheap) delete this.state.cheap[record.nid];
+    this.state.credits += price;
+    game.syncFleetViews?.();
+    game.ui?.refresh?.();
+    game.overview?.refresh?.();
+    return { price };
   }
   slots() {
     return moduleSlots(db.type(this.state.flagship));
@@ -439,6 +587,37 @@ export class Commander {
     s.modules = Array.from({ length: this.slots() }, (_, i) => (i === slot ? id : s.modules[i] || null));
     this.game.ui?.refresh?.();
     return true;
+  }
+  /** Why the fleet can't have the next grade of a refit now, or null (decision 331). */
+  refitBlock(id) {
+    if (!Object.hasOwn(REFITS, id)) return 'No such refit.';
+    const cost = refitCost(this.state, id);
+    if (cost === null) return 'Fully refitted.';
+    return this.yardReason() || (this.state.credits < cost ? 'Not enough credits.' : null);
+  }
+  /** Buys the next grade of a refit for the whole fleet. */
+  refit(id) {
+    if (this.refitBlock(id)) return false;
+    const s = this.state;
+    s.credits -= refitCost(s, id);
+    if (freeRefit(s, id)) s.freeRefits--;
+    s.refits = { ...s.refits, [id]: refitGrade(s, id) + 1 };
+    this.game.ui?.refresh?.();
+    return true;
+  }
+  /** What this side's players gave to it, and what it could use (ai/gifts.js, decision 380); null where the Global AI doesn't run. */
+  gifts() {
+    return giftView(this.game.ai, this.faction);
+  }
+  /** This side's missions, with this commander's part in each (ai/missions.js, decision 381). */
+  missions() {
+    return missionView(this.game.ai, this);
+  }
+  /** Gives credits to the faction: { took }, or { why } not. */
+  donate(kind, n, target = null) {
+    const done = give(this.game.ai, this, kind, n, target);
+    if (done.took) this.game.ui?.refresh?.();
+    return done;
   }
   /** Takes a module out at a yard (nothing is refunded). */
   removeModule(slot) {
@@ -528,8 +707,10 @@ export class Commander {
   }
   block(p, type) {
     if (!this.ordersAt(p)) return 'TEXT_PRODUCTION_UNAVAILABLE';
+    const full = isMegaHull(type) && megaBlock(this.megaCensus(), this.state.id, type);
+    if (full) return full;
     if (isSuperweapon(type) || aiProductionBlock(this.g, p.index, this.faction, type)) return 'TEXT_PRODUCTION_UNAVAILABLE';
-    if (isMegaHull(type) && (isMegaHull(db.type(this.state.flagship)) || this.hasOtherMega())) return 'TEXT_PRODUCTION_UNAVAILABLE'; // decision 22
+    if (isMegaHull(type) && (isMegaHull(db.type(this.state.flagship)) || this.hasOtherMega())) return 'You may command only one mega ship.'; // decision 22
     if (this.population() + type.num('Population_Value', 0) > this.popCap()) return 'TEXT_PRODUCTION_POP_CAP_REACHED';
     if (this.state.credits < this.price(p, type)) return 'TEXT_PRODUCTION_INSUFFICIENT_FUNDS';
     if (laneOrders(p, this.lane).length >= db.constants.num('Max_Build_Queue', 5)) return 'TEXT_PRODUCTION_QUEUE_FULL';
@@ -553,7 +734,7 @@ export class Commander {
     return q;
   }
   cancel(p, item) {
-    if (!item?.commander) return false;
+    if (!this.ordered(item)) return false;
     for (const list of Object.values(p?.production || {})) {
       const at = list.indexOf(item);
       if (at < 0) continue;
@@ -567,17 +748,28 @@ export class Commander {
   /**
    * Decision 129: orders only stand while the fleet is parked over the planet they are at. Every unfinished order in the
    * commander's lane at any other planet (the fleet left, is in transit, or is lost) is cancelled and refunded in full.
-   * Checked from the state each step, so it does not matter who moved the fleet.
+   * Checked from the state each step, so it does not matter who moved the fleet. With the Supply train they are finished instead
+   * (decision 352), for as long as there is a fleet to send them to.
    */
   refundAway() {
-    const f = this.fleet(),
-      stands = new Set(),
+    if (!this.g.planets.some(p => p.production?.space?.some(q => this.ordered(q)))) return; // (most of the time: finding the fleet is slow)
+    const f = this.fleet();
+    if (f && this.skillFx().train) return;
+    const stands = new Set(),
       depot = this.skillFx().depot;
     // Forward depot: orders stand within its reach of the fleet, on its way from either end of its jump
     for (const at of !f ? [] : f.leg ? (depot ? [f.leg.a, f.leg.b] : []) : [f.planet])
       if (at >= 0) for (const p of within(this.g, at, depot)) stands.add(p);
     for (const p of this.g.planets)
-      if (!stands.has(p.index) && p.production?.space?.some(q => q.commander)) for (const q of laneOrders(p, this.lane)) this.cancel(p, q);
+      if (!stands.has(p.index) && p.production?.space?.some(q => this.ordered(q)))
+        for (const q of laneOrders(p, this.lane)) this.cancel(p, q);
+  }
+  /** The unfinished orders a move of the fleet to world `to` would cancel. */
+  ordersLeft(to) {
+    const { train, depot } = this.skillFx();
+    if (train) return [];
+    const stands = depot ? within(this.g, to, depot) : new Set([to]);
+    return this.g.planets.filter(p => !stands.has(p.index)).flatMap(p => (p.production?.space || []).filter(q => this.ordered(q)));
   }
   /** An order of the commander's that was finished or refunded no longer waits for a refund. */
   settle(id) {
@@ -592,7 +784,7 @@ export class Commander {
     if (!owed?.length) return;
     const held = new Set();
     for (const p of this.g.planets)
-      for (const q of p.production?.space || []) if (q.commander && q.orderId !== undefined) held.add(q.orderId);
+      for (const q of p.production?.space || []) if (this.ordered(q) && q.orderId !== undefined) held.add(q.orderId);
     const lost = owed.filter(o => !held.has(o.id));
     if (!lost.length) return;
     for (const o of lost) this.state.credits += o.cost;
@@ -604,6 +796,7 @@ export class Commander {
     if (!record) return;
     stampIds(this.g);
     this.state.nids = [...this.state.nids, record.nid];
+    if (q?.cost / 2 < sellPrice(record)) (this.state.cheap ||= {})[record.nid] = Math.floor(q.cost / 2);
     const home = this.fleet(),
       from = this.g.fleets.find(f => f.units.includes(record));
     if (home && from && home !== from && !home.leg && home.planet === from.planet) {
@@ -631,8 +824,8 @@ export class Commander {
       return [...ships.values()].sort((a, b) => b.n - a.n).map(e => [this.game.factionColor(e.owner), e.n]);
     }
     if (pane?.role !== 'ally') return null;
-    // every friendly fleet is the AI's until other players share the sandbox
-    return pane.fleets?.some(f => f.player) ? ALLY_PLAYER_TINT : ALLY_AI_TINT;
+    // another player's (a hosted war names their ships, warclient.js)
+    return pane.fleets?.some(f => f.player || f.units?.some(u => this.g.warOthers?.has(u.nid))) ? ALLY_PLAYER_TINT : ALLY_AI_TINT;
   }
 
   // ---- battles -----------------------------------------------------------------------------------------------------
@@ -644,17 +837,17 @@ export class Commander {
 
   // ---- time --------------------------------------------------------------------------------------------------------
 
-  update(dt) {
+  /** `live`: the ids of every ship there is; the war looks once a step for all of its commanders (shipsAlive). */
+  update(dt, live = shipsAlive(this.g)) {
     const s = this.state;
     // ships that died drop out
-    const live = new Set();
-    for (const f of this.g.fleets) for (const u of f.units) if (!u.dead && Number.isInteger(u.nid)) live.add(u.nid);
     if (s.nids.some(n => !live.has(n))) s.nids = s.nids.filter(n => live.has(n));
+    for (const n in s.cheap) if (!live.has(+n)) delete s.cheap[n];
     this.refundAway();
     this.refundLost();
     gather(this);
     // the tuned hyperdrive speeds the commander's fleets on the galaxy map (fleets.js baseSpeed)
-    const hyper = hyperFactor(s);
+    const hyper = hyperFactor(s) * (s.swift > this.g.time ? 1 + MISSIONS.swift.by : 1); // (a mission's bonus)
     for (const f of this.fleets()) f.warHyper = hyper;
     this.syncButton();
     // decision 169: paid with each of the galaxy's fiscal cycles; none are owed while there is no flagship
@@ -663,7 +856,7 @@ export class Commander {
     if (!s.flagship) return this.offer();
     while (s.lastCycle < cycle) {
       s.lastCycle++;
-      s.credits += s.firstOwed ? Math.round(this.allowance() * (ALLOWANCE_SECONDS / Math.max(1, fiscalCycleSeconds()))) : this.allowance();
+      s.credits += this.nextPay();
       s.firstOwed = false;
     }
     if (!s.nids.length) {
@@ -685,20 +878,21 @@ export class Commander {
       f = this.fleet(),
       lost = db.type(s.flagship);
     s.flagshipLost = (s.flagshipLost || 0) + dt;
+    if (lost) s.back ||= this.returnsAs(lost).name; // (settled now, with its room: a better one may come up meanwhile)
     if (s.flagshipLost < this.respawnSeconds() || !f || !lost) return;
     // decision 21: a lost mega ship comes back as the best hull of the list; the cap returns to normal
-    const type = isMegaHull(lost) ? this.bestHull() || lost : lost;
+    const type = this.returnsAs(lost);
     if (type !== lost) {
       s.flagship = type.name;
       s.modules = Array.from({ length: moduleSlots(type) }, (_, i) => s.modules[i] || null);
     }
-    s.megaGrow = 0;
     const record = this.dress({ type, owner: this.faction });
     f.units.unshift(record);
     stampIds(this.g);
     s.nids = [record.nid, ...s.nids];
     s.flagshipNid = record.nid;
     s.flagshipLost = null;
+    delete s.back;
     this.game.syncFleetViews?.();
   }
   /** The galaxy HUD's commander button (commanderui.js): shown once there is a commander, refreshed on changes. */

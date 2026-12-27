@@ -7,6 +7,7 @@
 // shield by the shader below. Pictures only: it may use Math.random, and nothing in the battle reads it. render.js owns one of
 // these and tells it of each hit on a shield.
 import * as THREE from 'three';
+import { shownTurn } from './shownpose.js';
 
 export const RIPPLES = {
   all: 120,
@@ -149,7 +150,7 @@ export class ShieldRipples {
     s.last = this.time;
     _p.set(x, y, z ?? u.z)
       .sub(u.obj.position)
-      .applyQuaternion(_q.copy(u.obj.quaternion).invert())
+      .applyQuaternion(shownTurn(u.obj, _q).invert())
       .sub(s.middle);
     const off = _p.clone().add(s.middle),
       [a, b, c] = s.egg;
@@ -194,7 +195,7 @@ export class ShieldRipples {
       list[kept++] = o;
       if (!u.obj.visible || u.hyper) continue;
       const k = n++ * 4,
-        q = u.obj.quaternion;
+        q = shownTurn(u.obj, _q);
       at[k] = o.x;
       at[k + 1] = o.y;
       at[k + 2] = o.z;

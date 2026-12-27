@@ -6,6 +6,7 @@ import { loadUnitNames } from './game/unitnames.js';
 import { addHeroHulls, addWarHardpoints } from './game/war/heroshipdata.js'; // Galactic War fork
 import { warTexts } from './game/war/warcards.js'; // Galactic War fork
 import { addWarSounds } from './game/war/warsounds.js'; // Galactic War fork
+import { loadFilmMusic } from './game/war/filmmusic.js'; // Galactic War fork
 
 const XML = 'Data/XML/';
 
@@ -200,6 +201,19 @@ export const typeHasProperty = (t, name) =>
       .map(x => x.trim().toUpperCase())
       .filter(Boolean)
   )).has(String(name).trim().toUpperCase());
+// Whether any object type in the loaded data carries a property, so a script's filter text can be told apart from a
+// category or a type name.
+let usedProperties = null;
+export function isPropertyList(names) {
+  if (!usedProperties) {
+    usedProperties = new Set();
+    for (const type of db.types.values()) {
+      typeHasProperty(type, '');
+      for (const name of type._props) usedProperties.add(name);
+    }
+  }
+  return names.length > 0 && names.every(name => usedProperties.has(name.toUpperCase()));
+}
 export function selectionBoxColors(faction) {
   const c = db.constants,
     pick = c.bool('Use_Neutral_UI_Color', false) ? c.str('Neutral_UI_Color') : db.faction(faction || '')?.str('Color'),
@@ -284,6 +298,7 @@ export function skirmishFactions() {
 
 export const db = {
   types: new Map(),
+  made: new Set(), // the names of the types made while the game runs, which are in none of its files
   typesByCrc: new Map(),
   hardpoints: new Map(),
   factions: new Map(),
@@ -300,6 +315,13 @@ export const db = {
   addType(t) {
     const key = t.name.toUpperCase();
     this.types.set(key, t);
+    this.made.add(key);
+    for (const n of typeNames.keys()) if (n.trim().toUpperCase() === key) typeNames.delete(n);
+  },
+  removeType(name) {
+    const key = name.toUpperCase();
+    this.types.delete(key);
+    this.made.delete(key);
     for (const n of typeNames.keys()) if (n.trim().toUpperCase() === key) typeNames.delete(n);
   },
   hardpoint(name) {
@@ -490,6 +512,7 @@ export async function loadGameData(onProgress = () => {}, { language } = {}) {
   }
   for (const t of db.types.values()) t._cat = undefined;
   if (music) readObjects(parseXML(music), db.music, null);
+  await loadFilmMusic(db, readObjects); // Galactic War fork: the player's own music mod (war/filmmusic.js)
 
   onProgress('Text');
   await Promise.all([loadText(language), loadUnitNames()]);

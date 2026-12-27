@@ -7,7 +7,18 @@ const KEY = 'gw-battle-fx';
 export const FX_LEVELS = ['off', 'low', 'medium', 'high'];
 
 /** The lowest level that draws each. */
-export const FX_NEEDS = { damage: 1, deaths: 1, ripples: 1, arrivals: 1, haze: 2, hdr: 2, reflections: 2, contact: 3 };
+export const FX_NEEDS = {
+  damage: 1,
+  deaths: 1,
+  ripples: 1,
+  arrivals: 1,
+  abilities: 1,
+  haze: 2,
+  hdr: 2,
+  reflections: 2,
+  contact: 3,
+  metal: 3
+};
 
 const state = { choice: 'auto', auto: 3 };
 try {
@@ -33,7 +44,7 @@ export const GOVERNOR = { slow: 22, watch: 4, busy: 0.7, settle: 6 };
 
 export const FX_NAME = 'Battle Effects';
 export const FX_TIP =
-  "Galactic Campaigns' own battle graphics: scorched and burning hulls, ship deaths, hyperspace jumps, shield ripples (Low), brighter light, reflections and distance haze (Medium), shading where hull parts meet (High). Auto starts at High and steps down when the graphics card can't keep up. Off is the look of Browser Edition. Some need WebGPU.";
+  "Galactic Campaigns' own battle graphics: scorched and burning hulls, ship deaths, hyperspace jumps, shield ripples, abilities at work (Low), brighter light, reflections and distance haze (Medium), shading where hull parts meet and metal that mirrors sky and planet (High). Auto starts at High and steps down when the graphics card can't keep up. Off is the look of Browser Edition. Some need WebGPU.";
 const LABEL = { auto: 'Auto', off: 'Off', low: 'Low', medium: 'Medium', high: 'High' };
 export const fxLabel = () => `${FX_NAME}: ${LABEL[state.choice]}`;
 export const nextFxChoice = () => setFxChoice(['auto', ...FX_LEVELS][(['auto', ...FX_LEVELS].indexOf(state.choice) + 1) % 5]);

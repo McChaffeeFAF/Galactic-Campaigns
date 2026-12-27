@@ -6,6 +6,7 @@
 //
 // fleets.js orderMove asks for the route when there is no other, for players and the Global AI alike. The fleet carries the
 // worlds it may pass (`warRaid.past`, as a raid does), without a world to go back to: a beaten one retreats like any fleet.
+import { commanderStates } from './commanders.js';
 import { db } from '../../gamedata.js';
 import { findPath } from '../fleets.js';
 import { hostilePlace } from '../airoute.js';
@@ -72,8 +73,7 @@ export const knownTo = g => {
 
 /** Who pays for a fleet: the player whose ships are in it, from their own credits, else its faction. */
 export function purse(g, fleet) {
-  const own = g.warSandbox?.commander;
-  if (own?.nids?.length && fleet.units.some(u => own.nids.includes(u.nid))) return own;
+  for (const own of commanderStates(g)) if (own.nids?.length && fleet.units.some(u => own.nids.includes(u.nid))) return own;
   return g.players.find(p => key(p.faction) === key(fleet.owner));
 }
 

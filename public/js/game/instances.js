@@ -5,6 +5,8 @@ import { CollectJobs } from './collectjobs.js';
 import { mergeableGeometry, mergeGeometries, mergeKey } from './landinstances.js';
 import { dimTint } from './war/emptyhull.js'; // Galactic War fork
 import { jumpTint } from './war/hyperjump.js'; // Galactic War fork
+import { ofGun } from './war/gunturrets.js'; // Galactic War fork
+import { ShipLod } from './war/shiplod.js'; // Galactic War fork
 
 const ROW = 24 * 4;
 
@@ -95,6 +97,7 @@ export class Instances {
     this.gpu = null;
     this.camera = null;
     this.jobs = CollectJobs.create();
+    this.lod = new ShipLod(this); // Galactic War fork
   }
 
   poolFor(mesh, skinned = false, decal = false) {
@@ -194,6 +197,7 @@ export class Instances {
     im.frustumCulled = false;
     im.matrixAutoUpdate = false;
     im.renderOrder = p.order;
+    im.outsideOnly = !p.skinned;
     im.count = 0;
     im.visible = false;
     if (old) {
@@ -251,6 +255,7 @@ export class Instances {
       u.instWarm = 4;
       if (MERGE_PARTS && !u.instMergeOff) this.mergeParts(u, list);
     }
+    if (list.length !== before) this.lod.placed(list); // Galactic War fork
     u.instTurretsOnly =
       !!u.model &&
       !!u.model.flat &&
@@ -265,12 +270,15 @@ export class Instances {
 
   mergeParts(u, list) {
     // animated units (spinning asteroid fields and junk, idle animations) and turrets move parts on their own
-    if (u.anim || u.buildAnim || u.construction || (u.turrets && u.turrets.length)) return;
+    // (Galactic War fork: but where only guns in the ship's own model turn, all else is joined: war/gunturrets.js)
+    const guns = !!u.turrets?.length && u.turrets.every(t => ofGun(t.bone));
+    if (u.anim || u.buildAnim || u.construction || (u.turrets && u.turrets.length && !guns)) return;
     const obj = u.obj,
       decals = new Set(u.hardpoints.map(h => h.decal).filter(Boolean)),
       groups = new Map();
     const steady = m => {
       if (u.engineMeshes && u.engineMeshes.includes(m)) return false;
+      if (guns && ofGun(m)) return false; // Galactic War fork
       for (let o = m; o && o !== obj; o = o.parent) if (!o.visible || decals.has(o) || TOGGLED.test(o.name || '')) return false;
       return true;
     };
@@ -367,7 +375,7 @@ export class Instances {
       if (fading && !pool.mat.transparent) {
         const fadePool = (pool.fadeTwin ||= this.fadePool(pool));
         if (fadePool.ready) pool = fadePool;
-      }
+      } else if (!(pool = this.lod.pick(pool))) continue; // Galactic War fork
       if (pool.n === pool.cap) this.size(pool, pool.cap * 2);
       if (jobs) jobs.add(unitKey, offset, pool.pid, pool.n);
       else if (offset === null) {
@@ -421,6 +429,7 @@ export class Instances {
     }
     const J = this.jobs;
     if (J) J.begin();
+    this.lod.frame(cam, this.renderer); // Galactic War fork
     let drawn = 0;
     for (const u of units) {
       if (u.dead || !u.obj) continue;
@@ -481,6 +490,7 @@ export class Instances {
       }
       const fading = ta < -1.001;
       const world = obj.matrixWorld;
+      this.lod.unit(u, world.elements); // Galactic War fork
       const plannable = Instances.drawPlans && !whole && !castsShadow && !u.shieldMesh;
       if (plannable && u.instPlan) {
         drawn += this.drawPlanned(u.instPlan, world.elements, fading, tr, tg, tb, ta);
@@ -524,6 +534,10 @@ export class Instances {
           if (fading && !p.mat.transparent) {
             const fp = (e.fpool ||= this.fadePool(p));
             if (fp.ready) p = fp;
+          } else if (!(p = this.lod.pick(p))) {
+            // Galactic War fork: too small to see, but its parts' places stay current for the shadows
+            if (castsShadow && !whole) for (const q of e.parts) q.mesh.matrixWorld.multiplyMatrices(world, q.local);
+            continue;
           }
           if (p.n === p.cap) this.size(p, p.cap * 2);
           if (defer0) {
@@ -593,6 +607,11 @@ export class Instances {
         if (!pooled) {
           if (!whole) m.matrixWorld.multiplyMatrices(world, e.local);
           rest++;
+          continue;
+        }
+        if (p === e.pool && !(p = this.lod.pick(p))) {
+          // Galactic War fork: too small to see, but its place stays current for the shadows
+          if (castsShadow && !whole) m.matrixWorld.multiplyMatrices(world, e.local);
           continue;
         }
         if (p.n === p.cap) this.size(p, p.cap * 2);

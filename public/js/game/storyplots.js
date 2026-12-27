@@ -840,7 +840,10 @@ export class StoryPlots {
       if (e.type === 'STORY_ELAPSED') {
         if (flagsOnly) return;
         if (e.elapsedFrom === null) e.elapsedFrom = this.time;
-        if (this.time - e.elapsedFrom >= (+e.params[0] || 0)) this.fire(e);
+        // Galactic War fork: in a war, a lost hero is gone as long as their ship says (war/heroships.js heroWait)
+        const wait = +e.params[0] || 0,
+          due = (e.reward === 'SPAWN_HERO' && this.game?.galaxy?.warHeroWait?.(e.rewards?.[0], wait)) || wait;
+        if (this.time - e.elapsedFrom >= due) this.fire(e);
       } else if (e.type === 'STORY_OBJECTIVE_TIMEOUT') {
         if (flagsOnly) return;
         if (e.elapsedFrom === null || e.elapsedFrom === undefined) e.elapsedFrom = this.time;

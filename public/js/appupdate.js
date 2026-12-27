@@ -90,7 +90,7 @@ function strip({ badge, what, state, note = '', notes = '', acts = [] }) {
 const hide = () => $('desktop').classList.add('hidden');
 
 export function desktopStrip() {
-  return inApp() ? inTheApp() : onTheSite();
+  return inApp() ? inTheApp() : undefined; // (Galactic War fork: this fork has no app to download)
 }
 
 async function onTheSite() {

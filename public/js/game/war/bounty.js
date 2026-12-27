@@ -4,18 +4,12 @@
 // a galactic battle (autoresolved or held as a conflict zone). Battles played out tactically pay
 // through the tactical battle instead, so the story host reports those deaths unpaid and nothing
 // is paid twice (galacticstory.js combatDeath).
-import { db } from '../../gamedata.js';
+import { allied } from '../galacticrelation.js';
 import { adjustCredits } from '../galacticeconomy.js';
 
 export const WAR_BOUNTY = { CRIMINALUNDERWORLD: 0.1 };
 
 const key = x => String(x || '').toUpperCase();
-const allied = (a, b) =>
-  key(a) === key(b) ||
-  !!db
-    .faction(a)
-    ?.list('Allies')
-    .some(n => key(n) === key(b));
 
 export function applyWarBounty(g, shares = WAR_BOUNTY) {
   g.warBountyPaid ||= {};

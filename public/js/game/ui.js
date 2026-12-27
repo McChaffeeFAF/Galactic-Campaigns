@@ -1,12 +1,15 @@
 // Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
+import { LateFleetHud } from './latefleethud.js';
 import { tacticalTutorialInput } from './tutorialrewards.js';
 import { stepSpeed } from './galacticspeed.js';
 import { warAutoToggle } from './war/autocommand.js'; // Galactic War fork
 import { skillSlot, useSkill } from './war/skillbar.js'; // Galactic War fork
 import { warHeroFace } from './war/commanderbattle.js'; // Galactic War fork
 import { shadowAim } from './war/shadowwell.js'; // Galactic War fork
+import { siegeAim } from './war/siegesalvo.js'; // Galactic War fork
 import * as THREE from 'three';
 import { db, selectionBoxColors } from '../gamedata.js';
+import { drawShieldSides } from './shieldsideview.js';
 import { getModelData, buildModel } from '../model.js';
 import { BeaconView } from './beacons.js';
 import { iconUrl, iconCanvasRect, iconAtlas, drawIcon } from '../icons.js';
@@ -36,6 +39,7 @@ import { playerSpecial, specialTargets } from './superweapon.js';
 import { showsHealthBar } from './healthbars.js';
 import { grabBarArt, grabIconSize, grabHealthWidth, drawSquadronHealth, GrabIconStamps } from './grabicon.js';
 import { escapeStoryCutscene } from './cutsceneskip.js';
+import { pilotSquadron } from './squadronpiloting.js';
 // game and mod text goes into markup escaped, so a unit name can't carry HTML
 const html = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -226,6 +230,7 @@ export class UI {
     this.lastAlert = -100;
     this.placing = null;
     this.reinSig = null;
+    this.lateFleetHud = null;
     this.bar = game.hudAssets ? new CommandBar(game, this, game.hudAssets) : null;
     document.body.classList.toggle('original-hud', !!this.bar);
     this.bind();
@@ -277,6 +282,7 @@ export class UI {
     this.r.chase?.destroy();
     this.r.chase = null;
     if (this.bar) this.bar.destroy();
+    this.lateFleetHud?.remove();
     this.game.superweaponHUD?.destroy();
     this.game.pauseShell?.dispose();
     this.game.pauseShell = null;
@@ -827,6 +833,7 @@ export class UI {
 
   toggleDirect() {
     if (this.direct) return this.releaseDirect();
+    if (pilotSquadron(this.game, this.selection)) return;
     if (!globalThis.directControl) return;
     if (this.game.lock) {
       this.game.message('Direct control is not available in multiplayer', 'bad');
@@ -1021,7 +1028,7 @@ export class UI {
     if (this.placing && !this.placing.list.length) this.cancelPlacing();
   }
 
-  // A placement for another tool (the sandbox): the same ghosts, formation, wheel turning and drag line as calling in
+  // A placement for another tool (the battle editor): the same ghosts, formation, wheel turning and drag line as calling in
   // reinforcements, without the reinforcement pool, unit cap or reinforcement zones. onPlace gets the spots and facing
   // of a click and returns whether to stay on for another.
   startCustomPlacing(types, onPlace) {
@@ -1150,8 +1157,9 @@ export class UI {
     let r = null;
     for (let i = 0; i < pl.list.length; i++) {
       const p = pl.at[i];
-      r = this.game.command({ c: 'reinforce', type: pl.list[i].name, x: p.x, y: p.y, h: pl.face });
+      r = this.game.command({ c: 'reinforce', type: pl.list[i].name, x: p.x, y: p.y, h: pl.face, ...(pl.ship ? { ship: pl.ship } : {}) });
       if (r && r.why) return;
+      pl.ship = null;
     }
     const one = pl.list.length === 1 && pl.list[0],
       left = one ? this.player.reinforcements.filter(t => t === one).length - (r ? 0 : 1) : 0;
@@ -1559,7 +1567,7 @@ export class UI {
         return false;
       }
     } else {
-      const hit = kind !== 'MASS_SHADOW' && this.pick(x, y); // Galactic War fork: that one goes where its circle is drawn, not to a ship's middle
+      const hit = kind !== 'MASS_SHADOW' && kind !== 'SIEGE_SALVO' && this.pick(x, y); // Galactic War fork: those go where their circle is drawn, not to a ship's middle
       target = hit && !hit.isPad ? { x: hit.x, y: hit.y, z: hit.z } : this.r.pickGround(x, y);
       if (!target) return false;
     }
@@ -1835,6 +1843,7 @@ export class UI {
       k = this.keys;
     this.updateWaypointBeacons();
     if (this.r.aimMassShadow) this.r.aimMassShadow(shadowAim(this)); // Galactic War fork: the circle it would take in, under the mouse (war/shadowwell.js)
+    this.r.aimSiege?.(siegeAim(this)); // Galactic War fork (war/siegesalvo.js)
     const w = this.world;
     if (w.beacons) {
       this.beaconView ||= new BeaconView(this.r.scene, 'Space_Model_Name', {
@@ -1916,6 +1925,7 @@ export class UI {
           box: this.drag?.box,
           armed: this.armed,
           placing: this.placing,
+          pad: () => !!h?.isPad && this.world.buildOptions(h, this.player).length > 0,
           hover: !h ? null : h.player === this.player ? 'own' : h.player.id >= 0 && h.player.team !== this.player.team ? 'enemy' : 'other',
           act: sel.length > 0,
           attack: sel.some(s => s.hasWeapons || (s.isSquad && s.fighters.some(f => !f.dead && f.hasWeapons))),
@@ -2006,7 +2016,8 @@ export class UI {
       const hasIcon = (unitIcon(s) || !!this.world.flagshipRiders?.has(s)) && this.drawUnitIcon(g, s, p.x, p.y, enemy, size);
       // the size on screen only matters without an icon, or for the corners drawn around a selected or hovered unit
       const cornered = !this.r.rings && (s.selected || s === this.hover);
-      const r = !hasIcon || cornered ? Math.min(this.screenRadius(s), 260) : 0;
+      // Galactic War fork: and for the bar of a ship under an icon, which is as wide as any ship's its size (overlayBarWidth): heroes had a small one
+      const r = !hasIcon || cornered || !(s.isSquad || s.isFighter) ? Math.min(this.screenRadius(s), 260) : 0;
       const col = !owner ? '#b9c4cf' : enemy ? '#ff5a4d' : owner === me ? '#6be675' : (owner._hex ||= '#' + owner.color.getHexString());
       if (cornered) {
         g.strokeStyle = col;
@@ -2073,6 +2084,7 @@ export class UI {
           g.fillStyle = '#4fb3ff';
           g.fillRect(x, y - 5, Math.round(w * (s.shieldBarDown ? 0 : Math.max(0, s.shield / s.maxShield))), 2);
         }
+        if ((s.shieldSides || s.shownSides) && (s.selected || s === this.hover)) drawShieldSides(g, this.r, s, x, y, unit);
         if (s.construction) {
           g.fillStyle = 'rgba(0,0,0,0.6)';
           g.fillRect(x - 1, y + 5, w + 2, 4);
@@ -2323,6 +2335,7 @@ export class UI {
     for (const u of w.units) if (!u.dead && u.player.team === p.team && u.income) inc += (u.income.value / u.income.interval) * 60;
     $('income').textContent = inc ? `+${Math.round(inc)}/min` : '';
     this.drawMinimap();
+    if (this.game.setup.campaign?.lateFleets) (this.lateFleetHud ||= new LateFleetHud(this)).refresh();
     if (this.bar) {
       this.bar.refresh();
       return;
@@ -2669,6 +2682,6 @@ export class UI {
     const now = performance.now(),
       dt = Math.min(0.5, (now - (this.radarAt || now)) / 1000);
     this.radarAt = now;
-    this.radar.draw($('minimap'), this, dt * (this.game.paused ? 0 : this.game.speed || 1));
+    this.radar.draw($('minimap'), this, dt * (this.game.paused ? 0 : this.game.speed || 1), this.r.groundView?.picture);
   }
 }

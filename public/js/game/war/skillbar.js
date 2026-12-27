@@ -5,11 +5,16 @@
 // in Space Battlefront that is the page's own world; in an RTS battle the battle thread sends it (game.warSkillState).
 import { keysOf, keyNames } from '../keybinds.js';
 import { warStyle } from './warstyle.js';
+import { installSeatOfficer } from './seatofficer.js';
 
 const ACTION = ['WAR_SKILL_1', 'WAR_SKILL_2'];
-const wcOf = game => game?.world?.warCommander;
+const wcOf = game => game?.warOfficer || game?.world?.warCommander; // (a hosted war's page: seatofficer.js)
 const available = game =>
-  !!game?.human && !game.observer && !game.netClient && !!wcOf(game)?.actives?.length && wcOf(game).pid === game.human.id;
+  !!game?.human &&
+  !game.observer &&
+  (!game.netClient || !!game.warOfficer) &&
+  !!wcOf(game)?.actives?.length &&
+  wcOf(game).pid === game.human.id;
 
 /** What a button says: { text, state: 'on' | 'wait' | 'ready' | 'lost', share }. */
 export function skillStatus(a, now, lost = false) {
@@ -89,6 +94,7 @@ let bar = null,
   timer = 0;
 /** Puts the buttons up for a battle; they go when it ends. */
 export function installSkillBar(game) {
+  if (game.netClient && game.setup?.campaign?.warControls && !game.warSeatOfficer) return installSeatOfficer(game);
   // the battle thread's copy of the state (spacecampaignworker.js)
   game.warSkillState = (rows, tally) => {
     const wc = wcOf(game);

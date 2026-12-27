@@ -45,12 +45,12 @@ const { loadMap } = await import('../public/js/ted.js');
 const { seedSim } = await import('../public/js/game/simrandom.js');
 const { ConquestFleet, SpaceDirector, isDecor } = await import('../public/js/game/spacefleet.js');
 const { SpaceShooter } = await import('../public/js/game/spaceshooter.js');
+const { standInShooter } = await import('../war/standin.mjs');
 const { SpaceOverlord } = await import('../public/js/game/spaceoverlord.js');
 const { campaignVictoryStep } = await import('../public/js/game/spacecampaign.js');
 const { TacticalVictory } = await import('../public/js/game/tacticalvictory.js');
-const { applyWarBattlefront, warOverlord, warOwnCraft, warPassesThrough, warNoShipsText, warKeepsTarget } = await import(
-  '../public/js/game/war/battlefront.js'
-);
+const { applyWarBattlefront, warOverlord, warOwnCraft, warPassesThrough, warNoShipsText, warWaitText, warHelpRows, warKeepsTarget } =
+  await import('../public/js/game/war/battlefront.js');
 
 const ME = 'Empire',
   FOE = 'Rebel';
@@ -77,8 +77,8 @@ Object.assign(pl, { owner: ME, station: null, stationOwner: null, orbitalStructu
 const fleet = (owner, types) => ({ owner, planet: pl.index, leg: null, path: [], dest: -1, units: types.map(type => ({ type, owner })) });
 // the commander brings 22 population against the Empire's cap of 20, so one of its own ships waits as a reserve
 const mine = fleet(ME, [SD, SD, SD, SD, VD, VD]),
-  // (Remake's cap is 200: there the AI brings a bigger fleet onto the field)
-  theirs = fleet(ME, MOD ? [SD, SD, VD, VD, VD, TARTAN, TARTAN, TARTAN] : [SD, VD, TARTAN]),
+  // (the AI's ships have another cap of 20, and bring 28; Remake's cap is 200)
+  theirs = fleet(ME, MOD ? [SD, SD, VD, VD, VD, TARTAN, TARTAN, TARTAN] : [SD, SD, SD, SD, SD, VD, VD, TARTAN]),
   rebels = fleet(FOE, [MC, MC, NEB, NEB]);
 g.fleets = [mine, theirs, rebels];
 stampIds(g);
@@ -262,6 +262,12 @@ async function battlefront() {
     assert.equal(applyWarBattlefront(gx, q('')), false, "a restored war keeps the player's choice");
     assert.equal(applyWarBattlefront({ warSandbox: {}, battleModes: {} }, q('nospaceshooter')), false, 'nospaceshooter opts out');
     assert.equal(applyWarBattlefront({ battleModes: {} }, q('')), false, 'not a war: unchanged');
+    // the menu once offered a war Planetary and Battlefront Planetary: a save with either keeps what its battles were
+    const old = m => ({ warSandbox: { battlefront: true }, battleModes: m });
+    const [rts, orbital] = [old({ rts: true, space: true }), old({ orbital: true })];
+    assert.equal(applyWarBattlefront(rts, q('')), false, 'Planetary was RTS battles');
+    assert.equal(applyWarBattlefront(orbital, q('')), true, 'Battlefront Planetary was Battlefront battles');
+    assert(!rts.battleModes.rts && !orbital.battleModes.orbital, 'and the choice itself is gone');
     const bf = game.battleSetup();
     assert.equal(bf.spaceShooter, false, 'this galaxy has Battlefront off: the battle is RTS');
     g.battleModes = { space: true };
@@ -346,7 +352,7 @@ async function battlefront() {
     command: () => true
   };
   bw.tacticalSuperweapons = new Proxy({ disableDepth: 0 }, { get: (t, k) => (k in t ? t[k] : () => false) });
-  const director = new SpaceDirector({ world: bw, game: gm });
+  const director = new SpaceDirector(standInShooter(bw, gm));
   const step = n => {
     for (let i = 0; i < n; i++) {
       bw.update(1 / 30);
@@ -363,20 +369,10 @@ async function battlefront() {
 
   // ---- decision 122 in every Battlefront menu ----
   const said = [];
-  const ss = Object.assign(Object.create(SpaceShooter.prototype), {
-    world: bw,
-    game: gm,
+  const ss = standInShooter(bw, gm, {
     director,
-    net: null,
-    seatPicks: new Map(),
     seats: { holder: () => null, take: () => true },
-    typeCount: new Map(),
-    fleet: new Map(),
-    state: 'deploy',
-    say: t => said.push(t),
-    tone() {},
-    voice() {},
-    sound() {}
+    say: t => said.push(t)
   });
   const live = l => l.filter(e => !e.dead);
   const cands = ss.candidates();
@@ -433,6 +429,24 @@ async function battlefront() {
   const ui = { player: me };
   for (const e of [...live(aiB), foeShip]) assert(!UI.prototype.canSelect.call(ui, e), 'only commander ships are selectable');
   assert.equal(warNoShipsText(gm), null, 'with ships left the list says nothing new');
+  assert(
+    /reserve/.test(warWaitText(gm)) && !/station/.test(warWaitText(gm)),
+    "the next ships come from the reserve, not from the AI's station"
+  );
+  assert.equal(warWaitText({ setup: {}, world: {} }), null, 'outside a war upstream keeps its own words');
+  const card = [
+    ['E', 'Land on a free pad'],
+    ['L', 'Tactical view (with overlord mode on)']
+  ];
+  assert.deepEqual(
+    warHelpRows(gm.setup, card),
+    [
+      ['L', 'Tactical view'],
+      ['Tab (hold)', 'The ships in the battle and to come']
+    ],
+    'nothing lands in a war battle'
+  );
+  assert.equal(warHelpRows({}, card), card);
   console.log('ok   Battlefront: the ship list, seats, G, the tactical view and commands keep to the commander ships');
 
   // ---- decision 132: the piloted ship passes through ships, not through fixed objects ----
@@ -477,13 +491,8 @@ async function battlefront() {
     bw.update(1 / 30);
     [flagship.x, flagship.y] = [o.x + gap, o.y];
     const fixed = !warPassesThrough(bsetup, o);
-    const plain = Object.assign(Object.create(SpaceShooter.prototype), {
-        world: bw,
-        game: { setup: { campaign: {} } },
-        director: { hangars: null },
-        inside: new Set()
-      }),
-      war = Object.assign(Object.create(SpaceShooter.prototype), { world: bw, game: gm, director: { hangars: null }, inside: new Set() });
+    const plain = standInShooter(bw, { setup: { campaign: {} } }, { director: { hangars: null } }),
+      war = standInShooter(bw, gm, { director: { hangars: null } });
     const b0 = SpaceShooter.prototype.blocked.call(plain, flagship, o.x, o.y),
       b1 = SpaceShooter.prototype.blocked.call(war, flagship, o.x, o.y),
       cc = bw.cullOf?.(o) || o.cull || [o.x, o.y, o.z || 0],
@@ -517,6 +526,8 @@ async function battlefront() {
   let out = null;
   if (keptYard) {
     // everything else of the enemy's destroyed: the standing shipyard still holds its side up
+    // (without most of the AI's fleet, which shoots it down in these 20 seconds)
+    for (const e of live(aiB)) if (e.type !== TARTAN) bw.kill(e, null);
     for (let f = 0; f < 30 * 20 && !out; f++) {
       if (f % 30 === 0)
         for (const u of bw.units)
@@ -578,33 +589,38 @@ assert.deepEqual(
   [SD, SD, SD, VD, VD].map(t => t.name).sort(),
   "the commander's ships take the field first (18 of 20)"
 );
-assert.deepEqual(
-  aiShips.map(e => e.type.name),
-  [TARTAN.name],
-  "the AI's ships fill what is left (2 of 20)"
-);
-assert(fieldPop(ownShips) + fieldPop(aiShips) <= cap, 'the side keeps one cap');
+assert.equal(fieldPop(aiShips), cap, "the AI's ships fill a cap of their own (20 of 20)");
+assert(fieldPop(ownShips) + fieldPop(aiShips) > cap, 'the two add up to more than one cap');
 assert.deepEqual(
   human.reinforcements.map(t => t.name),
   [SD.name],
   "the commander's sixth ship waits in the player's own reserve"
 );
-assert.deepEqual(ally.reinforcements.map(t => t.name).sort(), [SD.name, VD.name].sort(), "the AI's other ships wait in the AI's reserve");
+assert.deepEqual(
+  ally.reinforcements.map(t => t.name),
+  [SD.name, SD.name],
+  "the AI's other ships wait in the AI's reserve"
+);
 assert.equal(ally.aiPool.length, 2, 'the AI calls its own reserve');
 assert(!human.aiPool?.length);
 assert.equal(aiShips[0].player, ally);
 console.log('ok   placement: commander first, each part in its own reserve');
 
-// ---- reinforcements: one shared cap, the player's own reserve first ---------------------------------------------
+// ---- reinforcements: each part has its own room ------------------------------------------------------------------
 const lose = e => w.kill(e, null);
 const ownSDs = ownShips.filter(e => e.type === SD);
 lose(ownSDs[0]);
 w.recountPop();
-assert.equal(w.reinforcementFits(human, SD), true, 'the player can bring their own reserve in (4 room)');
-assert.equal(w.reinforcementFits(ally, VD), false, "the AI keeps room for the player's waiting SD");
+assert.equal(w.reinforcementFits(human, SD), true, 'the player can bring their own reserve in (6 room)');
+assert.equal(w.popRoom(ally), 0, "the player's loss gives the AI no room");
+assert.equal(w.reinforcementFits(ally, SD), false);
 lose(ownSDs[1]);
 w.recountPop();
-assert.equal(w.reinforcementFits(ally, SD), true, 'with 8 room the AI brings one in too');
+assert.equal(w.reinforcementFits(ally, SD), false, 'still none');
+const lostAi = aiShips.find((e, i) => i && e.type === SD);
+lose(lostAi);
+w.recountPop();
+assert.equal(w.reinforcementFits(ally, SD), true, 'the AI replaces its own losses');
 const at = book.anchors[wc.team];
 let why = 'no spot';
 for (let i = 0; i < 48 && why; i++)
@@ -655,11 +671,11 @@ for (const e of own) assert(result.alive.includes(gidOf(e)), 'surviving commande
 // both reserves held a Star Destroyer: each is matched within its own reserve
 const waitingSD = book.waiting.filter(u => u.type === SD);
 const cmdSD = waitingSD.find(u => u.pid === human.id),
-  aiSD = waitingSD.find(u => u.pid === ally.id);
-assert(cmdSD && aiSD);
+  [aiSD, ...more] = waitingSD.filter(u => u.pid === ally.id && !result.alive.includes(u.gid)),
+  aiHome = waitingSD.find(u => u.pid === ally.id && result.alive.includes(u.gid));
+assert(cmdSD && aiSD && !more.length, "one of the AI's two waiting SDs was called in and lost");
 assert(result.alive.includes(cmdSD.gid), "the commander's waiting SD comes home");
-assert(!result.alive.includes(aiSD.gid), "the AI's SD, called in and lost, is lost");
-assert(result.alive.includes(book.waiting.find(u => u.type === VD).gid), "the AI's waiting VD comes home");
+assert(aiHome, "the AI's other waiting SD comes home");
 const recordOf = gid => {
   const [fi, ui] = gid.split(':').map(Number);
   return g.fleets[fi].units[ui];
@@ -669,7 +685,7 @@ const recordOf = gid => {
 // The Global AI's war fleet holds its ships by record nid (war/ai/warai.js fleet.members).
 const aiNids = new Set(theirs.units.map(u => u.nid)),
   warFleet = { id: 7, members: [...aiNids] },
-  lostNids = new Set([...deadOwn, aiSD.gid].map(gid => recordOf(gid).nid));
+  lostNids = new Set([...deadOwn, gidOf(lostAi), aiSD.gid].map(gid => recordOf(gid).nid));
 const g2 = startingGalaxy(data, campaign);
 applyGalaxy(g2, JSON.parse(JSON.stringify(cb.galaxy)));
 const after = Object.create(game);
@@ -687,7 +703,7 @@ for (const f of cmdFleets)
 for (const n of after.commander.state.nids) assert(commanderNids.has(n), "an AI ship was stamped as the commander's");
 assert.equal(live.filter(([u]) => commanderNids.has(u.nid)).length, 4, 'the commander keeps four ships');
 const aiLeft = live.filter(([u]) => aiNids.has(u.nid));
-assert.equal(aiLeft.length, 2, 'the Global AI keeps two');
+assert.equal(aiLeft.length, 6, 'the Global AI keeps six of its eight');
 for (const [u, f] of aiLeft) {
   assert.equal(f.owner, ME, "an AI survivor stays its faction's");
   assert(!after.commander.isFleet(f), `an AI survivor (${u.type.name}) shares a fleet with the commander`);
@@ -699,5 +715,69 @@ assert.deepEqual(
 );
 console.log('ok   the result returns to the galaxy with losses on both parts');
 await battlefront();
+// ---- every commander's fleet has a cap of its own, the computer's ships share another (decision 329) ---------------
+{
+  const { warSplit, leftToComputer } = await import('../public/js/game/war/battlecontrol.js'),
+    { splitForCap } = await import('../public/js/game/campaignbattle.js'),
+    base = [...db.types.values()].find(t => t.num('Population_Value', 0) > 0),
+    hull = (name, n) =>
+      Object.create(base, {
+        name: { value: name },
+        has: { value: k => k === 'Population_Value' },
+        num: { value: (k, d) => (k === 'Population_Value' ? n : d) }
+      }),
+    [big, mid, small] = [hull('Big', 110), hull('Mid', 20), hull('Small', 10)],
+    unit = (type, control) => ({ type, control }),
+    many = (n, type, control) => Array.from({ length: n }, () => unit(type, control)),
+    roster = [
+      ...many(20, mid), // four fleets of the computer's: 400
+      unit(big, 'a'),
+      ...many(4, small, 'a'), // 150
+      unit(big, 'b'),
+      ...many(2, mid, 'b'), // 150
+      unit(big, 'c'),
+      ...many(6, mid, 'c') // 230, over the cap
+    ],
+    { field, waiting } = warSplit(roster, 200, (units, cap) => splitForCap(units, cap)),
+    on = control => field.filter(u => u.control === control).reduce((n, u) => n + u.type.num('Population_Value', 0), 0);
+  assert.deepEqual([on('a'), on('b')], [150, 150], 'both fleets are there whole');
+  assert(
+    on('c') <= 200 && field.some(u => u.control === 'c' && u.type === big),
+    'a fleet over the cap: the flagship is in, the last ones wait'
+  );
+  assert.equal(on(undefined), 200, "the computer's four fleets have one cap between them");
+  assert.equal(field.length + waiting.length, roster.length, 'nobody is lost');
+  assert.equal(new Set([...field, ...waiting]).size, roster.length);
+  // the side's fighter places are shared: the commanders' squadrons take turns for them
+  const wing = Object.create(base, {
+      name: { value: 'Wing' },
+      has: { value: k => k === 'Population_Value' },
+      num: { value: (k, d) => (k === 'Population_Value' ? 1 : d) },
+      list: { value: k => (k === 'Squadron_Units' ? ['X'] : []) }
+    }),
+    crews = [unit(big, 'a'), ...many(6, wing, 'a'), unit(big, 'b'), ...many(6, wing, 'b'), ...many(6, wing)];
+  let places = 8;
+  const some = warSplit(crews, 200, (units, cap) => splitForCap(units, cap, null, t => t !== wing || places-- > 0)),
+    wings = control => some.field.filter(u => u.type === wing && u.control === control).length;
+  assert.deepEqual([wings('a'), wings('b'), wings(undefined)], [4, 4, 0], 'four squadrons each, before the computer');
+  assert.equal(some.field.length + some.waiting.length, crews.length);
+  // what a departed commander left behind is the computer's, against its cap
+  const world = {
+    warControls: [{ team: 0, faction: 'Empire', seats: { a: 1, b: 2 }, ai: 0 }],
+    players: [
+      { id: 0, factionName: 'Empire', pop: 150 },
+      { id: 1, factionName: 'Empire', pop: 40, warLeft: true },
+      { id: 2, factionName: 'Empire', pop: 150, human: true }
+    ]
+  };
+  world.teams = [{ id: 0 }];
+  for (const p of world.players) p.team = world.teams[0];
+  assert.deepEqual(
+    world.players.map(p => leftToComputer(world, p)),
+    [40, 0, 0]
+  );
+  console.log("ok   every commander's fleet has its own cap, the computer's ships share one");
+}
+
 console.log('PASS: war battle control');
 process.exit(0);

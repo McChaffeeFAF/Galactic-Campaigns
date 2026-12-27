@@ -6,8 +6,7 @@ You are an officer in the Galactic Civil War, not the hand that moves every ship
 Alliance or the Zann Consortium, choose your flagship, and lead one fleet while computer commanders fight the rest of the
 war around you.
 
-> **Early test version.** The war is **single-player** for now. Hosting a war for friends, with a launcher, a password and a
-> public list of games, is planned and not built yet.
+> **Alpha 1.** Play the war alone, or host one for your friends with the launcher. Expect rough edges, and please report them.
 
 Galactic Campaigns is a fork of [Empire at War: Browser Edition](https://github.com/Glenn332/Empire-At-War-Browser-Edition)
 by [Glenn332](https://github.com/Glenn332). The engine that makes this possible is theirs. This fork is separate and
@@ -26,17 +25,36 @@ unofficial: please report its problems here, not to them.
 
 - Your own copy of *Star Wars: Empire at War - Gold Pack* (the base game and *Forces of Corruption*).
 - The mod **Remake Reforged 5.21** from the Steam Workshop (item 3372762649).
+- Optional: [PT/OT Music Massive Expansion](https://steamcommunity.com/sharedfiles/filedetails/?id=3487130949) from the Workshop.
+  Subscribe to it and its music plays by itself; a switch under Options, Tweaks turns it off.
 - [Node.js](https://nodejs.org) 24, and a recent Chrome, Edge or Brave with hardware acceleration on.
 
 Nothing of the game or the mod is included here.
 
 ## Playing
 
-Download this repository, open a terminal in its folder, and run the following. Change the two paths to where Steam keeps
-your game:
+Download this repository and double-click `Galactic Campaigns.cmd` (elsewhere than on Windows, run `npm run launcher` in its folder). The
+launcher opens in your browser, finds the game and the mod in your Steam folders, and starts a war of your own under
+*Play alone*. If it doesn't find them, give their folders under *Settings*. Leave its window open while you play.
+
+### Playing together
+
+Everybody needs this same version, the game and the mod, and runs the launcher.
+
+- **To host,** open *Host a war*, give it a name and, if you like, a password. Your computer runs the war and saves it; it goes on when you
+  host it again. Each battle players fight takes about 1 GB of memory there while it loads and half that afterwards.
+- **To join,** pick a war from the list, or enter the code its host gives you. A war can be left out of the list.
+- **In a war** you command your own fleet, on the same side as your friends or against them. You fight battles together, or leave them
+  to the computer.
+
+A relay server passes the messages between you, so nobody has to open ports on a router. It never sees a password and keeps nothing on
+disk. The host's computer decides everything in its war, so join people you trust.
+
+### Without the launcher
+
+Open a terminal in the folder and run the following. Change the two paths to where Steam keeps your game:
 
 ```powershell
-npm install
 $env:SWR_GAME = "C:\Program Files (x86)\Steam\steamapps\common\Star Wars Empire at War"
 npm start -- --mod "C:\Program Files (x86)\Steam\steamapps\workshop\content\32470\3372762649"
 ```
@@ -48,6 +66,19 @@ http://localhost:8377/play.html?mode=galactic&campaign=GalacticConquest_Grand_Em
 ```
 
 Everything runs on your own computer.
+
+## Known issues
+
+- **Best with a small group for now.** Wars with up to twelve commanders ran well on one PC; over the internet only small ones have been played.
+- The largest ships are very hard to destroy, and factions are not balanced yet.
+- Late in a long war, shipyards are slow and there is little to spend credits on.
+- A retreat takes your whole fleet out of a battle; single ships can’t leave it.
+- The "Ship Repair Droids" and "Project Gravitational Instability" abilities do less than their descriptions say.
+- A battle takes a while to load, and the first moments of a large one may stutter.
+- Saves may stop working from one Alpha to the next.
+
+Found something else? Open an issue on this repository. Say which version the launcher shows under *Settings*, which faction you
+played and what happened, with a screenshot if you can.
 
 ## For developers
 

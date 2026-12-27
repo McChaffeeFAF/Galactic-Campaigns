@@ -7,6 +7,7 @@
 //
 // Imports only what has no imports of its own: gamedata.js loads this.
 import { addCarrier, addCarrierParts } from './carrierdata.js';
+import { addDreadnoughts, addDreadnoughtParts } from './dreadnoughtdata.js';
 import { addVong, addVongParts } from './vongdata.js';
 import { describeAs, describeShip, figure, percent } from './warcards.js';
 
@@ -31,6 +32,9 @@ export const HERO_HULLS = {
   },
   War_Mon_Mothma_MC80: { hull: 'MC80_Star_Cruiser_RA', from: 'Mon_Mothma' },
   War_Mon_Mothma_Viscount: { hull: 'Viscount_Star_Defender_RA', from: 'Mon_Mothma' },
+  War_Tyber_Zann_Vengeance: { hull: 'Vengeance_Destroyer_CU', from: 'Tyber_Zann_The_Merciless', textFrom: 'Tyber_Zann_Javelin' },
+  War_Tyber_Zann_Consortium: { hull: 'War_Consortium_Dreadnought_CU', from: 'Tyber_Zann_The_Merciless', textFrom: 'Tyber_Zann_Javelin' },
+  // (his in a war saved before decision 320)
   War_Tyber_Zann_Subjugator: { hull: 'Subjugator_Zann_CU', from: 'Tyber_Zann_The_Merciless', textFrom: 'Tyber_Zann_Javelin' },
   War_Tyber_Zann_Eclipse: { hull: 'Eclipse_Star_Dreadnought', from: 'Tyber_Zann_The_Merciless', textFrom: 'Tyber_Zann_Javelin' },
   War_Wedge_Lusankya: {
@@ -51,8 +55,17 @@ export const HERO_HULLS = {
 };
 
 /**
+ * Decision 317: how long a lost hero is gone, by the ship they fly, the same for every faction (seconds): fighters and ships
+ * up to a frigate, destroyers and capital ships, the heaviest. The two leaders who keep out of the fighting have their own.
+ * Heroes the mod's story brings back go by the same (heroships.js heroWait). PROVISIONAL.
+ */
+export const HERO_BACK = { light: 600, warship: 900, heavy: 1200, leader: 300 };
+/** The combat rating from which a ship counts as one of the heaviest, besides the mega ships. */
+export const HEAVY_POWER = 18000;
+
+/**
  * Each hero: the ship per era (null: not here yet), every other type the mod or an older war may have them in, and how
- * long they are gone once lost (seconds, Remake's own). `prize`: a ship for good once the faction holds a world in an era,
+ * long they are gone once lost (HERO_BACK). `prize`: a ship for good once the faction holds a world in an era,
  * or once something has happened in the war (`when`, a key of `ai.ending`). `reborn`: they die then, and come back in it at
  * that world at once. `ends`: gone for good once that has happened (a key of `ai.ending`).
  */
@@ -68,7 +81,7 @@ export const HERO_SHIPS = [
       'War_Palpatine_Assertor'
     ],
     was: ['Palpatine'],
-    back: 300,
+    back: HERO_BACK.leader,
     prize: { when: 'dark', ship: 'War_Palpatine_Eclipse_II', reborn: 'Byss_GC' } // decisions 71, 115 and 195
   },
   {
@@ -82,7 +95,7 @@ export const HERO_SHIPS = [
       'War_Tarkin_Star_Destroyer_II'
     ],
     was: ['Havelon'],
-    back: 600,
+    back: HERO_BACK.warship,
     ends: 'tarkin' // aboard the first Death Star, and lost with it (decision 230)
   },
   {
@@ -90,7 +103,7 @@ export const HERO_SHIPS = [
     faction: 'Empire',
     ships: ['Accuser_Star_Destroyer', 'Accuser_Star_Destroyer', 'Accuser_Star_Destroyer', 'Piett_Executor', 'Piett_Executor'],
     was: ['Piett_Procursator', 'Piett_Procursator_GE'],
-    back: 1200
+    back: HERO_BACK.heavy
   },
   {
     hero: 'thrawn',
@@ -103,46 +116,47 @@ export const HERO_SHIPS = [
       'Admonitor_Star_Destroyer_II'
     ],
     was: ['Strikefast', 'Admonitor_Star_Destroyer_II_GE'],
-    back: 1200
+    back: HERO_BACK.warship
   },
   // aboard the second Death Star, and lost with it (decision 231), unless he turns
-  { hero: 'vader', faction: 'Empire', ships: Array(5).fill('Black_Squadron'), was: [], back: 300, ends: 'vader' },
+  { hero: 'vader', faction: 'Empire', ships: Array(5).fill('Black_Squadron'), was: [], back: HERO_BACK.light, ends: 'vader' },
   {
     hero: 'anakin',
     faction: 'RebelAlliance',
     ships: Array(5).fill(null),
     was: [],
-    back: 300,
+    back: HERO_BACK.light,
     prize: { when: 'redeemed', ship: 'Black_Squadron_War_Anakin' }
   },
-  { hero: 'krennic', faction: 'Empire', ships: Array(5).fill('War_Krennic_Star_Destroyer'), was: ['Aspiration'], back: 1800 },
-  { hero: 'harkov', faction: 'Empire', ships: Array(5).fill('War_Harkov_Star_Destroyer'), was: ['VSD_Protector'], back: 1800 },
+  { hero: 'krennic', faction: 'Empire', ships: Array(5).fill('War_Krennic_Star_Destroyer'), was: ['Aspiration'], back: HERO_BACK.warship },
+  { hero: 'harkov', faction: 'Empire', ships: Array(5).fill('War_Harkov_Star_Destroyer'), was: ['VSD_Protector'], back: HERO_BACK.warship },
   {
     hero: 'mothma',
     faction: 'RebelAlliance',
     ships: ['War_Mon_Mothma_MC80', 'War_Mon_Mothma_MC80', 'War_Mon_Mothma_MC80', 'War_Mon_Mothma_Viscount', 'War_Mon_Mothma_Viscount'],
     was: ['Mon_Mothma'],
-    back: 300
+    back: HERO_BACK.leader
   },
   {
     hero: 'ackbar',
     faction: 'RebelAlliance',
     ships: [null, 'Home_One', 'Home_One', 'Home_One', 'Home_One'],
     was: ['Ackbar_Wingless', 'Ackbar_Wingless_RA'],
-    back: 1800
+    back: HERO_BACK.heavy
   },
   {
     hero: 'zann',
     faction: 'CriminalUnderworld',
     ships: [
+      // decision 316
+      'War_Tyber_Zann_Vengeance',
+      'War_Tyber_Zann_Vengeance',
       'Tyber_Zann_The_Merciless',
       'Tyber_Zann_The_Merciless',
-      'War_Tyber_Zann_Subjugator',
-      'War_Tyber_Zann_Subjugator',
-      'War_Tyber_Zann_Subjugator'
+      'War_Tyber_Zann_Consortium'
     ],
-    was: ['Tyber_Zann_Javelin', 'Tyber_Zann_Interceptor-IV'],
-    back: 1800,
+    was: ['War_Tyber_Zann_Subjugator', 'Tyber_Zann_Javelin', 'Tyber_Zann_Interceptor-IV'],
+    back: HERO_BACK.heavy, // for what he flies in the end (the owner)
     prize: { from: 5, world: 'Kuat_GC', ship: 'War_Tyber_Zann_Eclipse' } // decision 92
   },
   {
@@ -151,7 +165,7 @@ export const HERO_SHIPS = [
     faction: 'RebelAlliance',
     ships: Array(5).fill(null),
     was: ['Executor_Star_Dreadnought_Lusankya'],
-    back: 1800,
+    back: HERO_BACK.heavy,
     prize: { when: 'lusankya', ship: 'War_Wedge_Lusankya' }
   }
 ];
@@ -219,7 +233,7 @@ export const HUNTER = {
   text: 'Dawn of Liberty',
   prey: 1.5,
   guard: 0.67,
-  power: 150000
+  power: 80000 // decision 379
 };
 export const isHunter = name => key(name) === key(HUNTER.type);
 /**
@@ -232,7 +246,7 @@ export const loneKiller = type => isHunter(type.name) || (atWar && type.bool('Is
 export const warKillers = on => (atWar = on);
 
 /**
- * The Sith's Mass Shadow Generator (decision 252): built at Malachor V alone, deployed once and spent (ai/massshadow.js). Its
+ * The Sith's Mass Shadow Generator (decision 252): built at Malachor V alone, deployed from a fleet it goes back to (ai/massshadow.js). Its
  * model is our own (war/warart.js). Tech 99 until the war's own values (typeoverlay.js).
  */
 export const SHADOW = {
@@ -250,6 +264,8 @@ export const SHADOW = {
   armor: 'Armor_Starship_060', // the Interdictor's is 050
   pop: 20, // and its population 11
   guns: 1.5,
+  // they turn (gunturrets.js): degrees a second, how long their barrels are and how far aside each lies, in the gun's own size
+  turret: [18, 6, 1.05, -1.05],
   well: 14500 // the gravity well part: crippling it stops the weapon, so it takes some doing
 };
 
@@ -275,6 +291,32 @@ export const MASS_SHADOW = {
     'Opens a mass shadow at a place you choose. It charges for 12 seconds, holding still, while the place is marked for all to see. Then ships there are slowed and dragged in for 8 seconds, and it collapses: a ship in the middle is crushed, one at the edge survives. It spares nobody, your own ships included. Destroying the ship or crippling its gravity well before the collapse stops it.'
 };
 
+/**
+ * The Siege Salvo (decision 311, siegesalvo.js), at a place: an ion shell, then a slug. `parts`: what the names of the cannons'
+ * hardpoints hold, ion first. PROVISIONAL numbers.
+ */
+export const SIEGE_SALVO = {
+  kind: 'SIEGE_SALVO',
+  parts: ['Cannon_Upper', 'Cannon_Lower'],
+  type: 'War_Consortium_Dreadnought_CU',
+  range: 8000, // from her middle: 4,200 of it is her own length
+  radius: 700,
+  charge: 10,
+  apart: 2, // seconds from the ion shell to the slug
+  flight: 1.2, // that a shell takes, however far
+  recharge: 150,
+  speed: 0.5, // the ship's own while it charges and fires
+  turn: 0.6,
+  shields: 0.5, // stations, heroes, players' ships and mega ships lose this share of their full shields, everyone else all of them
+  hull: 45000, // in the middle
+  edge: 0.25, // and this share of that at the edge
+  station: 1.5,
+  spare: 0.05, // heroes, players' ships and mega ships keep this share of their hull
+  sounds: { fire: 'Unit_Mass_Driver_Fire_Heavy', ion: 'Unit_Ion_Fire_Super_Heavy', slug: 'Unit_Space_Station_Death_SFX' },
+  about:
+    'Fires both bow cannons at a place you choose, marked for all to see while they charge for 10 seconds. The ship keeps moving, at half speed. An ion shell strips the shields there, then a giant slug hits everything in the circle, friend or foe. Stations take half as much again. Losing a cannon loses its shell.'
+};
+
 /** Decision 256: the Dark Reaper, on the Harrower's guns and hangars. Its numbers are PROVISIONAL. */
 export const REAPER = {
   type: 'War_Dark_Reaper',
@@ -282,6 +324,7 @@ export const REAPER = {
   sides: ['Sith', 'CIS', 'Empire', 'CriminalUnderworld', 'CSA'],
   site: 'Raxus_GC',
   era: 2,
+  price: { SITH: 0.5, CSA: 0.5 }, // the share of its price these pay (decision 421), PROVISIONAL
   model: 'War_Dark_Reaper.ALO', // our own (tools/war-art/dark_reaper.py)
   mapScale: 0.0045, // the same model on the galaxy map
   text: 'Dark Reaper',
@@ -444,7 +487,7 @@ function addShadow(db, ObjType) {
     cls: 'Superweapon',
     note: 'Built at Malachor V, one at a time.',
     does: [
-      'Deploy: one jump from an enemy fleet, it crushes most of the ships there and their space station. It is spent by it.',
+      'Deploy: one jump from an enemy fleet, it crushes most of the ships there and their space station. Ready again in 20 minutes.',
       `Mass shadow: in battle, marks a place within ${figure(M.range)}. After ${M.charge} seconds, ships there are slowed and dragged in for ${M.hold} seconds, then it collapses. Ready again in ${M.recharge} seconds.`,
       'It spares nobody, its own side included.',
       'Weak point: destroying it or its gravity well before the collapse stops it.'
@@ -461,7 +504,10 @@ export function addWarHardpoints(db, ObjType) {
   addReaperParts(db, ObjType);
   addVongParts(db, ObjType);
   addCarrierParts(db, ObjType);
-  for (const name of db.type(SHADOW.hull)?.list('HardPoints') || []) {
+  addDreadnoughtParts(db, ObjType);
+  const shadowed = db.type(SHADOW.hull)?.list('HardPoints') || [],
+    arced = shadowed.map(n => db.hardpoint(n)).find(h => h?.num('Fire_Cone_Width', 0) && shadowGun(h.str('Fire_Bone_A')));
+  for (const name of shadowed) {
     const from = db.hardpoint(name);
     if (!from || db.hardpoint(shadowPart(name))) continue;
     const h = new ObjType(from.tag, shadowPart(name)),
@@ -471,9 +517,22 @@ export function addWarHardpoints(db, ObjType) {
     if (from.num('Health', 0) > 1)
       set('Health', /GRAVITY_WELL/i.test(from.str('Type')) ? SHADOW.well : Math.round(from.num('Health', 0) * SHADOW.tough));
     for (const k of ['Fire_Min_Recharge_Seconds', 'Fire_Max_Recharge_Seconds']) if (from.has(k)) set(k, from.num(k, 0) / SHADOW.guns);
+    const gun = shadowGun(from.str('Fire_Bone_A'));
+    if (gun) {
+      // one gun's hard point gives no arc, so it never fired: it has the others'
+      for (const k of ['Fire_Cone_Width', 'Fire_Cone_Height']) if (arced && !from.num(k, 0)) set(k, arced.num(k, 0));
+      set('War_Turret_Bone', gun);
+      set('War_Turret_Speed', SHADOW.turret[0]);
+      h.props.set('war_turret_muzzles', SHADOW.turret.slice(1).map(String));
+    }
     db.hardpoints.set(h.name.toUpperCase(), h);
   }
 }
+/** Which of the model's guns a hard point has, by its fire bone: the odd ones stand on the _R side (x > 0 in the model), the next number across from each. */
+export const shadowGun = bone => {
+  const n = +(/^HP_0(\d)_FP_01$/i.exec(bone)?.[1] || 0);
+  return n ? `GUN_${Math.ceil(n / 2)}_${n % 2 ? 'R' : 'L'}` : '';
+};
 
 /**
  * Darth Nihilus's Devour (decision 253, devour.js), added to the mod's own ship for him. `slack`: how far past its range a ship
@@ -490,6 +549,25 @@ export const DEVOUR = {
   about:
     'Nihilus feeds on the crew of one enemy ship. Over ten seconds it slows, falls silent and goes dark, then it is lost with all hands and he is healed. It is saved if it gets out of range or he is destroyed. Heroes, flagships, mega ships and superweapons are beyond him.'
 };
+
+/** The war's own weapons, by ability: each says its own words, runs its own clock and can't be aimed anew under way. */
+export const WAR_SHOTS = new Map([DEVOUR, MASS_SHADOW, SIEGE_SALVO].map(w => [w.kind, w]));
+
+/** Decision 311: the Siege Salvo on the ship that carries its cannons. As the mass shadow, it is named in no ability block. */
+function addSalvo(db) {
+  const t = db.type(SIEGE_SALVO.type),
+    data = db.type(SHADOW.hull)?.sub('Unit_Abilities_Data')[0],
+    like = data?.children.find(c => key(c.tag) === 'UNIT_ABILITY' && c.children.length);
+  if (!t || !like || t.sub('Unit_Abilities_Data').length) return;
+  const S = SIEGE_SALVO,
+    ability = {
+      Type: S.kind,
+      Recharge_Seconds: S.recharge,
+      Expiration_Seconds: Math.ceil(S.charge + S.apart + S.flight),
+      Effective_Radius: S.range
+    };
+  t.subs.set('unit_abilities_data', [clone(data, { children: [nodeLike(like, like.tag, ability, {})] })]);
+}
 
 function addDevour(db) {
   const t = db.type(DEVOUR.type),
@@ -597,6 +675,8 @@ export function addHeroHulls(db, ObjType) {
   addReaper(db, ObjType);
   addVong(db, ObjType);
   addCarrier(db, ObjType);
+  addDreadnoughts(db, ObjType);
+  addSalvo(db);
   addDevour(db);
   addStation(db, ObjType);
   const made = [];
@@ -631,3 +711,6 @@ export function addHeroHulls(db, ObjType) {
   }
   return made;
 }
+
+/** The share of its price a faction pays for a ship: the Sith and the CSA have the Dark Reaper cheaper (decision 421). */
+export const warPrice = (type, owner) => (type.name === REAPER.type && REAPER.price[String(owner || '').toUpperCase()]) || 1;

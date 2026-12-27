@@ -18,7 +18,7 @@ export function battlePlan(g, p) {
   if (!s || !skillEffects(s).plan || officerAt(g, s) !== p) return null;
   return enemyForces(g, p, s.faction).map(o => {
     const cap = db.faction(o.owner)?.num('Space_Tactical_Unit_Cap', 0) || 0;
-    return { ...o, waits: cap > 0 ? Math.max(0, o.pop - cap) : 0 };
+    return { ...o, waits: cap > 0 ? Math.max(0, o.aiPop - cap) : 0 };
   });
 }
 

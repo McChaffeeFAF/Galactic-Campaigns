@@ -3,16 +3,19 @@
 // The Commander (commander.js) asks here for what its skills change: how long its orders take, and the abilities used from the
 // commander panel (officerPowers, useOfficerPower). When one can be used again is kept with the save as galaxy time
 // (state.powers), so it goes on through battles and loads. The battle's side of the skills is commanderbattle.js.
+import { commanderStates, commandersOf } from './commanders.js';
 import { db } from '../../gamedata.js';
 import { orderMove } from '../fleets.js';
 import { STATUS } from '../airoute.js';
 import { enemy } from '../galacticrelation.js';
 import { laneOrders } from './lanes.js';
 import { skillEffects } from './skills.js';
+import { XP } from './commanderkit.js';
 import { officerIn, officerFought } from './officersight.js';
 import { isShip } from './ai/warai.js';
 import { isMegaHull } from './ai/megaships.js';
 import { ownReach } from './ai/spending.js';
+import { noteFight } from './ai/missions.js';
 import { RAID, BOUNTY, raidTargets, startRaid, bounties, hunt, sabotage } from './officerraids.js';
 import { planetIncome, fiscalCycleSeconds } from '../galacticeconomy.js';
 
@@ -86,6 +89,7 @@ export function officerPlanet(c) {
  * one in a battle, guarding a superweapon, less than half full, or the last fleet at the capital.
  */
 export function fleetToCall(c) {
+  if (c.game.warLink) return c.game.warLink.canCall ? {} : null; // a page that joined a hosted war is told (seatlink.js)
   const ai = c.game.ai,
     side = ai?.sides?.get(key(c.faction)),
     to = officerPlanet(c);
@@ -165,7 +169,7 @@ const POWERS = {
     block: c => (officerPlanet(c) < 0 ? 'You have no fleet.' : fleetToCall(c) ? null : 'No fleet can come now.'),
     use(c) {
       const { f, side, at } = fleetToCall(c);
-      f.task = { kind: 'escort', target: officerPlanet(c), since: c.game.ai.time, from: f.home };
+      f.task = { kind: 'escort', target: officerPlanet(c), since: c.game.ai.time, from: f.home, ...(c.state.id ? { by: c.state.id } : {}) };
       if (f.home !== f.task.target) c.game.ai.moveFleet(side, f, f.task.target, at);
       return CALL.every;
     }
@@ -219,6 +223,7 @@ export function useOfficerPower(c, id, target = null) {
   const o = officerPowers(c).find(p => p.id === id);
   if (!o || o.block) return false;
   if (o.choices && !o.choices.some(q => q.target === target && !q.block)) return false;
+  if (c.send) return c.send({ c: 'power', id, target }); // the host of the war uses it (seatlink.js)
   const every = POWERS[id].use(c, target);
   if (!every) return false;
   spend(c, id, every);
@@ -232,7 +237,7 @@ export function useOfficerPower(c, id, target = null) {
  * officer until its time is up, or the officer's fleet is lost.
  */
 export function escortTo(ai, task) {
-  const c = ai.game.commander,
+  const c = commandersOf(ai.game).find(o => (o.state.id ?? null) === (task.by ?? null)),
     to = c ? officerPlanet(c) : -1;
   return to < 0 || ai.time - task.since > CALL.stays ? null : to;
 }
@@ -247,8 +252,9 @@ const value = record => (record.carries || record.type)?.num('Build_Cost_Credits
 
 /** A ship was lost at a planet. `isShip` keeps structures and stations out. */
 export function officerDeath(g, record, planet, owner) {
-  const s = g?.warSandbox?.commander;
-  if (!s?.nids || !record || !isShip(record)) return;
+  if (record && isShip(record)) for (const s of commanderStates(g)) if (s.nids) tally(s, record, planet, owner);
+}
+function tally(s, record, planet, owner) {
   const t = (s.tally && s.tally.p === planet.index && s.tally) || (s.tally = { p: planet.index, sunk: 0, lost: 0, there: false });
   if (Number.isInteger(record.nid) && s.nids.includes(record.nid)) {
     t.there = true;
@@ -257,15 +263,31 @@ export function officerDeath(g, record, planet, owner) {
   } else if (enemy(s.faction, owner)) t.sunk += value(record);
 }
 
-/** A space battle ended at a planet, `winner` indexing `owners`: what the officer's skills pay and do, if they were in it. */
-export function officerBattle(g, planet, owners = [], winner = -1) {
-  const s = g?.warSandbox?.commander,
-    t = s?.tally?.p === planet.index ? s.tally : null,
-    fought = s?.foughtAt?.p === planet.index && s.foughtAt.t === g.time;
-  if (!s) return;
+/**
+ * Experience for a win nobody commanded (decision 334), `sides` the rosters: a point for each point of population beaten, up to
+ * XP.settled, to whoever had a ship on the winning side.
+ */
+function settledXP(s, sides, winner) {
+  const records = i => (sides[i] || []).map(u => u.record).filter(Boolean);
+  if (!records(winner).some(r => Number.isInteger(r.nid) && s.nids?.includes(r.nid))) return 0;
+  const beaten = records(1 - winner).reduce((n, r) => n + ((r.carries || r.type)?.num?.('Population_Value', 0) || 0), 0);
+  return Math.min(XP.settled, Math.round(beaten));
+}
+/**
+ * A space battle ended at a planet, `winner` indexing `owners`: what the officer's skills pay and do, if they were in it.
+ * `settled`: the rosters of one that was autoresolved.
+ */
+export function officerBattle(g, planet, owners = [], winner = -1, settled = null) {
+  for (const s of commanderStates(g)) battlePays(g, s, planet, owners, winner, settled);
+}
+function battlePays(g, s, planet, owners, winner, settled) {
+  const t = s.tally?.p === planet.index ? s.tally : null,
+    fought = s.foughtAt?.p === planet.index && s.foughtAt.t === g.time;
   delete s.tally;
+  if (settled && !fought) s.xp = (s.xp || 0) + settledXP(s, settled, winner); // (any ship of theirs, wherever the officer is)
   if (!t?.there && !fought && !officerIn(g, s, planet.index)) return;
   officerFought(s, owners);
+  noteFight(g, s, planet.index, !!owners[winner] && !enemy(s.faction, owners[winner]), owners.filter(o => o && enemy(s.faction, o)));
   const fx = skillEffects(s);
   // a win at an enemy world: Plunder and Saboteurs
   const holder = planet.stationOwner || planet.owner;

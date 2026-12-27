@@ -33,7 +33,11 @@ import { REBEL_BASES } from '../rebelcapitals.js';
 import { mayBypass, stepsFrom } from '../bypass.js';
 import { hostilePlace } from '../../airoute.js';
 import { createOrbitals } from './orbitals.js';
+import { GIFTS, laidDown, pay, toChest } from './gifts.js';
+import { isInterdictor, wellsKept } from '../interdiction.js';
 
+import { coopGrowth, coopMains } from '../coop.js';
+import { computerShare } from '../megalimits.js';
 import { MEGA_SHORTFALL, isMega, isPrimaryMega, isSuperweapon, megaAllowed, megaCount } from './megaships.js';
 
 const key = x => String(x || '').toUpperCase();
@@ -76,6 +80,8 @@ export const garrisonCap = (tech, value) => Math.min(100, Math.round(20 + 15 * t
 /** Chance a sector fleet or garrison takes an older hull, and how far down the list it may go. */
 export const OLD_HULL_CHANCE = 0.3;
 const OLD_HULL_DEPTH = 4;
+/** A main fleet more than usual (coop.js) that is no longer wanted stays while it is this full: enough to attack. */
+const EXTRA_KEPT = 0.7;
 /** At most this many items waiting in one planet's queue before the AI builds elsewhere. */
 const QUEUE_DEPTH = 3;
 /**
@@ -84,6 +90,8 @@ const QUEUE_DEPTH = 3;
  */
 const ORDERS_PER_THINK = 4;
 const POP_PER_THINK = 60;
+/** How many ships a world's gifts order in one think. */
+const GIFT_SHIPS = 3;
 const MOST_PER_THINK = 12;
 /** Decision 274: a class this far over its share of a fleet waits, while a hull of the class it lacks costs under this many payments. */
 const OVER_SHARE = 0.1;
@@ -106,6 +114,7 @@ export function shipClass(t) {
   const c = t.categories();
   return ['CAPITAL', 'DREADNOUGHT', 'CRUISER', 'BATTLECRUISER'].some(x => c.has(x)) ? 'capital' : 'line';
 }
+const WELL_SIDES = new Set(['EMPIRE', 'REBELALLIANCE', 'CRIMINALUNDERWORLD']);
 const power = t => strategicPower(t) || t.num('Build_Cost_Credits', 0);
 
 /**
@@ -450,6 +459,8 @@ export function createSpending(ai, { pace = 'evening' } = {}) {
     }
   }
 
+  const fleetCounts = side => ({ ...FLEET_COUNTS[major(side) ? 'major' : 'minor'], ...MORE_FLEETS[key(side.faction)] });
+
   /** Forms the side's fleets: a garrison on every planet it holds, main and sector fleets at shipyards. */
   function form(side, owned) {
     for (const p of owned) if (!ai.garrisonOf(side, p.index)) ai.newFleet(side, 'garrison', p.index);
@@ -479,15 +490,22 @@ export function createSpending(ai, { pace = 'evening' } = {}) {
     const mainSeat = i => (seats.length > 1 ? seats[i % seats.length] : main[0]),
       mainIsland = i => (seats.length > 1 ? islands.find(l => l.includes(mainSeat(i))) : main);
     const sectorIsland = i => (others.length ? [...others, main][i % (others.length + 1)] : main);
-    const counts = { ...FLEET_COUNTS[major(side) ? 'major' : 'minor'], ...MORE_FLEETS[key(side.faction)] };
+    const counts = fleetCounts(side);
     const splits = mainSplits(side.faction, major(side));
     for (const kind of ['main', 'sector']) {
-      const have = ai.fleetsOf(side, kind);
+      const have = ai.fleetsOf(side, kind).filter(f => !f.extra);
       for (let i = have.length; i < counts[kind]; i++)
         ai.newFleet(side, kind, (kind === 'main' ? mainSeat(i) : sectorIsland(i)[0]).index, {
           split: kind === 'main' ? splits[i % splits.length] : PRESETS.balanced
         });
     }
+    // a few more main fleets while the players crowd onto another side (coop.js). When that ends, one that is home and not fit to
+    // attack is given up, and its ships join the garrison there
+    const more = ai.fleetsOf(side, 'main').filter(f => f.extra),
+      wanted = coopMains(ai, side, counts.main);
+    for (let i = more.length; i < wanted; i++)
+      ai.newFleet(side, 'main', mainSeat(counts.main + i).index, { split: splits[(counts.main + i) % splits.length], extra: true });
+    for (const f of more.slice(wanted)) if (!f.task && !(ai.population(f, ai.index(side)) >= EXTRA_KEPT * f.cap)) side.fleets.delete(f.id);
     // a fleet whose base is lost re-forms: a main fleet on the main island, a sector fleet on its own
     const held = p => key(g.planets[p]?.owner) === key(side.faction);
     ai.fleetsOf(side, 'main').forEach((f, i) => {
@@ -569,14 +587,27 @@ export function createSpending(ai, { pace = 'evening' } = {}) {
     return out;
   }
 
-  /** Queues one ship for a fleet, or returns false. */
-  function refill(side, player, fleet, at, q, owned, reserve) {
-    const cap = fleet.kind === 'garrison' ? garrisonCap(player.tech || 1, value(g.planets[fleet.home])) : fleet.cap;
+  /** The side's mega ships, and how many it may have (decision 410). */
+  const megas = (side, at) => {
+    const types = catalogue(side.faction).map(s => s.type);
+    return { ...megaCount(g, side.faction, at), ...computerShare(g, side.faction, types) };
+  };
+  /** What there is for an order: the side's own money, unless the purse is `only`, and what players gave for it. */
+  const spare = (player, q, reserve, purse) => {
+    const own = player.credits - q.unpaid - reserve;
+    return purse?.left > 0 ? purse.left + (purse.only ? 0 : Math.max(0, own)) : purse?.only ? 0 : own;
+  };
+  /**
+   * Queues one ship for a fleet, or returns false. `purse`: { left }, what players gave for it (gifts.js), used first; with `only` it is all
+   * there is to spend, and the fleet may be `grow` times its usual size.
+   */
+  function refill(side, player, fleet, at, q, owned, reserve, purse = null) {
+    const cap = (fleet.kind === 'garrison' ? garrisonCap(player.tech || 1, value(g.planets[fleet.home])) : fleet.cap) * (purse?.grow || 1);
     const have = makeup(fleet, at, q);
     const { pop, cls } = have;
     const room = cap - pop;
     if (room <= 0) return false;
-    const budget = player.credits - q.unpaid - reserve;
+    const budget = spare(player, q, reserve, purse);
     // money held back for a superweapon (q.saving, superweapons.js) is not a stall: no income boost pays for it, except for a
     // side with few worlds, which would be left without the help it needs most (decision 275)
     const unsaved = owned.length <= FEW_WORLDS ? budget : budget + (q.saving || 0);
@@ -605,9 +636,44 @@ export function createSpending(ai, { pace = 'evening' } = {}) {
         s =>
           !isMega(s.type) && yards.some(p => forgeTakes(g, p, side.faction, s.type) && !aiProductionBlock(g, p.index, side.faction, s.type))
       );
+    const order1 = s => {
+      const at2 = yards.find(p => forgeTakes(g, p, side.faction, s.type) && !aiProductionBlock(g, p.index, side.faction, s.type));
+      const job = at2 && queueAIProduction(g, at2.index, side.faction, s.type);
+      if (!job) return false;
+      job.warFleet = fleet.id;
+      if (purse?.left > 0) pay(ai, side, purse, job.cost);
+      if (isMega(s.type)) {
+        q.mega.total++;
+        if (isPrimaryMega(side.faction, s.type)) q.mega.primary++;
+      }
+      q.unpaid += job.cost;
+      q.byPlanet.set(at2.index, (q.byPlanet.get(at2.index) || 0) + 1);
+      coming(q, fleet.id, s.type);
+      side.ordered = (side.ordered || 0) + 1;
+      q.sent = (q.sent || 0) + s.pop;
+      return true;
+    };
+    // decision 363: the main factions' main fleets keep an interdictor or two
+    if (fleet.kind === 'main' && WELL_SIDES.has(key(side.faction))) {
+      const kept = [...have.hulls].reduce((n, [name, p]) => {
+        const t = db.type(name);
+        return n + (isInterdictor(t) ? p / Math.max(1, t.num('Population_Value', 1)) : 0);
+      }, 0);
+      if (kept < wellsKept(player.tech || 1))
+        for (const s of catalogue(side.faction)) {
+          if (
+            !isInterdictor(s.type) ||
+            s.pop > room ||
+            s.type.num('Build_Cost_Credits', 0) > budget ||
+            aiTypeBlocked(g, side.faction, s.type)
+          )
+            continue;
+          if (order1(s)) return true;
+        }
+    }
     for (const c of order) {
       if (waits && cls[c] >= (fleet.split[c] + OVER_SHARE) * cap) continue;
-      q.mega ??= megaCount(g, side.faction, at);
+      q.mega ??= megas(side, at);
       const { options, dear } = hullOptions(catalogue(side.faction), {
         cls: c,
         room,
@@ -637,21 +703,7 @@ export function createSpending(ai, { pace = 'evening' } = {}) {
       if (!list.length) continue;
       const pick = lesserPick(fleet.kind, first, ai.random);
       for (const s of [list[pick], ...list.filter((_, i) => i !== pick)]) {
-        const at2 = yards.find(p => forgeTakes(g, p, side.faction, s.type) && !aiProductionBlock(g, p.index, side.faction, s.type));
-        if (!at2) continue;
-        const job = queueAIProduction(g, at2.index, side.faction, s.type);
-        if (!job) continue;
-        job.warFleet = fleet.id;
-        if (isMega(s.type)) {
-          q.mega.total++;
-          if (isPrimaryMega(side.faction, s.type)) q.mega.primary++;
-        }
-        q.unpaid += job.cost;
-        q.byPlanet.set(at2.index, (q.byPlanet.get(at2.index) || 0) + 1);
-        coming(q, fleet.id, s.type);
-        side.ordered = (side.ordered || 0) + 1;
-        q.sent = (q.sent || 0) + s.pop;
-        return true;
+        if (order1(s)) return true;
       }
     }
     if (pricey) side.stalled = true;
@@ -662,10 +714,12 @@ export function createSpending(ai, { pace = 'evening' } = {}) {
    * Decision 234: a mega ship from a surplus. A fleet kept full never has the room for one, so none was ever built: it joins
    * a main fleet over its cap, which then takes no more ships until its losses have made that good.
    */
-  function flagship(side, player, at, q, owned, reserve) {
-    if (!((side.shortfall ?? 1) <= MEGA_SHORTFALL)) return false;
-    q.mega ??= megaCount(g, side.faction, at);
-    const budget = player.credits - q.unpaid - reserve;
+  function flagship(side, player, at, q, owned, reserve, purse = null) {
+    // (the main fleets beyond the usual, coop.js, don't stand in her way)
+    const extra = ai.fleetsOf(side, 'main').some(f => f.extra);
+    if (!((extra ? shortfall(side, player, at, q, true) : (side.shortfall ?? 1)) <= MEGA_SHORTFALL)) return false;
+    q.mega ??= megas(side, at);
+    const budget = spare(player, q, reserve, purse);
     const hulls = catalogue(side.faction)
       .filter(
         s =>
@@ -675,11 +729,20 @@ export function createSpending(ai, { pace = 'evening' } = {}) {
           !aiTypeBlocked(g, side.faction, s.type)
       )
       .sort((a, b) => isPrimaryMega(side.faction, b.type) - isPrimaryMega(side.faction, a.type) || b.power - a.power);
-    if (!hulls.length) return false;
-    for (const fleet of ai.fleetsOf(side, 'main')) {
-      if ([...makeup(fleet, at, q).hulls.keys()].some(n => isMega(db.type(n)))) continue;
+    const job = hulls.length ? layDown(side, at, q, owned, hulls) : null;
+    if (job && purse?.left > 0) pay(ai, side, purse, job.cost);
+    return !!job;
+  }
+  /** Orders the first of these mega ships a yard builds for a main fleet without one; with `any`, else for one that has one. */
+  function layDown(side, at, q, owned, hulls, any = false) {
+    const bare = f => ![...makeup(f, at, q).hulls.keys()].some(n => isMega(db.type(n))),
+      mains = ai.fleetsOf(side, 'main').filter(f => !f.extra);
+    for (const fleet of [...mains.filter(bare), ...(any ? mains.filter(f => !bare(f)) : [])]) {
       const dist = ownReach(g, side.faction, fleet.home),
-        yards = owned.filter(p => dist.has(p.index)).sort((a, b) => dist.get(a.index) - dist.get(b.index));
+        // (what players paid for is built where no enemy is one jump away, if there is such a yard)
+        near = p =>
+          any && (g.links[p.index] || []).some(l => g.planets[l.to]?.owner && enemy(side.faction, g.planets[l.to].owner)) ? 1000 : 0,
+        yards = owned.filter(p => dist.has(p.index)).sort((a, b) => near(a) + dist.get(a.index) - (near(b) + dist.get(b.index)));
       for (const { type } of hulls) {
         const yard = yards.find(p => forgeTakes(g, p, side.faction, type) && !aiProductionBlock(g, p.index, side.faction, type)),
           job = yard && queueAIProduction(g, yard.index, side.faction, type);
@@ -691,21 +754,83 @@ export function createSpending(ai, { pace = 'evening' } = {}) {
         q.byPlanet.set(yard.index, (q.byPlanet.get(yard.index) || 0) + 1);
         coming(q, fleet.id, type);
         ai.goalEvents?.push({ time: Math.round(ai.time), faction: side.faction, event: 'mega-ship', target: type.name, planet: yard.name });
-        return true;
+        return job;
       }
     }
-    return false;
+    return null;
+  }
+
+  /** What players gave for a flagship or a world (gifts.js, decision 380) is spent there, or goes to the chest. */
+  function spendGifts(side, player, at, q, owned) {
+    const { gifts } = side;
+    if (!gifts) return;
+    const stale = w => ai.time - (w.at ?? 0) > GIFTS.patience;
+    laidDown(ai, side, player, q);
+    const f = gifts.flagship;
+    if (f) {
+      const type = db.type(f.type);
+      q.mega ??= megas(side, at);
+      const job = f.left >= f.cost && type && layDown(side, at, q, owned, [{ type }], true);
+      if (job) {
+        pay(ai, side, f, job.cost);
+        job.gift = gifts.count = (gifts.count || 0) + 1;
+        (gifts.laid ||= []).push({ gift: job.gift, type: f.type, p: job.planet, left: job.cost });
+        ai.game?.warGift?.('flagship', { faction: side.faction, type: f.type, p: job.planet, seconds: Math.round(job.total) });
+      }
+      // (her place may have gone to a player since: aiTypeBlocked)
+      if (job || !type || stale(f) || aiTypeBlocked(g, side.faction, type)) {
+        gifts.flagship = null;
+        if (f.left >= 1) toChest(ai, side, f.left, job ? {} : { type: f.type });
+      } else {
+        // the side buys one fewer itself meanwhile
+        q.mega.total++;
+        if (isPrimaryMega(side.faction, type)) q.mega.primary++;
+      }
+    }
+    for (const [i, w] of Object.entries(gifts.worlds)) {
+      const p = g.planets[i];
+      if (!owned.includes(p)) {
+        delete gifts.worlds[i];
+        toChest(ai, side, w.left, { p: +i });
+        continue;
+      }
+      const cost = t => t.num('Build_Cost_Credits', 0),
+        next = stationTypes(side.faction).find(t => !aiTypeBlocked(g, side.faction, t) && !aiProductionBlock(g, p.index, side.faction, t)),
+        guns = orbitals.defence(side, p);
+      let done = false;
+      for (const t of [next, guns]) {
+        if (!t || cost(t) > w.left) continue;
+        const job = queueAIProduction(g, p.index, side.faction, t);
+        if (!job) continue;
+        q.unpaid += job.cost;
+        q.byPlanet.set(p.index, (q.byPlanet.get(p.index) || 0) + 1);
+        pay(ai, side, w, job.cost);
+        done = true;
+      }
+      // (what is left over; short of money for ships from this purse is no stall of the side's)
+      const garrison = ai.garrisonOf(side, p.index),
+        { stalled } = side,
+        purse = { left: w.left, only: true, grow: GIFTS.garrison };
+      for (let n = 0; n < GIFT_SHIPS && garrison?.split && refill(side, player, garrison, at, q, owned, 0, purse); n++) done = true;
+      side.stalled = stalled;
+      w.left = purse.left;
+      if (done) w.at = ai.time;
+      if (w.left < 1 || stale(w)) {
+        delete gifts.worlds[i];
+        toChest(ai, side, w.left, { p: +i });
+      }
+    }
   }
 
   /**
    * How far the side's fleets are below strength, 0 (full) to 1 (empty), counting what's being
-   * built. Every fleet counts, garrisons included, whether or not it was looked at this time.
+   * built. Every fleet counts, garrisons included, whether or not it was looked at this time; with `usual`, not those of coop.js.
    */
-  function shortfall(side, player, at, q) {
+  function shortfall(side, player, at, q, usual = false) {
     let want = 0,
       have = 0;
     for (const f of side.fleets.values()) {
-      if (!f.split) continue;
+      if (!f.split || (usual && f.extra)) continue;
       const cap = f.kind === 'garrison' ? garrisonCap(player.tech || 1, value(g.planets[f.home])) : f.cap;
       f.capNow = cap;
       want += cap;
@@ -716,11 +841,13 @@ export function createSpending(ai, { pace = 'evening' } = {}) {
 
   /**
    * Ships that aren't where their fleet is (new builds, mostly) fly to it. Garrisons stay put. A
-   * fleet out on a task (an attack, a defence, a hold) is left where it is (fighting.js).
+   * fleet on its way somewhere is left alone (fighting.js), but one that holds a world it took is based there, and they follow it:
+   * a winning fleet goes from an attack to a hold to the next attack, and a Dark Reaper stood at its yard for minutes (decision 357).
    */
   function gather(side, at) {
     for (const fleet of side.fleets.values()) {
-      if (fleet.task && fleet.task.kind !== 'refit') continue;
+      const { task } = fleet;
+      if (task && task.kind !== 'refit' && !(task.kind === 'hold' && task.target === fleet.home)) continue;
       const where = ai.locate(fleet, at);
       if ([...where.keys()].some(p => p >= 0 && p !== fleet.home)) ai.moveFleet(side, fleet, fleet.home, at);
     }
@@ -733,11 +860,13 @@ export function createSpending(ai, { pace = 'evening' } = {}) {
     const owned = g.planets.filter(p => key(p.owner) === key(side.faction) && !p.warPlaceholder);
     form(side, owned);
     const q = queued(side);
+    spendGifts(side, player, at, q, owned);
     // no research: tech comes with the shared era (goals.js, decision 180)
     let reserve = 0;
     // the Empire's superweapons (superweapons.js, decision 113): their sites are readied first, then their cost is held back from the fleets until it can be paid
     q.saving = garrisonOnly(side) ? 0 : ai.superweaponReserve?.(side, player, q, owned, reserve, at) || 0;
     reserve += q.saving;
+    const chest = { left: side.gifts?.chest || 0 }; // (for its fleets, before their share of the income: gifts.js)
     let orders = 0;
     side.stalled = false;
     if (!garrisonOnly(side)) {
@@ -759,13 +888,24 @@ export function createSpending(ai, { pace = 'evening' } = {}) {
         if (!fleet.split || !turn(fleet)) continue;
         if (fleet.kind === 'garrison' && key(g.planets[fleet.home]?.owner) !== key(side.faction)) continue;
         // a fleet takes several ships in one go when it's far below strength
-        while (!full() && refill(side, player, fleet, at, q, owned, held(fleet))) orders++;
+        while (!full() && refill(side, player, fleet, at, q, owned, held(fleet), kind === 'garrison' ? null : chest)) orders++;
       }
     // with what the fleets left. A side that could have ordered still more ships upgrades one thing at a time
     if (!garrisonOnly(side)) {
-      if (!full()) flagship(side, player, at, q, owned, reserve);
+      if (!full()) flagship(side, player, at, q, owned, reserve, chest);
+      if (side.gifts) side.gifts.chest = chest.left;
       stations(side, player, q, owned, reserve, false, full() ? 1 : undefined);
       orbitals(side, player, q, owned, reserve, false, full() ? 1 : undefined);
+      // with everything else seen to, larger fleets for a side without players while the players crowd onto another (coop.js). Being short
+      // of money for these is no stall: no raise pays for them
+      const grow = coopGrowth(ai, side);
+      if (grow > 1) {
+        const { stalled } = side;
+        for (const kind of ['main', 'sector'])
+          for (const fleet of ai.fleetsOf(side, kind))
+            while (!full() && fleet.split && refill(side, player, fleet, at, q, owned, reserve, { left: 0, grow })) orders++;
+        side.stalled = stalled;
+      }
     }
     gather(side, at);
     side.shortfall = garrisonOnly(side) ? 0 : shortfall(side, player, at, q);

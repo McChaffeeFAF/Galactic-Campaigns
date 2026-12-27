@@ -1,6 +1,6 @@
 // Galactic War fork (GPL-3.0-or-later): fighter and corvette heroes as a serious threat (war/herocraft.js).
 import assert from 'node:assert/strict';
-import { applyHeroCraft, craftOf, HERO_CRAFT, HERO_TIERS, heroGuard } from '../public/js/game/war/herocraft.js';
+import { applyHeroCraft, craftOf, FIGHTER_SHARE, HERO_CRAFT, HERO_TIERS, heroGuard } from '../public/js/game/war/herocraft.js';
 import { ObjType } from '../public/js/gamedata.js';
 import { bonusSourceDefs, bonusTypeFits, MOD, SPACE } from '../public/js/game/combatmods.js';
 
@@ -43,7 +43,8 @@ assert.ok(!bonusTypeFits(guns, xwing) && !bonusTypeFits(guns, rogue1), 'not to t
 const capital = make('Capital', { ...stats, CategoryMask: 'Capital' }),
   hunter = make('Hunter', { ...stats, CategoryMask: 'Gunship | AntiFighter' });
 assert.equal(heroGuard(luke, capital), ace.guard, 'a capital ship barely hurts him');
-assert.equal(heroGuard(luke, xwing), ace.guard, 'nor do ordinary fighters');
+assert.equal(heroGuard(luke, xwing), FIGHTER_SHARE, 'ordinary fighters do some harm');
+assert.equal(heroGuard(luke, make('Bomber', { ...stats, CategoryMask: 'Bomber | AntiCapital' })), ace.guard, 'bombers barely');
 assert.equal(heroGuard(luke, hunter), ace.counter, 'a ship built to hunt fighters does');
 assert.equal(heroGuard(luke, rogue1), ace.counter, 'and so does another hero');
 assert.equal(heroGuard(xwing, capital), 1, 'nobody else is guarded');

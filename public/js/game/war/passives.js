@@ -5,11 +5,24 @@
 //     Ackbar's cruiser, the Liberty and the Admonition 15%). Missiles, torpedoes and bombs get through.
 //   - Find_Weakness: the ship does this much more damage to the large ships the ability names.
 //
+//   - A bomber's torpedoes, missiles and bombs do more to ships and stations (decision 344): under Battlefront's flight limit each
+//     squadron flies one craft at a time, which carries a single craft's load. Heroes keep their own figures (herocraft.js).
 //   - The Rebels' superweapon hunter (decision 201) takes less damage, and does more to superweapons and mega ships.
 //
 // A ship takes hundreds of shots, so each hit is lowered by the share rather than some hits stopped: the same on
 // average, and it draws no random number. Enhance_Defense isn't here: the mod leaves it switched off on its ships.
+import { bomberType } from './bomberroom.js';
+import { isHeroCraft } from './herocraft.js';
 import { HUNTER, isHunter } from './heroshipdata.js';
+
+/** What a bomber's warhead does to a ship or station, times the mod's. PROVISIONAL. */
+export const BOMBER_WARHEAD = { damage: 3 };
+const CRAFT = ['FIGHTER', 'INTERCEPTOR', 'BOMBER', 'GUNSHIP', 'TRANSPORT'];
+const bombers = new WeakMap();
+function bombs(by) {
+  if (!bombers.has(by)) bombers.set(by, by.behaviors().has('FIGHTER_LOCOMOTOR') && bomberType(by));
+  return bombers.get(by) && !isHeroCraft(by);
+}
 
 const read = new WeakMap();
 const none = Object.freeze({ block: 0, bonus: 0, on: null });
@@ -42,7 +55,13 @@ const HEAVY_SHOT = /MISSILE|TORPEDO|ROCKET|BOMB/i;
 /** What a hit on a `target` type from a ship of type `by` with the projectile `proj` is multiplied by. */
 export function passiveHit(target, by, proj) {
   let k = 1;
-  if (proj && !HEAVY_SHOT.test(proj.str('Projectile_Category') + ' ' + proj.name)) k -= passivesOf(target).block;
+  if (proj) {
+    if (!HEAVY_SHOT.test(proj.str('Projectile_Category') + ' ' + proj.name)) k -= passivesOf(target).block;
+    else if (by && bombs(by)) {
+      const cats = target.categories();
+      if (!CRAFT.some(c => cats.has(c))) k *= BOMBER_WARHEAD.damage;
+    }
+  }
   if (isHunter(target.name)) k *= HUNTER.guard;
   if (by && isHunter(by.name)) {
     const cats = target.categories();

@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { snapshotGalaxy, applyGalaxy, stampIds } from './galaxy.js';
 import { db } from '../gamedata.js';
 import { stepVisibility } from './galacticfog.js';
@@ -10,7 +11,7 @@ const copy = value => JSON.parse(JSON.stringify(value));
 
 // Most seats have the same baseline. Compare the large shared map only once
 // per baseline; the smaller faction views and private events differ by seat.
-function sharedChanges() {
+export function sharedChanges() { // Galactic War fork: exported (war/warseats.mjs)
   const cached = new Map();
   return (before, after) => {
     if (!cached.has(before.common)) cached.set(before.common, changes(before.common, after.common));
@@ -67,7 +68,7 @@ function battleState(battle) {
 
 // Keep references held by selections, drag operations and loaded models. A full
 // refresh must never turn a stale selection into an order for a different unit.
-function reconcileGalaxy(game, snapshot) {
+export function reconcileGalaxy(game, snapshot) { // Galactic War fork: exported (war/seatlink.js)
   const galaxy = game.galaxy;
   const records = new Map();
   const fleets = new Map();
@@ -174,7 +175,7 @@ export class CampaignAuthority {
       galaxy, tick: lock.tick, speed: game.speed, paused: game.paused, battle: this.battle,
       vote: copy(voteState(game.pendingBattle?.request)), scriptPauses: game.scriptPauses || 0,
       controlsLocked: !!game.controlsLocked, planetSelectionLocked: !!game.planetSelectionLocked,
-      scrollLocked: !!game.scrollLocked, fleetCombine: game.fleetCombine !== false,
+      scrollLocked: !!game.scrollLocked, fleetCombine: game.fleetCombine !== false, shipRules: game.shipRules || null,
       players: game.setup.players.map(player => ({ faction: player.faction, left: !!player.left }))
     };
     const difference = sharedChanges();
@@ -239,7 +240,7 @@ export class CampaignReplica {
     lock.tick = state.tick;
     game.speed = state.speed;
     if (game.paused !== state.paused) lock.applyPause(state.paused);
-    for (const field of ['scriptPauses', 'controlsLocked', 'planetSelectionLocked', 'scrollLocked', 'fleetCombine']) game[field] = state[field];
+    for (const field of ['scriptPauses', 'controlsLocked', 'planetSelectionLocked', 'scrollLocked', 'fleetCombine', 'shipRules']) game[field] = state[field];
     state.players.forEach((player, index) => Object.assign(game.setup.players[index], player));
     game.localFaction = game.me = db.faction(game.setup.players[game.localPid]?.faction)?.name || game.me;
     if (state.galaxy !== previous?.common.galaxy) reconcileGalaxy(game, state.galaxy);

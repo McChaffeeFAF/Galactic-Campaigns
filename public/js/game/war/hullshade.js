@@ -104,7 +104,7 @@ export const HULL_SHADE = { contact: 0.6, shine: 1.1, haze: 0.35 };
 export function hullShadeFor(renderer, offscreen) {
   const s = (renderer.hullShade ||= new HullShade());
   s.contact = warFx('contact') ? HULL_SHADE.contact : 0;
-  s.shine = warFx('reflections') ? HULL_SHADE.shine : 0;
+  s.shine = warFx('reflections') && !warFx('metal') ? HULL_SHADE.shine : 0; // (pbr.js's hulls mirror what is there)
   s.haze = warFx('haze') ? HULL_SHADE.haze : 0;
   return offscreen && !renderer.comparing && s.wanted ? s : null;
 }

@@ -1,3 +1,4 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -5,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { openGame } from './tools/megfs.mjs';
 import { NativeFonts } from './tools/native-fonts.mjs';
 import zlib from 'node:zlib';
+import { findMusicMod, serveMusicMod } from './war/musicmod.mjs'; // Galactic War fork
+import { pagePolicy } from './war/pagepolicy.mjs'; // Galactic War fork
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const GAME = process.env.SWR_GAME || path.resolve(HERE, '..', 'Star Wars Empire at War');
@@ -47,6 +50,10 @@ if (fs.existsSync(GAME) && !STATIC) {
   console.log('no game install mounted: serving static files only (assets come from the imported archive)');
 }
 
+// Galactic War fork: the player's own copy of a music mod, if they have it: SWR_MUSIC=<folder>, or SWR_MUSIC=off (war/musicmod.mjs)
+const MUSIC = game && findMusicMod({ game: GAME, mods: MODS, set: process.env.SWR_MUSIC || '' });
+if (MUSIC) console.log(`film music: ${MUSIC.tracks.size} tracks in ${MUSIC.root}`);
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -73,6 +80,9 @@ function send(res, code, body, type = 'text/plain; charset=utf-8', extra = {}) {
   res.end(body);
 }
 
+// The published site answers /mod-docs with mod-docs.html, so this one does too.
+const pageFile = rel => (/^[\w-]+$/.test(rel) && fs.existsSync(path.join(PUBLIC, rel + '.html')) ? rel + '.html' : rel);
+
 function serveStatic(req, res, rel) {
   const file = path.normalize(path.join(PUBLIC, rel));
   if (file !== PUBLIC && !file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'forbidden');
@@ -83,6 +93,8 @@ function serveStatic(req, res, rel) {
       'Content-Length': st.size,
       'Cache-Control': 'no-cache',
       ...(/\.html$/i.test(file) ? { 'Document-Policy': 'js-profiling' } : {}),
+      // Galactic War fork: only the game's own scripts run in its page
+      ...(/play\.html$/i.test(file) ? { 'Content-Security-Policy': pagePolicy(fs.readFileSync(file, 'utf8')) } : {}),
       ...(/consolelog\.js$/i.test(file) ? { SourceMap: 'consolelog.js.map' } : {})
     });
     if (req.method === 'HEAD') return res.end();
@@ -162,6 +174,9 @@ const handle = async (req, res) => {
     }
     // the search API runs a caller's regex: only the game's own pages may use it, not another site's
     if (p.startsWith('/api/') && req.headers['sec-fetch-site'] === 'cross-site') return send(res, 403, 'forbidden');
+    // Galactic War fork: to the game's own pages only, never another site's
+    if (p.startsWith('/filmmusic/') && req.headers['sec-fetch-site'] === 'cross-site') return send(res, 403, 'forbidden');
+    if (serveMusicMod(MUSIC, p, res)) return;
     if (p === '/api/find') {
       if (!game) return send(res, 404, 'no game mounted');
       let rx;
@@ -189,7 +204,7 @@ const handle = async (req, res) => {
             .pop();
       return send(res, 200, JSON.stringify(root ? readModInfo(root) : null), MIME['.json']);
     }
-    serveStatic(req, res, p === '/' ? 'index.html' : p.slice(1));
+    serveStatic(req, res, p === '/' ? 'index.html' : pageFile(p.slice(1)));
 };
 // one bad request answers 500 instead of ending the server for the whole session
 http
@@ -201,3 +216,4 @@ http
     })
   )
   .listen(PORT, '127.0.0.1', () => console.log(`http://localhost:${PORT}/`));
+if (process.send) process.once('disconnect', () => process.exit(0)); // Galactic War fork: the launcher that started it is gone

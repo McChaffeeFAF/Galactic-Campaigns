@@ -66,6 +66,7 @@ const MODEL_DEFINES = [
   'SKINNED',
   'INSTSKIN',
   'REFLECT',
+  'HULL', // Galactic War fork (war/pbr.js)
   'SELF_SHADOW',
   'SKYDOME'
 ];
@@ -120,7 +121,7 @@ fn skydomeColour(base: vec3f, cloud: vec4f, vertexColor: vec4f, normal: vec3f) -
 
 function modelCode(D, instanced, depth, turned = false) {
   const L = [];
-  const on = k => !!D[k];
+  const on = k => (k === 'PBR' ? D.HULL && env.hullLight : !!D[k]);
   L.push(
     PASS_WGSL,
     MODEL_DRAW_WGSL,
@@ -133,6 +134,7 @@ function modelCode(D, instanced, depth, turned = false) {
 @group(1) @binding(5) var glossS: sampler;
 `
   );
+  if (on('PBR')) L.push(env.hullLight); // Galactic War fork
   if (on('REFLECT'))
     L.push(`
 @group(1) @binding(6) var skyT: texture_2d<f32>;
@@ -327,6 +329,7 @@ fn rock(p: vec3f) -> f32 {
       : ''
   }
   if (!front) { n = -n; }
+  ${on('PBR') ? 'let nx = dpdx(n); let ny = dpdy(n); let bend = 0.5 * (dot(nx, nx) + dot(ny, ny));' : ''}
   let gn = ${on('DETAIL') ? 'n' : 'normalize(v.vNormal) * select(-1.0, 1.0, front)'};
   var shadowLit = sunlit(v.vWorldPos, normalize(v.vNormal) * select(-1.0, 1.0, front));
   ${on('SELF_SHADOW') ? 'if (P.shadowOn > 0.5) { shadowLit = min(shadowLit, smoothstep(-0.05, 0.05, dot(normalize(v.vNormal) * select(-1.0, 1.0, front), P.sunDir))); }' : ''}
@@ -355,6 +358,7 @@ fn rock(p: vec3f) -> f32 {
   var col = albedo * D.diffuse * light * ls.rgb + P.sunSpecular * st.rgb * sh + D.emissive * nt.a;`
         : 'var col = albedo * (2.0 * D.emissive + D.diffuse * light * ls.rgb) + D.specular * P.sunSpecular * sp * gloss;'
   }
+  ${on('PBR') ? `col = hullLight(albedo * (2.0 * D.emissive + D.diffuse * light * ls.rgb), albedo, ${on('COLORIZE') ? 'base.a' : '0.0'}, gloss, n, bend, vv, sun);` : ''}
   ${on('REFLECT') ? 'col += skyAt(reflect(-vv, n)) * D.specular * nt.a;' : ''}
   col = tinted(col, D.tint);
   col = tinted(col, v.vTint);
@@ -397,7 +401,7 @@ const model = {
   name: 'model',
   match(m) {
     const P = env.programSources;
-    if (!m.isShaderMaterial || m.vertexShader !== P.VERT || (m.defines && m.defines.REFLECT)) return false;
+    if (!m.isShaderMaterial || m.vertexShader !== P.VERT || (m.defines && (m.defines.REFLECT || (m.defines.HULL && env.hullLight)))) return false;
     return m.fragmentShader === P.FRAG || m.fragmentShader === P.DEPTH_FRAG || m.fragmentShader === turnedFrag();
   },
   light: m => (LIGHTING_KEYS.every(k => !m.uniforms[k] || m.uniforms[k] === env.lighting[k]) ? null : m.uniforms),
@@ -406,6 +410,7 @@ const model = {
     return (
       'model|' +
       MODEL_DEFINES.filter(k => D[k]).join(',') +
+      (D.HULL && env.hullLight ? '|P' : '') + // Galactic War fork
       (instanced ? '|I' : '') +
       (m.fragmentShader === env.programSources.DEPTH_FRAG ? '|Z' : '') +
       (m.fragmentShader === turnedFrag() ? '|T' : '')
@@ -764,17 +769,18 @@ const particles = {
   params() {}
 };
 
-const basicCode = (map, instanced, opaque) =>
+const basicCode = (map, instanced, opaque, colors) =>
   PASS_WGSL +
   `
 struct Draw { model: mat4x4f, modelView: mat4x4f, diffuse: vec4f, uv0: vec4f, uv1: vec4f, uv2: vec4f }
 @group(1) @binding(0) var mapT: texture_2d<f32>;
 @group(1) @binding(1) var mapS: sampler;
 @group(2) @binding(0) var<uniform> D: Draw;
-struct VIn { @location(0) position: vec3f, ${map ? '@location(1) uv: vec2f,' : ''} ${instanced ? '@location(8) im0: vec4f, @location(9) im1: vec4f, @location(10) im2: vec4f, @location(11) im3: vec4f,' : ''} }
-struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
+struct VIn { @location(0) position: vec3f, ${map ? '@location(1) uv: vec2f,' : ''} ${colors ? '@location(2) color: vec4f,' : ''} ${instanced ? '@location(8) im0: vec4f, @location(9) im1: vec4f, @location(10) im2: vec4f, @location(11) im3: vec4f,' : ''} }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f ${colors ? ', @location(1) color: vec4f' : ''} }
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
+  ${colors ? 'o.color = i.color;' : ''}
   ${map ? 'o.vUv = (mat3x3f(D.uv0.xyz, D.uv1.xyz, D.uv2.xyz) * vec3f(i.uv, 1.0)).xy;' : 'o.vUv = vec2f(0.0);'}
   var mv = vec4f(i.position, 1.0);
   ${instanced ? 'mv = mat4x4f(i.im0, i.im1, i.im2, i.im3) * mv;' : ''}
@@ -785,6 +791,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   var c = D.diffuse;
   ${map ? 'c *= textureSample(mapT, mapS, v.vUv);' : ''}
+  ${colors ? 'c *= v.color;' : ''}
   ${opaque ? 'c.a = 1.0;' : ''}
   return c;
 }`;
@@ -793,7 +800,8 @@ const basic = {
   name: 'basic',
   match: m =>
     m.isMeshBasicMaterial &&
-    !m.vertexColors &&
+    // (the rooms inside ships have a program of their own, programs-space.js)
+    !m.userData.compartment &&
     !m.alphaMap &&
     !m.envMap &&
     !m.lightMap &&
@@ -801,15 +809,10 @@ const basic = {
     !m.specularMap &&
     !m.alphaTest &&
     !m.wireframe,
-  key: (m, instanced) => 'basic|' + (m.map ? 'M' : '') + (instanced ? 'I' : '') + (basicOpaque(m) ? 'O' : ''),
-  code: (m, instanced) => basicCode(!!m.map, instanced, basicOpaque(m)),
+  key: (m, instanced) => 'basic|' + (m.map ? 'M' : '') + (instanced ? 'I' : '') + (basicOpaque(m) ? 'O' : '') + (m.vertexColors ? 'C' : ''),
+  code: (m, instanced) => basicCode(!!m.map, instanced, basicOpaque(m), m.vertexColors),
   attributes: (m, instanced) => ({
-    vertex: m.map
-      ? [
-          ['position', 3, 0],
-          ['uv', 2, 1]
-        ]
-      : [['position', 3, 0]],
+    vertex: [['position', 3, 0], ...(m.map ? [['uv', 2, 1]] : []), ...(m.vertexColors ? [['color', 4, 2]] : [])],
     instance: instanced ? [['instanceMatrix', 16, 8]] : []
   }),
   layout: texBinding(0),
@@ -1381,7 +1384,7 @@ const modelReflect = {
   dims: null,
   match(m) {
     const P = env.programSources;
-    return !!(m.isShaderMaterial && m.defines && m.defines.REFLECT && m.vertexShader === P.VERT && (m.fragmentShader === P.FRAG || m.fragmentShader === P.DEPTH_FRAG || m.fragmentShader === turnedFrag()));
+    return !!(m.isShaderMaterial && m.defines && (m.defines.REFLECT || (m.defines.HULL && env.hullLight)) && m.vertexShader === P.VERT && (m.fragmentShader === P.FRAG || m.fragmentShader === P.DEPTH_FRAG || m.fragmentShader === turnedFrag()));
   },
   layout: [...texBinding(0), ...texBinding(2), ...texBinding(4), ...texBinding(6)],
   textures(m) {

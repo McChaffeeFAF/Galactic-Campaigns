@@ -203,6 +203,13 @@ const _proj = new THREE.Matrix4(),
   _v4 = new THREE.Vector4(),
   _cam = new THREE.Vector3();
 
+// The solid parts in a batch of ships show their outside only, as in the original: its ship shaders leave culling on.
+// Asked at every draw, since a mod's own effect, which may want both sides, can load after the batch is made.
+const sideOf = (object, material) =>
+  object.outsideOnly && !material.transparent && material.side === THREE.DoubleSide && !material.userData.bothSides
+    ? THREE.FrontSide
+    : material.side;
+
 export class GPURenderer {
   static async open(wait = START_WAIT_MS, acceptAdapter = null) {
     let late = false;
@@ -538,7 +545,7 @@ export class GPURenderer {
         const sides =
           m.transparent === true && m.side === THREE.DoubleSide && m.forceSinglePass === false
             ? [THREE.BackSide, THREE.FrontSide]
-            : [m.side];
+            : [sideOf(o, m)];
         for (const side of sides) {
           const pipe = this.pipeline(S, m, !!o.isInstancedMesh, side, o.matrixWorld.determinant() < 0, T);
           for (const t of S.fam.textures(m)) if (t) this.sent(t);
@@ -1165,16 +1172,18 @@ export class GPURenderer {
     if (material.transparent === true && material.side === THREE.DoubleSide && material.forceSinglePass === false) {
       this.draw(object, geometry, material, group, THREE.BackSide);
       this.draw(object, geometry, material, group, THREE.FrontSide);
-    } else this.draw(object, geometry, material, group, material.side);
+    } else this.draw(object, geometry, material, group, sideOf(object, material));
     object.onAfterRender(this, scene, camera, geometry, material, group);
   }
 
   stateOf(m) {
     let s = this.matState.get(m);
-    if (!s || s.version !== m.version) {
+    // Galactic War fork: a hull has another program with physically based light than without (war/pbr.js)
+    if (!s || s.version !== m.version || (s.hullLight !== env.hullLight && m.defines?.HULL)) {
       const fam = families.find(f => f.match(m)) || null;
       s = {
         version: m.version,
+        hullLight: env.hullLight,
         fam,
         light: fam && fam.light ? fam.light(m) : null,
         variants: new Map(),
@@ -1387,7 +1396,7 @@ export class GPURenderer {
     for (let k = i; k < j; k++) {
       const { object, geometry, material } = O[k];
       if (!object.layers.test(camera.layers)) continue;
-      const r = this.prepare(object, geometry, material, null, material.side, ctx);
+      const r = this.prepare(object, geometry, material, null, sideOf(object, material), ctx);
       if (!r) continue;
       let c = recs[n];
       if (!c) recs[n] = c = { vb: [], vo: [] };
@@ -1665,12 +1674,16 @@ export class GPURenderer {
         entries.push({ binding: e.binding + 1, resource: this.sampler(list[i], views[i].levels) });
     });
     if (fam.block) {
-      if (!S.block)
+      if (!S.block) {
+        const f32 = new Float32Array(fam.block.size / 4);
         S.block = {
           buffer: this.device.createBuffer({ size: fam.block.size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
-          f32: new Float32Array(fam.block.size / 4),
+          f32,
+          bits: new Uint32Array(f32.buffer),
+          sent: null,
           frame: -1
         };
+      }
       entries.push({ binding: fam.layout.find(e => e.buffer).binding, resource: { buffer: S.block.buffer } });
       this.fillBlock(S, m);
     }
@@ -1680,11 +1693,16 @@ export class GPURenderer {
     return S.group;
   }
 
+  // The values of most materials stay the same from frame to frame: only changed ones are sent.
   fillBlock(S, m) {
-    if (S.block.frame === this.frameNo) return;
-    S.block.frame = this.frameNo;
-    S.fam.block.fill(m, S.block.f32);
-    this.device.queue.writeBuffer(S.block.buffer, 0, S.block.f32);
+    const { block } = S;
+    if (block.frame === this.frameNo) return;
+    block.frame = this.frameNo;
+    S.fam.block.fill(m, block.f32);
+    if (block.sent && sameBits(block.bits, block.sent)) return;
+    if (block.sent) block.sent.set(block.bits);
+    else block.sent = block.bits.slice();
+    this.device.queue.writeBuffer(block.buffer, 0, block.f32);
   }
 
   geometryOf(pipe, geometry) {
@@ -2111,6 +2129,12 @@ export class GPURenderer {
     return s;
   }
 }
+
+// Compared as bits, so that -0 and values that are no numbers count as what they are.
+const sameBits = (now, before) => {
+  for (let i = 0; i < now.length; i++) if (now[i] !== before[i]) return false;
+  return true;
+};
 
 const sameList = (a, b) => {
   if (!a || a.length !== b.length) return false;

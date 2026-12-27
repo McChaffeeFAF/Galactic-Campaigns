@@ -5,16 +5,22 @@
 import { createHash } from 'node:crypto';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-// the largest message a peer may send us: a joiner sends poses and orders, never a game
+// the largest message a peer may send us, in one frame or several: a joiner sends poses and orders, never a game
 const MAX_IN = 4 * 1024 * 1024;
+const MAX_PARTS = 1024; // of one message: empty ones cost memory too
+const LAST_WORDS = 2000; // how long a closed connection may take to send what is left, in milliseconds
 
 export class WsPeer {
-  constructor(socket) {
+  /** `maxOut`: bytes that may wait for a peer who doesn't read; over it the connection is cut. */
+  constructor(socket, { maxIn = MAX_IN, maxOut = Infinity } = {}) {
     this.socket = socket;
+    this.maxOut = maxOut;
+    this.maxIn = maxIn;
+    this.held = 0;
     this.open = true;
     this.buf = Buffer.alloc(0);
     this.parts = [];
-    this.handlers = { message: [], close: [] };
+    this.handlers = { message: [], close: [], heard: [], wrote: [] }; // (the last two: so many bytes came, went)
     this.bytesOut = 0;
     this.bytesIn = 0;
     socket.setNoDelay(true);
@@ -32,8 +38,10 @@ export class WsPeer {
   }
 
   data(d) {
+    if (!this.open) return;
+    this.emit('heard', d.length);
     this.buf = this.buf.length ? Buffer.concat([this.buf, d]) : d;
-    for (;;) {
+    while (this.open) {
       const b = this.buf;
       if (b.length < 2) return;
       const fin = (b[0] & 0x80) !== 0,
@@ -50,7 +58,9 @@ export class WsPeer {
         len = Number(b.readBigUInt64BE(2));
         o = 10;
       }
-      if (len > MAX_IN) return this.close(1009, 'too big');
+      if (!masked) return this.close(1002, 'not masked'); // (every client must)
+      if (op >= 0x8 && (len > 125 || !fin)) return this.close(1002, 'a control frame is small'); // (they are answered in full)
+      if (len + this.held > this.maxIn || this.parts.length >= MAX_PARTS) return this.close(1009, 'too big');
       const need = o + (masked ? 4 : 0) + len;
       if (b.length < need) return;
       let payload = b.subarray(o + (masked ? 4 : 0), need);
@@ -69,9 +79,11 @@ export class WsPeer {
       if (op === 0xa) continue;
       if (op === 0x1 || op === 0x2 || op === 0x0) {
         this.parts.push(payload);
+        this.held += len;
         if (fin) {
           const text = Buffer.concat(this.parts).toString('utf8');
           this.parts = [];
+          this.held = 0;
           this.emit('message', text);
         }
       }
@@ -93,6 +105,11 @@ export class WsPeer {
     }
     this.bytesOut += head.length + n;
     this.socket.write(Buffer.concat([head, payload]));
+    this.emit('wrote', head.length + n);
+    if (this.socket.writableLength > this.maxOut) {
+      this.socket.destroy();
+      this.closed(4012, 'the connection is too slow');
+    }
   }
 
   send(text) {
@@ -107,6 +124,7 @@ export class WsPeer {
     r.copy(p, 2);
     this.frame(0x8, p);
     this.socket.end();
+    setTimeout(() => this.socket.destroy(), LAST_WORDS).unref();
     this.closed(code, reason);
   }
 
@@ -118,7 +136,7 @@ export class WsPeer {
 }
 
 /** Answers an HTTP upgrade request (http.Server 'upgrade'); returns the peer, or null when it isn't a WebSocket. */
-export function acceptUpgrade(req, socket) {
+export function acceptUpgrade(req, socket, options) {
   const key = req.headers['sec-websocket-key'];
   if (!key || String(req.headers.upgrade || '').toLowerCase() !== 'websocket') {
     socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
@@ -132,5 +150,5 @@ export function acceptUpgrade(req, socket) {
       '\r\n'
     )
   );
-  return new WsPeer(socket);
+  return new WsPeer(socket, options);
 }

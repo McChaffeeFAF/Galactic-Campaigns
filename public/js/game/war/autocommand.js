@@ -10,7 +10,13 @@ import { warStyle } from './warstyle.js';
 
 /** Whether this battle has auto command: a war battle the local player fights as its commander. */
 export function warAutoAvailable(game) {
-  return !!game?.human && !game.observer && !game.spectator && !game.netClient && isWarBattle(game.setup || {});
+  return (
+    !!game?.human &&
+    !game.observer &&
+    !game.spectator &&
+    (!game.netClient || !!game.setup?.campaign?.warControls) &&
+    isWarBattle(game.setup || {})
+  );
 }
 
 /** Toggles auto command; `say` shows the message (Battlefront's flash line), else the game's message line. */

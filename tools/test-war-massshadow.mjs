@@ -1,5 +1,5 @@
 // Galactic War fork (GPL-3.0-or-later): the Sith's Mass Shadow Generator (war/ai/massshadow.js, decision 252), with Remake's
-// own data through a headless war: saved for, built at Malachor V, deployed, kept through a save, fired and spent. Skipped
+// own data through a headless war: saved for, built at Malachor V, deployed, kept through a save, fired, and back with its fleet. Skipped
 // without the game or Remake.
 //
 //   node tools/test-war-massshadow.mjs
@@ -39,7 +39,7 @@ const g0 = war.galaxy,
 // ---- what it is ------------------------------------------------------------------------------
 const sithPlayer = g => g.players.find(p => p.faction === 'Sith');
 assert.ok(weapon.num('Tech_Level') <= sithPlayer(g0).maxTech, 'within the Sith’s last tech level');
-assert.equal(weapon.num('Build_Cost_Credits'), 100000);
+assert.equal(weapon.num('Build_Cost_Credits'), 50000);
 assert.ok(isSuperweapon(weapon), 'never fleet filler or a commander’s to buy');
 assert.ok(!isMega(weapon) && !isMegaHull(weapon));
 assert.ok(!weapon.categories().has('SUPER'), 'autoresolve does not hand its side the win');
@@ -87,7 +87,7 @@ ai.time += 450;
 const first = reserve();
 assert.ok(first > 0 && first < 60000, `half the income of ten paydays, not all it has: ${first}`);
 assert.equal(ai.superweaponReserve({ faction: 'CSA' }, sithPlayer(g0), { unpaid: 0 }, [], 0), 0, 'no one else saves for it');
-side.shadow.saved = 100000;
+side.shadow.saved = 50000;
 sithPlayer(g0).credits = 250000;
 reserve();
 const job =
@@ -158,15 +158,19 @@ const left = orbit().length;
 assert.ok(left < before * 0.4 && left > 0, `most, not all: ${before} to ${left}`);
 assert.equal(zygerria.spaceLevel, 0, 'the station is gone');
 assert.ok(!zygerria.destroyed && zygerria.owner === 'CSA', 'the planet is not');
-assert.ok(!g.fleets.some(f => f.units.some(u => (u.carries || u.type).name === SHADOW.type)), 'it is spent');
-assert.equal(s2.shadow.next, ai2.time + SHADOW_EVERY);
+const kept2 = g.fleets.flatMap(f => f.units).filter(u => (u.carries || u.type).name === SHADOW.type);
+assert.equal(kept2.length, 1, 'it is kept (decision 342)');
+const [second] = kept2;
+assert.ok(!second.dead);
+think(ai2, 1);
+assert.equal([...s2.fleets.values()].find(f => f.members.has(second.nid))?.kind, 'main', 'and is with a main fleet again');
+assert.equal(s2.shadow.next, ai2.time - 1 + SHADOW_EVERY);
 assert.ok(![...s2.fleets.values()].some(f => f.weapon === 'massShadow'));
 
-// ---- the next one waits; one whose orbit is changed, or that is lost, never fires -----------------
+// ---- the next shot waits; one whose orbit is changed, or that is lost, never fires -----------------
 const home = named(g, SHADOW.site);
 nid += 100000;
 park(g, zygerria, 'CSA', popOf, count);
-const [second] = park(g, home, 'Sith', SHADOW.type);
 think(ai2, 60);
 assert.ok(!s2.shadow.aim, 'twenty minutes between shots');
 think(ai2, SHADOW_EVERY);
@@ -185,5 +189,7 @@ think(ai2, SHADOW_WARNING + 10);
 assert.equal(orbit().length, kept, 'destroyed before it fired: nothing happens');
 assert.deepEqual(events(ai2).slice(-2), ['superweapon-foiled', 'superweapon-lost']);
 assert.ok(key(home.owner) === 'SITH');
-console.log(`PASS: war mass shadow generator: Malachor V alone, half the income, ${before} ships to ${left}, spent, kept through a save`);
+console.log(
+  `PASS: war mass shadow generator: Malachor V alone, half the income, ${before} ships to ${left}, back with its fleet, kept through a save`
+);
 process.exit(0);

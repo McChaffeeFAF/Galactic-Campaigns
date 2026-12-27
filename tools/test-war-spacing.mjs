@@ -54,8 +54,8 @@ for (const map of mapNames.filter((_, i) => i % Math.ceil(mapNames.length / 6) =
         far = Math.hypot(b.x - a.x, b.y - a.y) / a.r;
       farthest = Math.max(farthest, far);
       assert(boxInside(b, w), `${name} on ${map}: ${u.type.name} starts inside the map`);
-      // a Super Star Destroyer (4900 long in EaW, its area 3600 across) may shift its fleet off the area's middle
-      assert(far <= (mega ? 1.5 : 1), `${name} on ${map}: ${u.type.name} starts in its faction's entry area (${far} of its radius)`);
+      // a Super Star Destroyer (4900 long in EaW, its area 3600 across) may shift its fleet off the area's middle, and more so with the room of decision 420
+      assert(far <= (mega ? 2 : 1), `${name} on ${map}: ${u.type.name} starts in its faction's entry area (${far} of its radius)`);
     }
     checked++;
   }
@@ -179,6 +179,34 @@ async function pair(a, b, { dx, dy, heading = 0, moving = true, seconds = 12, pi
   const ms = (performance.now() - at) / 300;
   assert(ms < 1, `the push is cheap (${ms} ms a step)`);
   console.log(`ok   ${a.ships} ships: ${a.met} overlap pair-seconds (${without.met} without), ${ms.toFixed(3)} ms a step, two runs alike`);
+}
+
+// ---- room between ships of one side that fight (decision 420) -------------------------------------------------------
+{
+  const g = await battle({ sides: [n(ISD, 2), n(VD, 1)] }),
+    [a, b] = g.w.units.filter(u => u.type === ISD),
+    foe = g.w.units.find(u => u.type === VD),
+    parted = (x, y, seconds, change = () => {}) => {
+      for (const u of [a, b, foe]) Object.assign(u, { hyper: null, heading: 0, order: null, route: null, z: 0, speed: 0, target: foe });
+      foe.target = a;
+      Object.assign(x, { x: 0, y: 0 });
+      Object.assign(y, { x: 0, y: unitBox(x).hw + unitBox(y).hw + 60 });
+      change();
+      const was = y.y - x.y;
+      for (let i = 0; i < seconds * 30; i++)
+        separateShips({ solid: [x, y], min: { x: -9000, y: -9000 }, max: { x: 9000, y: 9000 } }, 1 / 30);
+      return Math.round(y.y - x.y - was);
+    };
+  const soon = parted(a, b, 2),
+    late = parted(a, b, 60);
+  assert(soon > 0 && soon < 90, `slowly (${soon} in 2 s)`);
+  assert(late > PUSH.space - 90 && late <= PUSH.space - 50, `until there is room (${late})`);
+  assert.equal(parted(a, foe, 60), 0, 'no ship pushes its enemy away');
+  assert.equal(
+    parted(a, b, 60, () => (b.target = null)),
+    0,
+    'nor one that has no fight'
+  );
 }
 
 // ---- a battle outside the war --------------------------------------------------------------------------------------

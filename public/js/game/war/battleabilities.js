@@ -9,9 +9,11 @@
 //
 // Deterministic: no random numbers, no state outside the units.
 import { aiUseAbilities, useAbility } from '../abilities.js';
-import { DEVOUR, MASS_SHADOW } from './heroshipdata.js';
+import { DEVOUR, MASS_SHADOW, SIEGE_SALVO } from './heroshipdata.js';
 import { devourPrey } from './devour.js';
 import { shadowSpot } from './shadowwell.js';
+import { siegeSpot } from './siegesalvo.js';
+import { useWell } from './interdiction.js';
 
 const HURT = 0.6; // a defence goes off below this share of shield or hull
 const FAR = 1.6; // a speed boost starts beyond this many weapon ranges, and ends inside one
@@ -33,6 +35,7 @@ export function warUseAbilities(world, e) {
   aiUseAbilities(world, e);
   const lead = e.isSquad ? e.fighters[0] : e;
   if (!lead?.abilities?.length || lead.hyper) return;
+  useWell(world, lead); // its gravity well, against dreadnoughts (interdiction.js)
   // Darth Nihilus feeds on the largest ship in reach, whatever he is shooting at (devour.js)
   const hunger = lead.abilities.find(st => st.def.kind === DEVOUR.kind);
   if (hunger && !hunger.active && !(hunger.cooldown > 0)) {
@@ -45,6 +48,12 @@ export function warUseAbilities(world, e) {
   if (well && !(well.cooldown > 0)) {
     const spot = shadowSpot(world, lead, well.def.range);
     if (spot && !useAbility(world, e, MASS_SHADOW.kind, true, spot)) return;
+  }
+  // the Siege Salvo, by the same reckoning (siegesalvo.js)
+  const siege = lead.abilities.find(st => st.def.kind === SIEGE_SALVO.kind);
+  if (siege && !siege.active && !(siege.cooldown > 0)) {
+    const spot = siegeSpot(world, lead, siege.def.range);
+    if (spot && !useAbility(world, e, SIEGE_SALVO.kind, true, spot)) return;
   }
   let foe = (e.isSquad ? e.target : lead.target) || null;
   if (foe?.isSquad) foe = foe.fighters[0] || null;

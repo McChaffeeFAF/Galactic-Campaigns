@@ -1,8 +1,10 @@
+// Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { diag } from '../diag.js';
 import { db } from '../gamedata.js';
-import { PathCore, MOVING, STILL, SCELL, loadPathWasm, searchBudget, speedTime } from './pathcore.js';
-import { continueFrom, poseAhead, regainSpeed } from './spaceflight.js';
+import { PathCore, MOVING, STILL, FIELD, SCELL, loadPathWasm, searchBudget } from './pathcore.js';
+import { continueAfterFight, continueFrom, poseAhead, regainSpeed } from './spaceflight.js';
 import { unitHash } from './desyncreport.js';
+import { HELM, mega } from './war/helm.js'; // Galactic War fork
 
 const LAYER_BITS = { CORVETTE: 1, FRIGATE: 2, CAPITAL: 4, SUPERCAPITAL: 8 };
 export const ASTEROID_LAYERS = new Set([2, 4, 8]);
@@ -24,6 +26,7 @@ const MOVING_GOAL_REPLAN = 150;
 const BATCH_DELAY = 20;
 const BATCH_MAX = 8;
 const RETRY = 2;
+const THROUGH = 20; // Galactic War fork: seconds a ship that found no way around a mega ship flies through them
 const MOST_LEAD = 30;
 const LONGEST_WAIT = 1;
 const LATE_MS = 3000;
@@ -233,6 +236,7 @@ export class Pathfinder extends PathCore {
       max: { x: w.max.x, y: w.max.y },
       scell: SCELL,
       fields: w.fields.map(f => ({ x: f.x, y: f.y, r: f.r, asteroid: !!f.asteroid, ion: !!f.ion })),
+      wrecks: w.wreckCircles,
       still: this.still.map(e => ({ id: e.o.id, x: e.x, y: e.y, dx: e.dx, dy: e.dy, ext: e.ext, layer: e.layer, structure: e.structure })),
       tracks: this.tracking().map(r => ({
         id: r.o.id,
@@ -272,7 +276,7 @@ export class Pathfinder extends PathCore {
         speed: u.speed,
         time: t + ahead
       };
-    this.asked.set(u.id, { rid, u, gx: goal.x, gy: goal.y, face, ver: this.version, order: u.order, at: t, from });
+    this.asked.set(u.id, { rid, u, gx: goal.x, gy: goal.y, face, ver: this.version, order: u.order, at: t, from, warPace: u.warPace }); // Galactic War fork: warPace (war/pace.js)
     (this.fixed ? m => this.batch.push(m) : m => this.worker.postMessage(m))({
       kind: 'find',
       rid,
@@ -292,6 +296,7 @@ export class Pathfinder extends PathCore {
         accel: u.accel,
         radius: u.radius,
         layer: u.layer,
+        throughMegas: u.throughMegas, // Galactic War fork
         ext: this.ext(u),
         asteroidDamage: !!u.asteroidDamage && !((u.order?.through | 0) & 4),
         shielded: (u.maxShield || 0) > 0 && !((u.order?.through | 0) & 8)
@@ -346,6 +351,7 @@ export class Pathfinder extends PathCore {
       planned = { ...a.from, time: m.time ?? a.at },
       late = m.pts && !failed ? continueFrom(m.pts, planned, u) : m.pts;
     if ((failed || (m.pts && !late)) && this.holdOld(u, t)) return;
+    if (m.pts?.at(-1)?.throughMegas) u.throughMegas = t + THROUGH; // Galactic War fork
     let pts = late || m.pts;
     if (pts?.length) pts = regainSpeed(pts, planned, u);
     u.route = {
@@ -357,6 +363,7 @@ export class Pathfinder extends PathCore {
       pts,
       i: 0,
       plannedAt: m.time ?? a.at,
+      warPace: a.warPace, // Galactic War fork (war/pace.js)
       check: t + (failed ? RETRY : 1 + (u.id % 7) * 0.05),
       again: t + (failed ? RETRY : 0.5)
     };
@@ -427,6 +434,12 @@ export class Pathfinder extends PathCore {
     if (unit.pathExt) return unit.pathExt;
     const footprint = super.ext(unit);
     if (!unit.isStructure && unit.type.str) footprint.stationaryLayer = layerMask(unit.type, 'Stationary_Space_Layer', 0);
+    // Galactic War fork: in a war battle every ship goes around a mega ship, not only those of its own layer (war/helm.js)
+    if (HELM.on && this.world?.warHardpoints && mega(unit)) {
+      footprint.ownLayer = footprint.stationaryLayer || unit.layer; // (a worker knows her only by the layer she blocks)
+      footprint.stationaryLayer = ALL_LAYERS;
+      footprint.row = Math.max(1, Math.ceil(footprint.ax / Math.max(200, footprint.sd)));
+    }
     return footprint;
   }
 
@@ -557,8 +570,7 @@ export class Pathfinder extends PathCore {
     r = u.route;
     if (r && r.order !== u.order && (r.gx !== goal.x || r.gy !== goal.y || r.face !== face)) r = u.route = null;
     if (r?.paused) {
-      if (r.order !== u.order || !r.pts?.length || !this.stillGood(u, r, goal)) r = u.route = null;
-      else this.resume(u, r, t);
+      if (r.order !== u.order || !r.pts?.length || !this.resume(u, r, t) || !this.stillGood(u, r, goal)) r = u.route = null;
     }
     const replanDistance = Math.max(MOVING_GOAL_REPLAN, chaseDistance),
       moved = r && ((r.gx - goal.x) ** 2 + (r.gy - goal.y) ** 2 > replanDistance * replanDistance || r.face !== face);
@@ -583,6 +595,7 @@ export class Pathfinder extends PathCore {
         if (!keep) {
           const t0 = this.fixed ? 0 : performance.now(),
             pts = this.find(u, goal.x, goal.y, face);
+          if (pts?.at(-1)?.throughMegas) u.throughMegas = t + THROUGH; // Galactic War fork
           this.spent += this.fixed ? 1 : performance.now() - t0;
           this.stepStates += this.statesUsed;
           held = !!pts && !pts.length && this.holdOld(u, t);
@@ -596,7 +609,8 @@ export class Pathfinder extends PathCore {
               order: u.order,
               pts,
               i: 0,
-              plannedAt: t
+              plannedAt: t,
+              warPace: u.warPace // Galactic War fork (war/pace.js)
             };
         }
         if (!held) {
@@ -609,21 +623,37 @@ export class Pathfinder extends PathCore {
     return r;
   }
 
+  // The ship leaves its course for a fight, and takes it up again from where it is by then.
+  pause(unit, route, dt) {
+    if (route.paused) return;
+    route.paused = true;
+    const { heading, speed } = unit;
+    // Galactic War fork: the push that keeps ships apart moves the flight, not the course's points (war/separation.js)
+    const push = route.flight?.warPush, x = unit.x - (push?.x || 0), y = unit.y - (push?.y || 0);
+    route.held = { x, y, heading, speed, time: route.plannedAt + (route.flight ? this.world.time - dt - route.flight.start / 30 : 0) };
+  }
+
   resume(unit, route, now) {
-    const points = route.pts.slice(route.i);
-    const first = points[0];
-    const distance = Math.hypot(first.x - unit.x, first.y - unit.y);
-    const angle = first.h - unit.heading;
-    const duration = first.turn ? Math.abs(Math.atan2(Math.sin(angle), Math.cos(angle))) / unit.turnRate :
-      speedTime(unit.speed, first.speed, distance, unit.accel, unit.deceleration);
-    const shift = now + duration - first.t;
-    for (const point of points) point.t += shift;
-    first.turnStep = route.pts[0].turnStep;
-    route.pts = points;
-    route.i = 0;
-    route.plannedAt = now;
-    route.flight = null;
-    route.paused = false;
+    const rest = route.pts.slice(route.i);
+    const points = route.held && continueAfterFight(rest, route.held, unit, now);
+    if (!points?.length || !this.clearUntilBack(unit, route, rest, points)) return false;
+    points[0].turnStep = route.pts[0].turnStep;
+    Object.assign(route, { pts: points, i: 0, plannedAt: now, flight: null, paused: false });
+    return true;
+  }
+
+  // Whether the way back to the course stays on the map and out of the fields the ship avoids.
+  clearUntilBack(unit, route, rest, points) {
+    const { min, max } = this.world;
+    this.fieldsAvoidedOn(unit, route.gx, route.gy);
+    let from = unit;
+    for (const point of points) {
+      if (point.x < min.x || point.y < min.y || point.x > max.x || point.y > max.y) return false;
+      if (this.sweep(unit, this.ext(unit), from.x, from.y, point.x, point.y, 0, 0, true) & FIELD) return false;
+      if (rest.some(({ x, y }) => x === point.x && y === point.y)) break;
+      from = point;
+    }
+    return true;
   }
 
   finishPartial(route) {

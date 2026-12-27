@@ -13,11 +13,12 @@
 //  - Galaxy_Gun_E's children (_MP, Galaxy_Gun_Encounter, Galaxy_Gun_Free) follow on cost;
 //    Galaxy_Gun_R and Galaxy_Gun_U are siblings and stay as they are.
 
-import { HERO_UPGRADES } from './heroshipdata.js';
+import { HERO_UPGRADES, HUNTER } from './heroshipdata.js';
 import { isSuperweapon } from './ai/megaships.js';
+import { warLine, warTexts } from './warcards.js';
 
 /**
- * Decision 40's mega ships: how many of each a player may have at once. Remake allows one, once in a whole war, and gives
+ * Decisions 40 and 392: how many of each mega ship a faction may have at once, its players' and the computer's together (megalimits.js). Remake allows one, once in a whole war, and gives
  * the Praetor and the Mandator II to the Rebels and the Underworld under faction names the war doesn't use.
  */
 const mega = (most, faction = null, code = '') => ({
@@ -26,20 +27,115 @@ const mega = (most, faction = null, code = '') => ({
   ...(faction && { Affiliation: faction, Required_Special_Structures: `GC_Shipyard2_${code} | IW_Shipyard2_${code}` })
 });
 export const MEGA_CAPS = {
-  Executor_Star_Dreadnought: mega(2),
-  Praetor_Battlecruiser_E: mega(3),
-  Mandator_II_E: mega(3),
-  Assertor_Super_Star_Destroyer: mega(4),
-  Viscount_Star_Defender_RA: mega(3),
-  Praetor_Battlecruiser_R: mega(3, 'RebelAlliance', 'RA'),
-  Mandator_II_R: mega(3, 'RebelAlliance', 'RA'),
-  Subjugator_Zann_CU: mega(2),
-  Praetor_Battlecruiser_U: mega(3, 'CriminalUnderworld', 'CU'),
-  Mandator_II_U: mega(3, 'CriminalUnderworld', 'CU'),
+  Executor_Star_Dreadnought: mega(1),
+  Praetor_Battlecruiser_E: mega(2),
+  Mandator_II_E: mega(2),
+  Assertor_Super_Star_Destroyer: mega(2),
+  War_Vengeance_Dreadnaught_E: mega(1),
+  Viscount_Star_Defender_RA: mega(1),
+  War_Expanse_Dreadnought_RA: mega(1),
+  Praetor_Battlecruiser_R: mega(2, 'RebelAlliance', 'RA'),
+  Mandator_II_R: mega(2, 'RebelAlliance', 'RA'),
+  Subjugator_Zann_CU: mega(1),
+  War_Vengeance_Dreadnaught_CU: mega(1),
+  War_Consortium_Dreadnought_CU: mega(1),
+  Praetor_Battlecruiser_U: mega(2, 'CriminalUnderworld', 'CU'),
+  Mandator_II_U: mega(2, 'CriminalUnderworld', 'CU'),
   Lucrehulk_Battleship_U: mega(4, 'CriminalUnderworld', 'CU'),
+  Subjugator_CIS: mega(1),
   // not one of the Empire's
   Subjugator_E: { Tech_Level: 99 }
 };
+
+/** Decision 299: the mod calls Vader and his fighter "Black Squadron"; his wingmen keep the name. */
+const VADER = {
+  Text_ID: 'TEXT_HERO_DARTH_VADER',
+  Encyclopedia_Text: warLine(
+    'WAR_DARTH_VADER_DESC',
+    "Dark Lord of the Sith and the Emperor's enforcer. Vader leads from the cockpit of his TIE Advanced x1, at the head of Black Squadron, the finest pilots in the Imperial Navy. He clears the sky of enemy fighters and wears down the ships behind them, and very little that hunts him comes back. Officers who fail him are replaced quickly."
+  )
+};
+
+/** Hulls of our own values. Set in every battle's own process as well (applyWarHulls), which knows nothing of WAR_TYPES. */
+export const WAR_HULLS = {
+  Liberation_RA: { Tactical_Health: 51000, Shield_Points: 40000, Shield_Refresh_Rate: 320 } // decision 318: a Venator's
+};
+
+/**
+ * Decision 322: the room super star destroyers take, every version of one class alike, heroes' own included. The mod's (and decision
+ * 111's) figures had the smaller ones take as much as the largest. Set in every battle's own process as well. The Subjugators keep the
+ * mod's 100.
+ */
+export const MEGA_POPS = [
+  [/^(Assertor_Super_Star_Destroyer|War_Palpatine_Assertor)/i, 60],
+  [/^Mandator_II_/i, 65],
+  [/^Praetor_Battlecruiser_/i, 80],
+  [/^War_Vengeance_Dreadnaught_/i, 90],
+  [/^(War_Expanse_Dreadnought|War_Consortium_Dreadnought|War_Tyber_Zann_Consortium)/i, 100],
+  [/^(Executor_Star_Dreadnought|Piett_Executor|War_\w+_(Executor|Lusankya)$)/i, 110],
+  [/^(Viscount_Star_Defender|War_Mon_Mothma_Viscount|War_Viscount_Hunter)/i, 110],
+  [/^(Eclipse_Star_Dreadnought|War_\w+_Eclipse)/i, 110]
+];
+/**
+ * Decision 366: hull, shields, shield recharge and price of the ships furthest from the curve the normal warships draw (toughness
+ * 1,762 x room^1.345), every version of a class alike as above. Then a quarter off the eight strongest, hull, shields and recharge: at
+ * the curve they still beat their own room in Star Destroyers unhurt, by their guns. Our own three dreadnoughts have theirs in dreadnoughtdata.js, the
+ * Assertor its price in WAR_TYPES. PROVISIONAL
+ */
+const hull = (Tactical_Health, Shield_Points, Shield_Refresh_Rate, Build_Cost_Credits) =>
+  Object.fromEntries(
+    Object.entries({ Tactical_Health, Shield_Points, Shield_Refresh_Rate, Build_Cost_Credits }).filter(([, v]) => v !== undefined)
+  );
+export const HULL_CURVE = [
+  [/^(Assertor_Super_Star_Destroyer|War_Palpatine_Assertor)/i, hull(190000, 130000)],
+  [/^Mandator_II_/i, hull(300000, 90000, 900)],
+  [/^Praetor_Battlecruiser_/i, hull(335000, 75000, 750)],
+  [/^(Subjugator_(E|CIS|Zann)|War_Tyber_Zann_Subjugator)/i, hull(340000, 190000, 1300)],
+  [/^(Executor_Star_Dreadnought|Piett_Executor|War_\w+_(Executor|Lusankya)$)/i, hull(450000, 300000, 2000)],
+  // decision 378: an Assertor's armour, not an Executor's; 379: rated below an Executor, as she now fights. The hunter's rating is its own
+  ...[
+    [/^(Viscount_Star_Defender|War_Mon_Mothma_Viscount)/i, { AI_Combat_Power: 55000 }],
+    [/^War_Viscount_Hunter/i, { AI_Combat_Power: HUNTER.power }]
+  ].map(([which, rated]) => [which, { ...hull(450000, 300000, 2000, 1250000), Armor_Type: 'Armor_Starship_140', ...rated }]),
+  [/^(Eclipse_Star_Dreadnought|War_\w+_Eclipse)/i, hull(640000, 300000, 2000)],
+  [/^MC80A_Star_Cruiser_/i, hull(120000, 90000, undefined, 22000)],
+  [/^(Karabos_Destroyer|Invincible)_/i, hull(100000, 50000)]
+];
+/** What they take together, by type name: only ships that take room at all (the mod's story copies take 1). */
+export function megaPops(db, table = MEGA_POPS) {
+  const out = {};
+  for (const t of db.types.values()) {
+    const row = table.find(([which]) => which.test(t.name));
+    if (row && t.num('Population_Value', 0) > 1) out[t.name] = { Population_Value: row[1] };
+  }
+  return out;
+}
+/**
+ * Decision 411: a super star destroyer's picture on a battle's mini-map, as a share of the map. The mod's Viscount took 0.6, twice the
+ * longer Executor's, and covered half the map; its Subjugators, half an Executor's length, took 0.4.
+ */
+export const RADAR_SIZES = [
+  [/^(Viscount_|War_Mon_Mothma_Viscount|War_Viscount_Hunter)/i, 0.27],
+  [/^(Subjugator_|War_Tyber_Zann_Subjugator)/i, 0.22]
+];
+/** RADAR_SIZES by type name, for ships that have a picture there. */
+export function radarSizes(db, table = RADAR_SIZES) {
+  const out = {};
+  for (const t of db.types.values()) {
+    const row = table.find(([which]) => which.test(t.name));
+    if (row && t.has('Radar_Icon_Name')) out[t.name] = { Radar_Icon_Size: `${row[1]} ${row[1]}` };
+  }
+  return out;
+}
+/** HULL_CURVE by type name, for the same ships. */
+export function curveHulls(db, table = HULL_CURVE) {
+  const out = {};
+  for (const t of db.types.values()) {
+    const row = table.find(([which]) => which.test(t.name));
+    if (row && t.num('Population_Value', 0) > 1 && t.num('Tactical_Health', 0) > 0) out[t.name] = row[1];
+  }
+  return out;
+}
 
 /** The war's values, by type name (property names as in the mod's XML). */
 export const WAR_TYPES = {
@@ -48,11 +144,10 @@ export const WAR_TYPES = {
   Assertor_Super_Star_Destroyer: {
     ...MEGA_CAPS.Assertor_Super_Star_Destroyer,
     Tech_Level: 3,
-    Build_Cost_Credits: 100000,
-    Build_Time_Seconds: 300,
-    Population_Value: 80
+    Build_Cost_Credits: 200000, // decision 366
+    Build_Time_Seconds: 300
   },
-  Assertor_Super_Star_Destroyer_GE: { Tech_Level: 3, Build_Cost_Credits: 100000, Build_Time_Seconds: 300, Population_Value: 80 },
+  Assertor_Super_Star_Destroyer_GE: { Tech_Level: 3, Build_Cost_Credits: 200000, Build_Time_Seconds: 300 },
   // decisions 70 and 113; the prices are 227's
   Death_Star: { Tech_Level: 4, Build_Cost_Credits: 500000, Build_Time_Seconds: 900 },
   Death_Star_II: { Build_Cost_Credits: 750000 },
@@ -71,14 +166,14 @@ export const WAR_TYPES = {
     Required_Special_Structures: 'GC_Shipyard_CSA | EU_Shipyard_CSA | OW_Shipyard_CSA | IW_Shipyard_CSA'
   },
   Mandator_II_TR: {
-    ...mega(3),
+    ...mega(2),
     Affiliation: 'CSA',
     Required_Special_Structures: 'GC_Shipyard_CSA | IW_Shipyard_CSA',
     Required_Planets: 'Bonadan_GC, Etti_IV_GC, Ringo_Vinda_GC, Rendili_GC, Rothana_GC, Allanteen_GC'
   },
-  // decision 252: one at a time; from era 2 (decision 258). PROVISIONAL
-  War_Mass_Shadow_Generator: { Tech_Level: 2, Build_Cost_Credits: 100000, Build_Time_Seconds: 300, Build_Limit_Current_Per_Player: 1 },
-  // decision 256: whoever of its five factions holds Raxus. PROVISIONAL
+  // decision 252: one at a time; from era 2 (decision 258); half its first price since decision 421. PROVISIONAL
+  War_Mass_Shadow_Generator: { Tech_Level: 2, Build_Cost_Credits: 50000, Build_Time_Seconds: 300, Build_Limit_Current_Per_Player: 1 },
+  // decision 256: whoever of its five factions holds Raxus; cheaper for two of them (heroshipdata.js REAPER.price). PROVISIONAL
   War_Dark_Reaper: { Tech_Level: 2, Build_Cost_Credits: 100000, Build_Time_Seconds: 300, Build_Limit_Current_Per_Player: 1 },
   // decision 246: a rare flagship; its guns do about three times the Allegiance's damage. Tech 4, not 5:
   // the campaign stops the Sith at 4, so they could never build it
@@ -86,6 +181,14 @@ export const WAR_TYPES = {
   // decision 247: the Empire's, closed until DARK_EMPIRE_TYPES; set here too, for a new war after one that had them
   War_Xyston_E: { Tech_Level: 99 },
   War_Resurgent_E: { Tech_Level: 99 },
+  Black_Squadron: VADER,
+  TIE_Advanced: VADER,
+  Black_TIE_Fighter: { Text_ID: 'TEXT_HERO_BLACK_SQUADRON', Encyclopedia_Text: 'TEXT_HEROUNIT_BLACK_SQUADRON' }, // else they follow Vader's
+  // decision 318: heroes' ships the mod rates or builds far below the same hull. PROVISIONAL
+  Devastator_Star_Destroyer: { AI_Combat_Power: 12500 },
+  Star_Jewel: { AI_Combat_Power: 2300 },
+  Wild_Karrde_Unit: { AI_Combat_Power: 1350 }, // and herocraft.js's share on top
+  ...WAR_HULLS,
   // decision 187: the era gives these heroes their ships (heroships.js)
   ...Object.fromEntries(HERO_UPGRADES.map(n => [n, { Tech_Level: 99 }]))
 };
@@ -105,10 +208,11 @@ export const DARK_EMPIRE_TYPES = {
 /**
  * Weapons and reach as a factor of the mod's own values (decision 178): `range` on every weapon hardpoint and on the
  * distance the ship fights from, `rate` on how often each fires (its recharge and the gap between its shots). The
- * Assertor's hardpoints belong to its own variants alone, so no other ship changes.
+ * Assertor's and the Viscount's hardpoints belong to their own variants alone, so no other ship changes.
  */
 export const WAR_WEAPONS = {
-  Assertor_Super_Star_Destroyer: { range: 1.2, rate: 1.1 }
+  Assertor_Super_Star_Destroyer: { range: 1.2, rate: 1.1 },
+  Viscount_Star_Defender_RA: { rate: 1 / 3 } // decision 368's two thirds, halved by 378; every version of her shares these guns
 };
 const RANGE_TAGS = ['Fire_Range_Distance'],
   RATE_TAGS = ['Fire_Min_Recharge_Seconds', 'Fire_Max_Recharge_Seconds', 'Fire_Pulse_Delay_Seconds'];
@@ -185,7 +289,7 @@ export const CAPTURED_HULLS = {
 };
 
 /** The values a type caches once the data is sealed (gamedata.js ObjType). */
-const CACHES = ['_raw', '_num', '_list', '_bool', '_levels', '_cat'];
+export const CACHES = ['_raw', '_num', '_list', '_bool', '_levels', '_cat'];
 
 /**
  * Sets the war's values on the loaded types, then clears every type's cached values, since a
@@ -201,7 +305,16 @@ export function applyWarTypes(db, overlay = WAR_TYPES) {
     done.push(t.name);
   }
   if (done.length) for (const t of db.types.values()) for (const c of CACHES) delete t[c];
+  if (db.text) warTexts(db); // the words some of them use are ours
   return done;
+}
+
+const hulled = new WeakSet();
+/** WAR_HULLS, MEGA_POPS, HULL_CURVE and RADAR_SIZES, once for the loaded data. */
+export function applyWarHulls(db) {
+  if (hulled.has(db)) return [];
+  hulled.add(db);
+  return [WAR_HULLS, megaPops(db), curveHulls(db), radarSizes(db)].flatMap(values => applyWarTypes(db, values));
 }
 
 /** Gives CAPTURED_HULLS to the war's Rebels and Underworld, built with their own shipyards. Safe to run again. Returns their names. */

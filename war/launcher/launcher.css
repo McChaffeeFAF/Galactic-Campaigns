@@ -1,0 +1,45 @@
+/* Galactic War fork (GPL-3.0-or-later): the launcher's page, in the plain look of the war's own screens (warstyle.js) */
+:root { --ink: #edf2fb; --dim: #a3b6d2; --gold: #ffd27a; --edge: #4a74b8; --line: #2a416b; --panel: #0b1120; color-scheme: dark; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0 auto; padding: 28px 20px 48px; max-width: 860px; min-height: 100vh; background: radial-gradient(1200px 600px at 50% -200px, #1b2b52, #050812 70%) #050812; color: var(--ink); font: 15px/1.5 'Segoe UI', system-ui, sans-serif; }
+header, .row { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; justify-content: space-between; }
+h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: .02em; color: var(--gold); }
+h2 { margin: 0; font-size: 19px; font-weight: 600; }
+p { margin: 10px 0; }
+.dim, dt { color: var(--dim); }
+label { display: block; color: var(--dim); }
+input, select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid var(--edge); background: #03060d; color: #fff; font: inherit; }
+input[type=checkbox] { display: inline-block; width: 17px; height: 17px; margin: 0 6px 0 0; vertical-align: -3px; accent-color: var(--gold); }
+header input { width: 200px; }
+button, .button { display: inline-block; padding: 8px 18px; border: 1px solid #63718a; background: #14203a; color: var(--ink); font: inherit; text-decoration: none; cursor: pointer; white-space: nowrap; }
+button:hover:not(:disabled), .button:hover:not([aria-disabled=true]) { border-color: #9fc3ff; background: #1d3158; }
+.main { border-color: #b8923f; background: #3a2d10; color: var(--gold); }
+.main:hover:not(:disabled):not([aria-disabled=true]) { border-color: var(--gold); background: #54421a; }
+button:disabled, .button[aria-disabled=true] { opacity: .5; cursor: default; pointer-events: none; }
+.small { padding: 1px 10px; font-size: 13px; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+nav { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 24px; }
+nav button { border-color: var(--line); border-bottom: 0; background: none; color: var(--dim); }
+nav button[aria-selected=true] { border-color: var(--edge); background: var(--panel); color: var(--gold); }
+main, .card { padding: 20px; border: 1px solid var(--edge); background: var(--panel); }
+.card { margin-top: 20px; }
+.live { border-color: #b8923f; }
+.live p { margin: 2px 0 0; }
+.buttons { display: flex; gap: 8px; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 14px 0 0; }
+dd { margin: 0; overflow-wrap: anywhere; }
+code { font: 14px Consolas, monospace; color: #fff; overflow-wrap: anywhere; }
+.note { padding: 9px 12px; border-left: 3px solid var(--edge); background: #101b33; }
+.bad { border-color: #e0604a; background: #2b1414; }
+main form { display: grid; gap: 14px; }
+main form.row { display: flex; margin-top: 18px; }
+.grow { flex: 1 1 260px; }
+#hostForm > button, #setForm > button { justify-self: start; }
+#slots { width: 110px; }
+.check { color: var(--ink); }
+table { width: 100%; border-collapse: collapse; }
+th { padding: 4px 8px; text-align: left; font-weight: 400; color: var(--dim); }
+td { padding: 9px 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+td:last-child { text-align: right; }
+@media (max-width: 560px) { th:nth-child(3), td:nth-child(3) { display: none; } header input { width: 100%; } }

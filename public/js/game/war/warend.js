@@ -34,6 +34,13 @@ export function warWinner(g, share = WIN_SHARE) {
   return null;
 }
 
+/** Decision 372: who holds how many worlds, the most first, for all to see: [[faction, worlds]]. Nobody's worlds aren't in it. */
+export function warStandings(g) {
+  const held = new Map();
+  for (const p of g.planets) if (real(p) && !NOBODY.has(key(p.owner))) held.set(p.owner, (held.get(p.owner) || 0) + 1);
+  return [...held].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+}
+
 let oldName = null;
 const ROGUES = ['Rogue_Squadron', 'Rogue_1', 'Rogue_2'];
 const TYCHO = { text_id: 'Rogue Squadron (Tycho Celchu)', icon_name: 'I_BUTTON_UNIT_REBEL_X_WING.TGA' }; // the mod has no portrait
@@ -63,7 +70,7 @@ export function nameRebels(republic, data = db) {
   } else if (!republic && oldName !== null && data.text.get(id) === NAME) data.text.set(id, oldName);
 }
 
-/** Each think: `ai.ending` is { republic?: time, lusankya?: time, dark?: time, tarkin?: time, vader?: time, redeemed?: time, won?: { faction, at } }, kept in saves. */
+/** Each think: `ai.ending` is { republic?: time, lusankya?: time, dark?: time, tarkin?: time, vader?: time, redeemed?: time, won?: { faction, at }, endsAt?: time }, kept in saves. */
 export function tendWarEnd(ai, { rename = nameRebels, promote = leadRogues } = {}) {
   const g = ai.g,
     s = (ai.ending ||= {}),
@@ -85,12 +92,30 @@ export function tendWarEnd(ai, { rename = nameRebels, promote = leadRogues } = {
     }
   }
   if (!s.won) {
-    const won = warWinner(g);
+    // decision 372: a war with an end (war/server.mjs --minutes): whoever holds the most worlds then
+    const table = s.endsAt > 0 && ai.time >= s.endsAt ? warStandings(g) : null,
+      won = table?.length
+        ? { faction: table[0][0], held: table[0][1], all: g.planets.filter(real).length, table, tied: table[1]?.[1] === table[0][1] }
+        : warWinner(g);
     if (won) {
       s.won = { ...won, at: ai.time };
       ai.game?.warWon?.(s.won);
     }
   }
+}
+
+/** The final table: each faction and the worlds it held. */
+function scores(table) {
+  const list = document.createElement('table');
+  list.style.cssText = 'margin:14px auto 0;border-collapse:collapse;text-align:left';
+  for (const [faction, n] of table.slice(0, 12)) {
+    const r = list.insertRow();
+    r.insertCell().textContent = db.t(db.faction(faction)?.str('Text_ID')) || faction;
+    const c = r.insertCell();
+    c.textContent = n;
+    c.style.cssText = 'text-align:right;padding-left:28px;font-variant-numeric:tabular-nums';
+  }
+  return list;
 }
 
 /** The victory screen, over the galaxy: who won, and a new war or the old one to go on watching. */
@@ -115,13 +140,19 @@ export function showWarVictory(game, won, { again = () => location.reload() } = 
   root.setAttribute('role', 'dialog');
   root.setAttribute('aria-label', 'The war is over');
   box.append(
-    el('div', 'gw-h', `font-size:calc(28px * var(--eaw-k, 1));${ours ? '' : 'color:#ff8f80'}`, ours ? 'Victory' : 'The war is lost'),
+    el(
+      'div',
+      'gw-h',
+      `font-size:calc(28px * var(--eaw-k, 1));${ours ? '' : 'color:#ff8f80'}`,
+      won.tied ? 'A draw' : ours ? 'Victory' : 'The war is lost'
+    ),
     el(
       'div',
       '',
       'margin-top:10px',
       `The ${name.replace(/^the /i, '')} holds ${won.held} of the galaxy's ${won.all} worlds, after ${hours ? `${hours} h ` : ''}${minutes} min of war.`
     ),
+    won.table ? scores(won.table) : '',
     row
   );
   // starting over is the host's to choose

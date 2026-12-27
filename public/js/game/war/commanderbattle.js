@@ -14,12 +14,15 @@
 //   - the officer's skills (skills.js): the always-on ones join the fit, the conditional ones go through warHitFactor, and
 //     the active abilities ({ c: 'warSkill', slot }, commands.js) are timed statuses whose waits are kept in wc.actives;
 //   - point defence, ion cannons and the damage count go through warHitFactor, called as damage is applied.
+// In a hosted war's battle there is an officer for every commander who fights in it (campaign.warCommanders, battleseats.js): the
+// world keeps them in w.warOfficers, and w.warCommander is only the first, so that the sim knows there is one.
 // Nothing here draws a random number or reads the page.
 import { db } from '../../gamedata.js';
 import { CombatMods, MOD } from '../combatmods.js';
 import { addStatus } from '../abilities.js';
 import { commanderFace } from './avatar.js';
-import { rankOf, AURA_RADIUS } from './commanderkit.js';
+import { rankOf, AURA_RADIUS, refitEffects } from './commanderkit.js';
+import { officersOf } from './commanders.js';
 import { composeTurn } from './hardpoints.js';
 import { fleetTick, fleetHitFactor, tacticalJump } from './officertactics.js';
 import { kingForces } from './officerraids.js';
@@ -43,7 +46,8 @@ const MISSILE = /MISSILE|TORPEDO|ROCKET|CONCUSSION/i;
 export function commanderBattleData(c, units, fighter = null) {
   const r = units.find(u => Number.isInteger(u.nid) && u.nid === c.state.flagshipNid);
   if (!r) return null;
-  const skills = skillEffects(c.state);
+  const skills = skillEffects(c.state),
+    refits = refitEffects(c.state);
   return {
     gid: r.gid,
     type: String(r.type?.name || r.type),
@@ -55,6 +59,7 @@ export function commanderBattleData(c, units, fighter = null) {
     fx: c.effects(),
     skills,
     ...(skills.king ? { king: kingForces(c.faction, c.player?.()?.tech || 1, c.population?.() || 0, c.buildableNow?.bind(c)) } : {}),
+    ...(refits ? { refits } : {}), // decision 331
     ...(fighter ? { fighter } : {})
   };
 }
@@ -65,10 +70,39 @@ export function commanderBattleData(c, units, fighter = null) {
  */
 export function applyWarCommander(w, cb, book, placing = false) {
   w.warReaped = cb?.warReaped || null; // what a Dark Reaper took on the map (reaper.js)
+  if (cb?.warControls) {
+    w.warOfficers = [];
+    w.warCommander = null;
+    for (const { pid, ...kit } of cb.warCommanders || []) officerJoins(w, kit, pid, book, placing);
+    return w.warCommander;
+  }
   const data = cb?.warCommander,
     pid = cb?.warControl?.seats?.commander ?? data?.seat;
   if (!data || pid === undefined) return (w.warCommander = null);
-  const wc = (w.warCommander = { ...data, pid, ship: null, gone: false, dealt: 0, bucket: -1 });
+  return (w.warCommander = officer(w, data, pid, book, placing));
+}
+
+/** A commander's officer comes into a hosted war's battle: with the fleet placed, or (no `placing`) with one that is on its way in. */
+export function officerJoins(w, kit, pid, book = null, placing = false) {
+  officerLeaves(w, kit.id);
+  const wc = officer(w, kit, pid, book, placing);
+  if (!placing) wc.wing = true; // the hangar squadron comes with the flagship
+  w.warOfficers.push(wc);
+  w.warCommander = w.warOfficers[0];
+  return wc;
+}
+/** And goes: what they take from the battle, or null when they had no officer in it. */
+export function officerLeaves(w, id, won = false) {
+  const wc = w.warOfficers?.find(o => o.id === id);
+  if (!wc) return null;
+  for (const u of wc.led || []) if (u.warLed === wc) u.warLed = null;
+  w.warOfficers = w.warOfficers.filter(o => o !== wc);
+  w.warCommander = w.warOfficers[0] || null;
+  return officerTakes(wc, won);
+}
+
+function officer(w, data, pid, book, placing) {
+  const wc = { ...data, pid, ship: null, gone: false, dealt: 0, bucket: -1 };
   wc.reach = Math.round(AURA_RADIUS * (data.fx?.relay || 1) * (1 + (data.skills?.reach || 0)));
   // the active skills, ready when the battle begins; times are the world's
   wc.actives = (data.skills?.actives || []).map(a => ({ ...a, until: 0, ready: 0 }));
@@ -81,9 +115,18 @@ export function applyWarCommander(w, cb, book, placing = false) {
     wc.actives.forEach((a, i) => Object.assign(a, was.actives[i]));
     Object.assign(wc, { saved: was.saved, dealt: was.dealt, prize: was.prize, gone: wc.gone || (was.gone && !wc.ship) });
   }
-  if (placing && data.fighter && data.fx?.hangar) {
-    const t = db.type(data.fighter),
-      p = w.players.find(q => q.id === pid),
+  if (was?.wing && !wc.ship) wc.wing = true; // the squadron still waits with her
+  // (decision 394: a flagship that waits for its scout brings the squadron with it)
+  if (placing && !wc.ship && w.players.find(q => q.id === pid)?.warHold) wc.wing = true;
+  else if (placing) hangarWing(w, wc);
+  return wc;
+}
+
+/** The hangar expansion's squadron, once. */
+function hangarWing(w, wc) {
+  if (wc.fighter && wc.fx?.hangar) {
+    const t = db.type(wc.fighter),
+      p = w.players.find(q => q.id === wc.pid),
       at = wc.ship || w.units.find(u => u.player === p && !u.dead && !u.squad) || null,
       sp = p?.team?.spawnPoints?.[0];
     const x = at ? at.x + 150 : sp?.x,
@@ -93,7 +136,6 @@ export function applyWarCommander(w, cb, book, placing = false) {
       if (q && at?.hyper && !q.hyper) w.startHyperspace?.(q);
     }
   }
-  return wc;
 }
 
 function takeShip(w, wc, e) {
@@ -128,11 +170,16 @@ function takeShip(w, wc, e) {
 
 /** Called each step from World.updateEnd: finds a flagship coming in from the reserve, and refreshes the aura. */
 export function warCommanderTick(w) {
-  const wc = w.warCommander;
-  if (!wc) return;
+  for (const wc of officersOf(w)) officerTick(w, wc);
+}
+function officerTick(w, wc) {
   if (!wc.ship && !wc.gone) {
-    const e = w.units.find(u => !u.dead && !u.squad && u.player?.id === wc.pid && u.type?.name === wc.type && !u.warSeen);
+    const e = w.units.find(u => !u.dead && !u.squad && u.player?.id === wc.pid && u.type?.name === wc.type && !u.warScout);
     if (e) takeShip(w, wc, e);
+    if (e && wc.wing) {
+      wc.wing = false;
+      hangarWing(w, wc);
+    }
   }
   if (wc.ship?.dead) {
     wc.ship = null;
@@ -168,18 +215,20 @@ function resupply(w, wc, a) {
 
 /**
  * Brilliant Leadership, each half second: a short status on every friendly ship near the flagship, AI ships included and the
- * flagship never, which lapses by itself; and Rally's, while it runs.
+ * flagship never, which lapses by itself; and Rally's, while it runs. Two officers' auras don't add up: a ship has the stronger one's.
  */
 function aura(w, wc) {
   const s = wc.ship,
     sk = wc.skills || {},
     rally = wc.actives.find(a => a.rally && a.until > w.time)?.rally;
-  for (const u of wc.led || []) u.warLed = false;
+  for (const u of wc.led || []) if (u.warLed === wc) u.warLed = null;
   wc.led = [];
   if (!s || s.hyper) return;
+  wc.leads = LED.reduce((n, k) => n + (sk[k] || 0), 0);
   if (LED.some(k => sk[k] > 0))
     for (const u of nearby(w, s, wc.reach)) {
-      u.warLed = true; // (warHitFactor: Press the attack)
+      if (u.warLed && u.warLed !== wc && u.warLed.leads >= wc.leads) continue;
+      u.warLed = wc; // (warHitFactor: Press the attack)
       wc.led.push(u);
       addStatus(w, u, {
         kind: AURA_KIND,
@@ -204,7 +253,7 @@ function aura(w, wc) {
 }
 
 /** The ship the officer is on: the pilot's target in Battlefront, else what the flagship attacks. */
-const focusOf = (w, s) => w.warBattleAI?.aimOf?.() || s.direct?.target || s.target || null;
+const focusOf = (w, s) => (!w.warOfficers && w.warBattleAI?.aimOf?.()) || s.direct?.target || s.target || null;
 
 /** Restores shares of a ship's hull and parts, up to `upTo`. The parts go with the hull: the engine holds a hull near its parts' health. */
 export function mendHull(u, share, upTo = 1) {
@@ -265,7 +314,7 @@ function rebuildPart(u) {
 
 /** Chief Engineer, called from World.kill: once per battle an enemy's killing blow leaves the flagship alive. */
 export function officerSaved(w, u, attacker) {
-  const wc = w.warCommander,
+  const wc = officersOf(w).find(o => o.ship === u),
     by = attacker?.player || attacker;
   if (!wc?.skills?.survive || wc.saved || u !== wc.ship || !by?.team || by.team === u.player.team) return false;
   wc.saved = true;
@@ -280,8 +329,16 @@ export function officerSaved(w, u, attacker) {
  * engine doesn't know the ship. `part` is the ship part it is aimed at, if any.
  */
 export function warHitFactor(w, target, attacker, proj, amount, part = null) {
-  const wc = w.warCommander;
-  if (!wc || !attacker) return 1;
+  const all = officersOf(w);
+  if (!all.length || !attacker) return 1;
+  let k = 1;
+  for (const wc of all) k *= officerHitFactor(w, wc, target, attacker, proj, part);
+  const by = attacker.player || attacker;
+  if (target.player && target.player.team !== by?.team && target.player.id >= 0)
+    for (const wc of all) if (by?.id === wc.pid) wc.dealt += amount * k;
+  return k;
+}
+function officerHitFactor(w, wc, target, attacker, proj, part) {
   wc.lastHit = { target, attacker }; // (officerKill: the hit that destroys a ship is the last one seen)
   let k = 1;
   const fx = wc.fx || {};
@@ -293,20 +350,23 @@ export function warHitFactor(w, target, attacker, proj, amount, part = null) {
   if (attacker === wc.ship && fx.ion && target.shield > 0) k *= 1 + fx.ion;
   if (attacker === wc.ship && target !== wc.ship) k *= skillHitFactor(wc.skills, wc.ship, target);
   k *= fleetHitFactor(w, wc, target, attacker, part);
-  if (attacker.warLed && wc.skills?.auraFocus && wc.ship) {
+  if (wc.refits) {
+    // the whole fleet's refits (decision 331)
+    if ((attacker.player || attacker).id === wc.pid) k *= 1 + wc.refits.guns;
+    if (target.player?.id === wc.pid) k *= 1 - (target.shield > 0 ? wc.refits.shields : wc.refits.armour);
+  }
+  if (attacker.warLed === wc && wc.skills?.auraFocus && wc.ship) {
     const T = focusOf(w, wc.ship);
     if (T && (T === target || T === target.squad)) k *= 1 + wc.skills.auraFocus;
   }
-  const by = attacker.player || attacker;
-  if (by?.id === wc.pid && target.player && target.player.team !== by.team && target.player.id >= 0) wc.dealt += amount * k;
   return k;
 }
 
 /** The officer uses an active skill (commands.js 'warSkill'): { ok } or { why }. */
 export function useOfficerSkill(w, player, slot, at = {}) {
-  const wc = w.warCommander,
+  const wc = officersOf(w).find(o => o.pid === player?.id),
     a = wc?.actives?.[slot];
-  if (!a || player?.id !== wc.pid) return { why: 'No such ability' };
+  if (!a) return { why: 'No such ability. What you learn during a battle counts from your next one.' };
   if (!wc.ship || wc.ship.dead) return { why: 'Your flagship is not in the battle' };
   if (wc.ship.hyper) return { why: 'Your flagship is still in hyperspace' };
   if (w.time < a.ready) return { why: `${a.name} is ready in ${Math.ceil(a.ready - w.time)} seconds` };
@@ -331,8 +391,10 @@ export function useOfficerSkill(w, player, slot, at = {}) {
 
 /** Called from World.kill: a capital ship the flagship destroys takes away part of an active's remaining wait (Master Gunner). */
 export function officerKill(w, u) {
-  const wc = w.warCommander,
-    by = wc?.lastHit?.target === u ? wc.lastHit.attacker : null,
+  for (const wc of officersOf(w)) killFor(w, wc, u);
+}
+function killFor(w, wc, u) {
+  const by = wc?.lastHit?.target === u ? wc.lastHit.attacker : null,
     who = by?.player || by;
   // (Prize money: any ship of the officer's fleet)
   if (wc?.skills?.prize && who?.id === wc.pid && isCapital(u) && u.player?.team !== who.team && u.player?.id >= 0)
@@ -346,8 +408,15 @@ export function officerKill(w, u) {
 export function officerState(w) {
   const wc = w?.warCommander;
   if (!wc) return undefined;
-  const { saved = false, dealt = 0, prize = 0, gone } = wc;
-  return { actives: (wc.actives || []).map(({ until, ready }) => ({ until, ready })), saved, dealt, prize, gone };
+  const { saved = false, dealt = 0, prize = 0, gone, wing } = wc;
+  return {
+    actives: (wc.actives || []).map(({ until, ready }) => ({ until, ready })),
+    saved,
+    dealt,
+    prize,
+    gone,
+    ...(wing ? { wing } : {})
+  };
 }
 
 /** The active skills' state for the page of a battle run on the battle thread (skillbar.js). */
@@ -361,18 +430,24 @@ export const officerTally = w => {
 /** The commander's part of the battle result: damage dealt, whether their side won and the flagship survived. */
 export function warCommanderResult(w, cb, winnerTeam) {
   const wc = w?.warCommander;
-  if (!wc) return {};
-  return {
-    warCommander: {
-      damage: Math.round(wc.dealt || 0),
-      ...(wc.prize ? { prize: Math.round(wc.prize) } : {}),
-      won: winnerTeam === cb?.warControl?.team,
-      survived: !!wc.ship && !wc.ship.dead && !wc.gone
-    }
-  };
+  if (!wc || w.warOfficers) return {}; // (a hosted war's: each their own, war/battleseating.mjs)
+  return { warCommander: officerTakes(wc, winnerTeam === cb?.warControl?.team) };
 }
+const officerTakes = (wc, won) => ({
+  damage: Math.round(wc.dealt || 0),
+  ...(wc.prize ? { prize: Math.round(wc.prize) } : {}),
+  won,
+  survived: !!wc.ship && !wc.ship.dead && !wc.gone
+});
+/** What each officer of a hosted war's battle takes from it: Map(commander's id -> as in warCommanderResult). */
+export const officersTake = (w, winnerTeam) =>
+  new Map((w.warOfficers || []).map(wc => [wc.id, officerTakes(wc, w.players.find(p => p.id === wc.pid)?.team === w.teams[winnerTeam])]));
 
 /** Whether a battle entity is the commander's hero (for the hero rows and Battlefront's ship list). */
 export const isWarHero = e => !!(e && (e.warHero || e.squad?.warHero));
 /** The hero's portrait for a battle display: the commander's avatar, or null for any other entity. */
-export const warHeroFace = (w, e) => (isWarHero(e) && w?.warCommander ? commanderFace(w.warCommander) : null);
+export const warHeroFace = (w, e) => {
+  if (!isWarHero(e)) return null;
+  const wc = e.warOfficer || e.squad?.warOfficer || w?.warCommander; // (a hosted war's page: seatofficer.js)
+  return wc ? commanderFace(wc) : null;
+};

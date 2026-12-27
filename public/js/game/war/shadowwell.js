@@ -17,10 +17,10 @@ import { shift } from './separation.js';
 
 const W = MASS_SHADOW;
 const working = u => !u.hardpoints?.some(h => h.kind === 'HARD_POINT_GRAVITY_WELL' && (!h.alive || h.crippled));
-const caught = t =>
+export const caught = t =>
   !t.dead && !t.hyper && !t.limbo && !t.suspended && !t.diving && !t.retreatFlight && t.player?.id >= 0 && t.x !== undefined;
 const popOf = t => t.type.num('Population_Value', 0);
-const fixed = t => !t.isMobile || t.isStation || t.isStructure;
+export const fixed = t => !t.isMobile || t.isStation || t.isStructure;
 
 /** How near a place may be: the ship must not catch itself. */
 export const shadowLeast = u => W.radius + W.clear + (u.hitRadius || 0);
@@ -122,27 +122,34 @@ function collapse(world, u, at) {
  * it would cost its own side. Ships under way are met where they will be when it opens. A single small ship isn't worth it.
  */
 export const SHADOW_WORTH = 14;
-export function shadowSpot(world, u, range = W.range) {
+export const shadowSpot = (world, u, range = W.range) =>
+  bestSpot(world, u, { least: shadowLeast(u), range, ahead: W.charge, most: W.radius * 0.8, worth: SHADOW_WORTH, share: shadowHurt });
+
+/**
+ * The same for any weapon aimed at a place (also siegesalvo.js): between `least` and `range` from the ship, `ahead` seconds from
+ * now (`most`: how far it dares to lead a ship), worth more than `worth`. `share(t, far)`: of its hull, what a ship loses;
+ * `station`: what one is worth, in population; `bar(place)`: not there.
+ */
+export function bestSpot(world, u, { least, range, ahead, most: lead, worth: enough, share: loses, station = 40, bar = null }) {
   const seen = [];
   for (const t of world.units) {
     if (!caught(t) || t === u) continue;
     const friend = t.player.team === u.player.team;
     if (!friend && world.canSee && !world.canSee(u.player, t)) continue;
-    const pop = t.isFighter ? 0.25 : t.isStation ? 40 : popOf(t);
+    const pop = t.isFighter ? 0.25 : t.isStation ? station : popOf(t);
     if (!(pop > 0)) continue;
-    const lead = fixed(t) || t.isFighter ? 0 : Math.min((t.speed || 0) * W.charge, W.radius * 0.8),
+    const on = fixed(t) || t.isFighter ? 0 : Math.min((t.speed || 0) * ahead, lead),
       h = t.heading || 0;
-    seen.push({ t, friend, pop: friend ? pop * 2 : pop, x: t.x + Math.cos(h) * lead, y: t.y + Math.sin(h) * lead });
+    seen.push({ t, friend, pop: friend ? pop * 2 : pop, x: t.x + Math.cos(h) * on, y: t.y + Math.sin(h) * on });
   }
-  const least = shadowLeast(u);
   let best = null,
-    most = SHADOW_WORTH;
+    most = enough;
   for (const c of seen) {
     const from = Math.hypot(c.x - u.x, c.y - u.y);
-    if (c.friend || c.t.isFighter || from < least || from > range) continue;
+    if (c.friend || c.t.isFighter || from < least || from > range || bar?.(c)) continue;
     let worth = 0;
     for (const s of seen) {
-      const share = Math.min(1, shadowHurt(s.t, Math.hypot(s.x - c.x, s.y - c.y)));
+      const share = Math.min(1, loses(s.t, Math.hypot(s.x - c.x, s.y - c.y)));
       worth += s.friend ? -s.pop * share : s.pop * share;
     }
     if (worth > most) [best, most] = [{ x: c.x, y: c.y }, worth];

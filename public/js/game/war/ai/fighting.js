@@ -21,7 +21,7 @@
 //   for the capital or a planet within one jump of them.
 // - Live battles: every held battle (a conflict zone) this side is in is checked; if it's losing,
 //   one free fleet within two jumps moves in, with a cool-down per battle. This answers battles
-//   players start as well.
+//   players start as well, and in a hosted war ones players are fighting in (decision 409).
 // - Retreat: a fleet in a battle it's losing below 25% odds withdraws; one below 40% strength
 //   returns to refit at the nearest planet of its side that can rebuild it, until ATTACK_FULL.
 // - Strikes keep the old 65% (STRIKE_ODDS): Palpatine's from Coruscant (leaders.js) and the
@@ -37,15 +37,18 @@
 //   another side are there). One that hasn't taken it in CLAIM_SECONDS gives up and the planet is
 //   skipped for CLAIM_SKIP_SECONDS. A claimer breaks off to defend as a raider does. Claims don't
 //   reset the stalemate breaker.
-import { officerEyes } from '../officersight.js';
+import { allEyes } from '../officersight.js';
 import { db } from '../../../gamedata.js';
 import { autoCombatant } from '../../galacticautoresolve.js';
-import { enemy, hidden } from '../../galacticrelation.js';
+import { allied, enemy, hidden } from '../../galacticrelation.js';
 import { planetCreditValue } from '../../planetstats.js';
 import { STATUS } from '../../airoute.js';
 import { ownReach } from './spending.js';
 import { escortTo } from '../officergalaxy.js';
 import { reapEdge, reapLeft } from '../reaper.js';
+import { needsRepairs } from '../repairs.js';
+import { hullOf } from '../../shiprecords.js';
+import { coopPartners } from '../coop.js';
 import { shroudCaution, shroudRests, shroudShuns } from '../shroud.js';
 
 const key = x => String(x || '').toUpperCase();
@@ -114,12 +117,6 @@ export function raidReach(g, faction, home) {
 const neutral = f => !!db.faction(f)?.bool('Is_Neutral');
 /** A planet owner this side may take from: an enemy, or nobody's (neutral). */
 const takeable = (side, owner) => enemy(side, owner) || neutral(owner);
-const allied = (a, b) =>
-  key(a) === key(b) ||
-  !!db
-    .faction(a)
-    ?.list('Allies')
-    .some(n => key(n) === key(b));
 
 export function createFighting(ai) {
   const g = ai.g;
@@ -131,18 +128,19 @@ export function createFighting(ai) {
     if (!row) powerCache.set(t, (row = new Map()));
     const lvl = tech(owner);
     if (!row.has(lvl)) {
-      const c = autoCombatant(t, owner, { record: u, tech: lvl });
+      const c = autoCombatant(t, owner, { record: u.kept ? { ...u, kept: undefined } : u, tech: lvl });
       row.set(lvl, (c.power || 0) + (c.spawnPower || 0));
     }
-    return row.get(lvl);
+    return row.get(lvl) * hullOf(u); // decision 369: a damaged ship is worth less
   };
 
   // power parked at each planet by owner, refreshed at most once a galactic second
   // (as `side` sees it: the officer's skills can hide part of their fleet from an enemy, war/officersight.js)
   const pictures = new Map();
   function view(side = null) {
-    const eyes = officerEyes(g, side),
-      kept = pictures.get(eyes ? `${eyes.factor}${eyes.silent}` : '');
+    const eyes = allEyes(g, side),
+      sees = eyes.map(e => `${e.factor}${e.silent}${eyes.length > 1 ? [...e.nids][0] : ''}`).join('|'),
+      kept = pictures.get(sees);
     if (kept && kept.time === g.time) return kept;
     const quiet = [];
     const at = new Map();
@@ -150,16 +148,16 @@ export function createFighting(ai) {
     for (const f of g.fleets) {
       if (hidden(f)) continue;
       let n = 0;
-      let theirs = 0; // the officer's part
+      let theirs = 0; // the part of an officer seen only from the planet itself
       const edge = reapEdge(f.units); // one with a Dark Reaper is worth more
       for (const u of f.units)
         if (!u.dead) {
           const w = recordPower(u, f.owner) * reapLeft(ai, u) * edge; // less what a Dark Reaper took
-          if (eyes?.nids.has(u.nid)) theirs += w * eyes.factor;
-          else n += w;
+          const eye = eyes.find(e => e.nids.has(u.nid));
+          if (eye?.silent) theirs += w * eye.factor;
+          else n += w * (eye?.factor ?? 1);
         }
-      if (!eyes?.silent) n += theirs;
-      else if (!f.leg && theirs) {
+      if (!f.leg && theirs) {
         n += theirs;
         quiet.push([f.planet, f.owner, theirs]); // seen only from the planet itself
       }
@@ -177,7 +175,7 @@ export function createFighting(ai) {
       at.set(f.planet, m);
     }
     const picture = { time: g.time, at, inbound, quiet };
-    pictures.set(eyes ? `${eyes.factor}${eyes.silent}` : '', picture);
+    pictures.set(sees, picture);
     return picture;
   }
   const stationPower = p => {
@@ -278,6 +276,11 @@ export function createFighting(ai) {
     }
     return n;
   };
+  /** Decision 369: a badly damaged fleet stays where it is repaired. It still defends. */
+  const hurt = (fleet, at) => {
+    const units = [...fleet.members].map(nid => at.get(nid)).filter(w => w && !w.fleet.leg && w.fleet.planet === fleet.home);
+    return !!units.length && needsRepairs(ai.game || { galaxy: g }, units.map(w => w.record), fleet.home, units[0].fleet.owner); // prettier-ignore
+  };
   const readyAt = (fleet, at, share) => parkedAt(fleet, at, fleet.home) >= share * (fleet.cap || 1);
   const fill = (fleet, at) => ai.population(fleet, at) / (fleet.cap || 1);
   /** A raiding or claiming fleet breaks off to defend as a free one would, if it's still half strong. */
@@ -291,11 +294,11 @@ export function createFighting(ai) {
     // slice 5: a minor faction's temper moves the odds it needs (goals.js LEANS: Hapans higher, Mandalorians lower)
     const odds = neededOdds(ai.time - (side.lastAttack ?? 0), ai.temper?.(side, owner) ?? (ai.lean?.(side)?.attackOdds || 0));
     // decision 268: more careful of one another, however long they have waited, while there is something worse about
-    return Math.min(0.95, odds + shroudCaution(ai, p));
+    return Math.min(0.95, odds + shroudCaution(ai, p) - (ai.breakoutOdds?.(side, p) || 0)); // (decision 384)
   }
 
   function attack(side, at) {
-    const ready = ai.fleetsOf(side, 'main').filter(f => free(f) && readyAt(f, at, ATTACK_FULL));
+    const ready = ai.fleetsOf(side, 'main').filter(f => free(f) && readyAt(f, at, ATTACK_FULL) && !hurt(f, at));
     if (!ready.length) return;
     const raider = !!ai.lean?.(side)?.raider,
       claims = claimed(side),
@@ -320,21 +323,26 @@ export function createFighting(ai) {
         const def = defence(p, side.faction),
           need = needed(side, p);
         let score = weight(p, side) / (1 + 0.5 * d);
-        let partner = null,
-          chance = odds(mine, def);
+        const partners = [];
+        let chance = odds(mine, def);
         if (chance < need) {
-          // a second ready main fleet may join
-          partner = ready.find(o => o !== fleet && !o.task && frontier(side, o.home).get(p) <= MAIN_REACH);
-          if (!partner) continue;
-          chance = odds(mine + fleetPower(partner, at), def);
+          // a second ready main fleet may join (and more of them against the side most players are on: coop.js)
+          let all = mine;
+          for (const o of ready) {
+            if (o === fleet || o.task || !(frontier(side, o.home).get(p) <= MAIN_REACH)) continue;
+            partners.push(o);
+            all += fleetPower(o, at);
+            chance = odds(all, def);
+            if (chance >= need || partners.length >= coopPartners(ai, side, planet.owner)) break;
+          }
           if (chance < need) continue;
         }
         // raiders (the Mandalorians) also weigh how easily a planet falls
         if (raider) score *= chance;
-        if (!best || score > best.score) best = { p, score, partner, chance };
+        if (!best || score > best.score) best = { p, score, partners, chance };
       }
       if (!best) continue;
-      for (const f of [fleet, best.partner].filter(Boolean)) {
+      for (const f of [fleet, ...best.partners]) {
         if (ai.moveFleet(side, f, best.p, at, STATUS.ENEMY_UNDEFENDED)) {
           f.task = { kind: 'attack', target: best.p, since: ai.time, from: f.home };
           side.attacks = (side.attacks || 0) + 1;
@@ -348,8 +356,10 @@ export function createFighting(ai) {
   /** Sends one free fleet to planet p if it can tip the balance there; true if one went. */
   function send(side, at, p, kinds, jumps, goal, owner) {
     const dist = ownReach(g, side.faction, p);
-    const enemyPower = attackers(p, owner);
-    let have = holders(p, owner);
+    // the station fights for whoever holds the planet: beside a fleet that attacks it, it is one more enemy
+    const station = enemy(owner, g.planets[p].stationOwner || g.planets[p].owner) ? stationPower(p) : 0;
+    const enemyPower = attackers(p, owner) + station;
+    const have = holders(p, owner) - station;
     if (odds(have, enemyPower) >= goal) return false;
     const options = kinds
       .flatMap(k => ai.fleetsOf(side, k))
@@ -372,7 +382,7 @@ export function createFighting(ai) {
   /** Decision 120: free sector fleets raid weak planets next to their sectors. */
   function raid(side, at) {
     const fleets = ai.fleetsOf(side, 'sector');
-    const ready = fleets.filter(f => free(f) && readyAt(f, at, ATTACK_FULL));
+    const ready = fleets.filter(f => free(f) && readyAt(f, at, ATTACK_FULL) && !hurt(f, at));
     if (!ready.length) return;
     const raider = !!ai.lean?.(side)?.raider;
     const taken = new Set([...fleets.filter(f => f.task?.kind === 'raid').map(f => f.task.target), ...claimed(side)]);
@@ -405,7 +415,7 @@ export function createFighting(ai) {
       capital = ai.player(side.faction)?.home,
       based = new Set(fleets.map(f => f.home));
     for (const [i, fleet] of fleets.entries()) {
-      if (!free(fleet) || !readyAt(fleet, at, ATTACK_FULL) || attackers(fleet.home, side.faction) > 0) continue;
+      if (!free(fleet) || !readyAt(fleet, at, ATTACK_FULL) || hurt(fleet, at) || attackers(fleet.home, side.faction) > 0) continue;
       const spare = fleets.some((o, n) => n < i && o.home === fleet.home && parkedAt(o, at, o.home) > 0); // not one lost or away
       if (!spare && (fleet.home === capital || raidReach(g, side.faction, fleet.home).size)) continue;
       const mine = fleetPower(fleet, at);
@@ -540,7 +550,7 @@ export function createFighting(ai) {
     if (!zones) return;
     side.cooldown ||= {};
     for (const z of zones.zones.values()) {
-      if (z.running) continue; // no slot for a reinforcement in a battle being fought yet (PLAN.md §1, slices 3 and 5)
+      if (z.running && !ai.game.seats) continue; // a hosted battle takes in who comes late (decision 358), one on the player's own page doesn't
       const ours = [z.attacker, z.defender].find(f => allied(f, side.faction));
       if (!ours) continue;
       if ((side.cooldown[z.id] || 0) > ai.time) continue;

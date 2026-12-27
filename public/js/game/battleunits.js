@@ -15,6 +15,7 @@ export function rosterUnitIds(campaign) {
   };
   add(campaign?.attacker?.units);
   add(campaign?.defender?.units);
+  for (const ally of campaign?.defender?.allies || []) add(ally.units);
   add(campaign?.defender?.structures);
   add(campaign?.defender?.orbital);
   for (const s of campaign?.warSides || []) add(s.units); // Galactic War fork: the other sides (war/multiside.js)

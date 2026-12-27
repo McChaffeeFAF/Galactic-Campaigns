@@ -115,9 +115,12 @@ const build = (tree, options, points = 12) => {
     console.log(`     Raider maxed: ${even.toFixed(2)} at even odds, ${most.toFixed(2)} at best when outnumbered`);
   }
   // an option that waits for something the game doesn't have can't be taken, whatever the points
-  const s = build('engineer', [0, 0, 0, 0]);
-  assert.match(skillBlock(s, 'engineer', 1, 12), /Needs repairs on the galaxy map/);
-  assert.equal(skillBlock(s, 'engineer', 0, 12), null);
+  const s = build('leadership', [0, 0, 0, 0]);
+  assert.match(skillBlock(s, 'leadership', 1, 12), /Needs AI fleets that join a running battle/);
+  assert.equal(skillBlock(s, 'leadership', 0, 12), null);
+  // (decision 352: these two waited for repairs on the galaxy map, and do something else now)
+  near(skillEffects(build('engineer', [0, 0, 0, 0, 1])).refitCost, 0.15);
+  assert.equal(skillEffects(build('logistics', [0, 0, 0, 0, 1])).train, 1);
   for (const t of Object.values(TREES))
     for (const tier of t.tiers || [])
       assert.ok(

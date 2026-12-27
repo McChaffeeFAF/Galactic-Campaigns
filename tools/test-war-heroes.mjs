@@ -4,9 +4,11 @@ import assert from 'node:assert/strict';
 import { foldRemovedFactions, WAR_INHERITED_HEROES } from '../public/js/game/war/factions.js';
 import { createHeroes, HERO_REVIEW } from '../public/js/game/war/ai/heroes.js';
 import { heroesToCome, tendEraHeroes } from '../public/js/game/war/eraheroes.js';
-import { FIRST_SECONDS, shipFor, tendHeroShips } from '../public/js/game/war/heroships.js';
+import { FIRST_SECONDS, heroWait, shipFor, tendHeroShips } from '../public/js/game/war/heroships.js';
 import { addHeroHulls, HERO_HULLS, HERO_SHIPS, heroOf, isHeroShip } from '../public/js/game/war/heroshipdata.js';
 import { ObjType } from '../public/js/gamedata.js';
+import { applyWarHulls } from '../public/js/game/war/typeoverlay.js';
+import { StoryPlots } from '../public/js/game/storyplots.js';
 
 const type = (name, cats, hero = false) => ({
   name,
@@ -22,6 +24,33 @@ const PROTECTOR = type('VSD_Protector', ['CAPITAL'], true),
   CORVETTE = type('Corvette', ['CORVETTE']);
 
 {
+  // decision 317: gone as long as their ship says, whatever the faction
+  const flying = (cats, power = 0) => ({ ...type('X', cats, true), categories: () => new Set(cats), num: () => power }),
+    waits = (t, name = 'X') => heroWait(name, 1800, () => t);
+  assert.equal(waits(flying(['FIGHTER'], 7000)), 600);
+  assert.equal(waits(flying(['FRIGATE'], 4500)), 600);
+  assert.equal(waits(flying(['CAPITAL'], 13000)), 900);
+  assert.equal(waits(flying(['CAPITAL'], 27000)), 1200);
+  assert.equal(waits(flying(['DREADNOUGHT'], 60000)), 1200);
+  assert.equal(waits(null), 1800, 'a mod without the ship: its own wait');
+  assert.equal(waits(null, 'Tyber_Zann_The_Merciless'), 1200, "Zann by what he flies in the end, not by today's ship");
+  // decision 318: a battle's own process, which never sets up a war, has her hull too
+  const plain = new ObjType('UniqueUnit', 'Liberation_RA'),
+    data = { types: new Map([['LIBERATION_RA', plain]]), type: n => data.types.get(n.toUpperCase()), text: null };
+  plain.props.set('tactical_health', ['15000']);
+  assert.deepEqual(applyWarHulls(data), ['Liberation_RA']);
+  assert.equal(plain.num('Tactical_Health'), 51000);
+  assert.deepEqual(applyWarHulls(data), [], 'once');
+  // the same for those the mod's story brings back, in a war only, and for nothing else it times
+  const firesAt = (reward, galaxy) => {
+    const e = { type: 'STORY_ELAPSED', reward, rewards: ['Home_One'], active: true, elapsedFrom: 0, params: ['1800'] },
+      host = { game: { galaxy }, time: 0, fire: () => (host.fired = host.time) };
+    for (; host.fired === undefined; host.time += 100) StoryPlots.prototype.pollEvent.call(host, e, false);
+    return host.fired;
+  };
+  assert.equal(firesAt('SPAWN_HERO', { warHeroWait: heroWait }), 1200);
+  assert.equal(firesAt('SPAWN_HERO', {}), 1800);
+  assert.equal(firesAt('UNIQUE_UNIT', { warHeroWait: heroWait }), 1800);
   // decision 187: the leaders' and admirals' ships follow the era
   assert.equal(heroOf('Palpatine').hero, 'palpatine');
   assert.ok(isHeroShip('war_mon_mothma_viscount', 'mothma'), 'known by any of their ships');
@@ -29,7 +58,11 @@ const PROTECTOR = type('VSD_Protector', ['CAPITAL'], true),
   const zannShips = HERO_SHIPS.find(h => h.hero === 'zann'),
     thrawn = HERO_SHIPS.find(h => h.hero === 'thrawn');
   assert.equal(shipFor(thrawn, 1), null, 'Thrawn comes in era 2');
-  assert.equal(shipFor(zannShips, 9), 'War_Tyber_Zann_Subjugator', 'past the last era: the last ship');
+  assert.deepEqual(
+    [1, 2, 3, 4].map(n => shipFor(zannShips, n)),
+    ['War_Tyber_Zann_Vengeance', 'War_Tyber_Zann_Vengeance', 'Tyber_Zann_The_Merciless', 'Tyber_Zann_The_Merciless']
+  );
+  assert.equal(shipFor(zannShips, 9), 'War_Tyber_Zann_Consortium', 'past the last era: the last ship');
   const planets = [
     ['Coruscant_GC', 'Empire'],
     ['Yavin_GC', 'RebelAlliance'],
@@ -65,12 +98,12 @@ const PROTECTOR = type('VSD_Protector', ['CAPITAL'], true),
   g.fleets[2].leg = {};
   tend();
   assert.deepEqual(ships('palpatine'), ['War_Palpatine_Star_Destroyer']);
-  assert.deepEqual(ships('zann'), ['Tyber_Zann_The_Merciless']);
+  assert.deepEqual(ships('zann'), ['War_Tyber_Zann_Vengeance']);
   ai.game.warZones.zones.clear();
   g.fleets[2].leg = null;
   tend();
   assert.deepEqual(ships('palpatine'), ['War_Palpatine_Assertor']);
-  assert.deepEqual(ships('zann'), ['War_Tyber_Zann_Subjugator']);
+  assert.deepEqual(ships('zann'), ['Tyber_Zann_The_Merciless']);
   // the story places its own copy later: one Piett, the one in the era's ship
   g.fleets.unshift(fleet(3, 'Piett_Procursator'));
   tend();
@@ -96,7 +129,7 @@ const PROTECTOR = type('VSD_Protector', ['CAPITAL'], true),
   // Zann's Eclipse: Kuat held in era 5, and his for good
   planets[3].owner = 'CriminalUnderworld';
   tend();
-  assert.deepEqual(ships('zann'), ['War_Tyber_Zann_Subjugator'], 'not before era 5');
+  assert.deepEqual(ships('zann'), ['Tyber_Zann_The_Merciless'], 'not before era 5');
   ai.era.level = 5;
   tend();
   assert.deepEqual(ships('zann'), ['War_Tyber_Zann_Eclipse']);
@@ -113,10 +146,10 @@ const PROTECTOR = type('VSD_Protector', ['CAPITAL'], true),
   assert.deepEqual(ships('wedge'), ['War_Wedge_Lusankya']);
   lose('wedge');
   tend();
-  tend(ai.time + 1799);
+  tend(ai.time + 1199);
   assert.deepEqual(ships('wedge'), []);
   tend(ai.time + 1);
-  assert.deepEqual(ships('wedge'), ['War_Wedge_Lusankya'], 'back after half an hour');
+  assert.deepEqual(ships('wedge'), ['War_Wedge_Lusankya'], 'back after twenty minutes (decision 317)');
   // Palpatine dies with the second Death Star and is reborn at Byss, or at the capital without it (decision 195)
   assert.equal(ships('palpatine').length, 1);
   ai.ending.dark = ai.time;

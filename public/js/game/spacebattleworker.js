@@ -1,6 +1,8 @@
 // Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import '../detmath.js';
+// before anything that reads files: it links this thread to the mods the player added
 import './workeroverlay.js';
+import { useMadeTypes } from './madetypes.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { loadGameData, db } from '../gamedata.js';
 import { useEdition } from '../edition.js';
@@ -36,6 +38,7 @@ import { warBattleMap } from './war/battlemap.js'; // Galactic War fork
 import { warBattleAI } from './war/battleai.js'; // Galactic War fork
 import { warHardpointsFor } from './war/hardpoints.js'; // Galactic War fork
 import { warCraftSpeedFor } from './war/craftspeed.js'; // Galactic War fork
+import { addBattlePilots } from './battlepilots.js';
 
 keepPositionsOnly();
 
@@ -148,6 +151,7 @@ async function setUp(m, events) {
     t = n;
   };
   await prepareData(m);
+  useMadeTypes(m.madeTypes);
   lap('data');
   const map = m.map
     ? { ...m.map, objects: m.map.objects.map(o => ({ ...o, type: db.type(o.type) })).filter(o => o.type) }
@@ -182,11 +186,17 @@ async function setUp(m, events) {
   const w = new World({
     battleEra: m.setup?.battleEra,
     carrierFighters: m.setup?.carrierFighters,
+    battleRules: m.setup?.battleRules,
     scene: new THREE.Scene(),
     fx: events ? keeper('fx', events) : nothing,
     audio: events ? keeper('audio', events) : nothing,
     map
   });
+  if (w.battleRules?.squadronPiloting) {
+    const { SquadronPilots } = await import('./squadronpilots.js');
+    w.squadronPilots = new SquadronPilots(w, w.battleRules.squadronPiloting);
+  }
+  await addBattlePilots(w);
   w.modelOpts = { headless: true };
   w.artReady = () => true;
   w.onEvent = () => {};
@@ -196,6 +206,7 @@ async function setUp(m, events) {
   w.cheats = !!m.cheats;
   w.autofire = m.autofire;
   w.skirmish = !!m.skirmish;
+  w.sharedStarts = !!m.sharedStarts; // this thread writes the saves
   w.campaign = !!m.campaign;
   w.tacticalRules = setTacticalRules(m.rules || { campaign: w.campaign });
   const teams = m.teams.map((tm, i) => {
@@ -250,14 +261,14 @@ async function setUp(m, events) {
   m.teams.forEach((tm, i) => {
     if (tm.station !== null) {
       const u = w.units.find(u => u.mapIndex === tm.station);
-      if (u) teams[i].station = teams[i].firstStation = u;
+      if (u) teams[i].beginWith(u);
     }
   });
   const { refs } = restore({ world: w }, m.save);
   for (const [i, tm] of m.teams.entries())
     if (!teams[i].station && tm.station !== null) {
       const u = refs.get('m' + tm.station);
-      if (u) teams[i].station = teams[i].firstStation = u;
+      if (u) teams[i].beginWith(u);
     }
   const thing = r => {
     const [e, n] = String(r).split('.'),
@@ -354,6 +365,11 @@ async function minds(w, m, map, events, thing, refs) {
     human: w.viewer,
     ais: [],
     message: tell('message'),
+    modeHud: tell('modeHud'),
+    modeMessage: tell('modeMessage'),
+    // sent at once, not with the next step: a panel also answers while the battle is paused
+    modeScreen: (...screen) => postMessage({ k: 'modeScreen', screen }),
+    unitNamed: tell('unitNamed'),
     setEnvironmentIndex: tell('setEnvironmentIndex'),
     startCinematicRetreat: tell('startCinematicRetreat')
   };
@@ -522,6 +538,7 @@ async function run(m) {
     const [pid, input] = entry;
     if (pid !== -1) return false;
     if (input.k === 'direct') applyDirect(w, input.id, input.m);
+    else if (input.k === 'mode') w.scripts?.modes?.input(input.id, input.n, input.values, input.player);
     else if (input.k === 'rules') w.tacticalRules = setTacticalRules(input.rules);
     else if (input.k === 'viewer') w.viewer = w.players.find(p => p.id === input.id) || null;
     return true;
@@ -688,6 +705,8 @@ async function run(m) {
       stepInput({ k: 'viewer', id: c.id }, () => (w.viewer = w.players.find(p => p.id === c.id) || null));
     } else if (c.k === 'story') campaign?.input(c);
     else if (c.k === 'direct') stepInput({ k: 'direct', id: c.id, m: c.m }, () => applyDirect(w, c.id, c.m));
+    else if (c.k === 'mode')
+      stepInput({ k: 'mode', id: c.id, n: c.n, values: c.values, player: c.player }, () => w.scripts?.modes?.input(c.id, c.n, c.values, c.player));
     else if (c.k === 'ping') {
       postMessage({
         k: 'pong',

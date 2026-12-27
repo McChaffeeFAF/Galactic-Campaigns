@@ -6,16 +6,18 @@
 // the planet classes are read with the story host's perception equations once it has.
 
 import { warKillers } from './heroshipdata.js';
+import { heroWait } from './heroships.js';
 import { db } from '../../gamedata.js';
-import { foldRemovedFactions, inheritHeroes } from './factions.js';
+import { applyWarColours, foldRemovedFactions, inheritHeroes } from './factions.js';
 import { applyWarStarts, setWarCapitals } from './starts.js';
 import { disablePlaceholders, rehomeResearch } from './placeholders.js';
 import { applyWarEconomy, classifyPlanets } from './economy.js';
 import { applyWarBounty } from './bounty.js';
 import { warObjectScript } from './scripts.js';
 import { applyWarCorridors } from './corridors.js';
-import { applyCapturedHulls, applyWarHyperspace, applyWarTypes } from './typeoverlay.js';
+import { applyCapturedHulls, applyWarHyperspace, applyWarTypes, curveHulls, megaPops } from './typeoverlay.js';
 import { applyHeroCraft } from './herocraft.js';
+import { lendVoices } from './warvoices.js';
 import { applyCraftPower } from './autopower.js';
 import { startHullTone } from './hulltone.js';
 
@@ -28,6 +30,10 @@ import { startHullTone } from './hulltone.js';
 export function prepareWarGalaxy(g, { restore = false } = {}) {
   // First, before anything caches a type's values: the war's own unit values (decisions 111, 113).
   applyWarTypes(db);
+  applyWarColours(db); // decision 338
+  applyWarTypes(db, megaPops(db)); // decision 322
+  applyWarTypes(db, curveHulls(db)); // decision 366
+  lendVoices(db); // decision 303: music and announcers for the war's Rebels and Underworld
   applyCapturedHulls(db);
   applyWarHyperspace(db);
   warKillers(true); // decision 229: their heroes are lone ships
@@ -62,6 +68,7 @@ export function prepareWarGalaxy(g, { restore = false } = {}) {
   // The Underworld's kill bounty (decision 94); Popular Discontent is paid with income (warai.js).
   applyWarBounty(g);
   g.warObjectScript = warObjectScript;
+  g.warHeroWait = heroWait; // heroes the story brings back (storyplots.js)
   // Our layout changes to the Grand map: planets moved off lanes, lanes added (decision 101).
   const corridors = applyWarCorridors(g);
   return { folded, placeholders, corridors };

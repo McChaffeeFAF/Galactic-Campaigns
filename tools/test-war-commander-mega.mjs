@@ -158,7 +158,7 @@ s.credits = 1e9;
   }
   player.tech = Math.max(1, megaTech - 1);
   s.xp = K.RANKS.at(-1);
-  if (megaTech > 1) assert.equal(row().block, `Needs tech ${megaTech}.`);
+  if (megaTech > 1) assert.equal(row().block, `Needs tech ${megaTech}: era ${megaTech} brings it.`);
   player.tech = Math.max(player.tech, megaTech);
   const o = row();
   console.log(`     ${mega.name}: ${o.block || 'ok'}`);
@@ -166,7 +166,13 @@ s.credits = 1e9;
   // a yard that does not build it says so
   const keep = C.buildsHull;
   C.buildsHull = () => false;
-  assert.equal(row().block, 'This yard does not build it.');
+  assert.match(row().block, /^This yard does not build it\. None of your side's worlds builds it now: it takes a/);
+  // ... and which of the side's worlds do, the nearest first (decision 326)
+  const here = C.fleet().planet,
+    others = g.planets.filter(p => p.owner === C.fleet().owner && p.index !== here).slice(0, 2);
+  C.buildsHull = p => others.includes(p);
+  if (others.length) assert.match(row().block, /^This yard does not build it\. Built at .+\.$/);
+  console.log(`     ${row().block}`);
   C.buildsHull = keep;
   console.log('ok   the mega ship is blocked below the top rank and without the tech, offered at the top rank');
 }
@@ -175,18 +181,34 @@ s.credits = 1e9;
 const oldPop = flagType.num('Population_Value', 0),
   megaPop = mega.num('Population_Value', 0);
 {
+  // decision 323: the cap stays, so the fleet must have room for her
+  const room = COMMANDER_POP - megaPop,
+    size = room + 1 - (C.population() - oldPop),
+    hull = Object.create(T('Victory_Destroyer') || flagType, {
+      num: { value: (k, d) => (k === 'Population_Value' ? size : flagType.num(k, d)) }
+    }),
+    rest = { type: hull, owner: ME },
+    fleet = C.fleet();
+  fleet.units.push(rest);
+  stampIds(g);
+  C.completed(rest);
+  assert(C.owns(rest));
+  assert.match(row().block, /^Your fleet would be \d+ over its population cap: sell that much of it first\.$/);
+  fleet.units.pop();
+  s.nids = s.nids.filter(n => n !== rest.nid);
   const o = row(),
     before = s.credits;
   assert(C.swap(mega), 'the swap goes through');
   assert.equal(s.credits, before - o.cost, 'at the normal swap price');
   assert.equal(C.flagshipRecord().type, mega);
   assert.equal(C.flagshipRecord().unitName, 'Vex', 'the mega ship is the hero');
-  assert.equal(C.popCap(), COMMANDER_POP + megaPop - oldPop, 'the cap grew by the mega ship less the old flagship');
+  assert.equal(C.popCap(), COMMANDER_POP, 'the cap stays');
+  assert(C.population() >= megaPop, 'and she counts in full');
   assert(C.population() <= C.popCap());
   // decision 22: one per player, flagship included: no second mega ship by building, none by swap
   const second = megas.find(t => t !== mega) || mega;
   assert.equal(C.block(yardPlanet, second), 'TEXT_PRODUCTION_UNAVAILABLE', 'no second mega ship by building');
-  console.log(`ok   the swap: price paid, cap ${COMMANDER_POP} -> ${C.popCap()}, no second mega ship`);
+  console.log(`ok   the swap: price paid, cap ${C.popCap()}, ${C.population()} of it taken, no second mega ship`);
 }
 
 // ---- 3. loss: the commander returns in the best non-mega hull ----------------------------------------------------------
@@ -202,14 +224,26 @@ const oldPop = flagType.num('Population_Value', 0),
   C.completed(escort);
   f.units = f.units.filter(u => u !== lost);
   C.update(1);
+  // her room is kept while she is away: what is built meanwhile never takes the fleet over its cap
+  assert.equal(
+    C.population(),
+    escort.type.num('Population_Value', 0) + best.num('Population_Value', 0),
+    'the room of the hull that returns'
+  );
+  const kept = C.population();
   C.update(C.respawnSeconds() + 1);
   const back = C.flagshipRecord();
   assert(back && !isMegaHull(back.type), 'a non-mega hull rejoined');
   assert.equal(back.type, best, 'the best one of the list');
+  assert.equal(C.population(), kept, 'her return changes nothing');
   assert.equal(back.unitName, 'Vex');
   assert.equal(s.flagship, best.name);
   assert.equal(C.popCap(), COMMANDER_POP, 'the cap is back to normal');
   assert.equal(s.modules.length, K.moduleSlots(best));
+  // what was settled for one lost flagship is forgotten when the whole fleet goes and a new one is picked
+  s.back = flagType.name;
+  C.place(best);
+  assert.equal(s.back, undefined, 'an old promise never brings the wrong hull back');
   console.log(`ok   the mega ship lost: ${best.name} takes its place, the cap is ${C.popCap()}`);
 }
 console.log('PASS: commander mega ships' + (MOD ? ' (mod)' : ''));

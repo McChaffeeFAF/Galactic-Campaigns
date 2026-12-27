@@ -93,10 +93,37 @@ export const MODULES = {
   sensors: { kind: 'Command', name: 'Sensor suite', cost: 3000, text: 'Sees 50% further in battle', effect: { sight: 0.5 } }
 };
 
+// ---- fleet refits (decision 331) ----------------------------------------------------------------------------------
+
+/**
+ * PROVISIONAL. What the commander's own credits buy for the whole fleet, at a yard, grade by grade: every ship and squadron
+ * they own, now and later, has it in the battles their flagship is in. `step` is what a grade adds; `costs` the grades' prices.
+ */
+export const REFITS = {
+  armour: { name: 'Reinforced hulls', step: 0.03, text: n => `Your fleet takes ${n}% less damage on its hulls` },
+  shields: { name: 'Layered shields', step: 0.03, text: n => `Your fleet takes ${n}% less damage on its shields` },
+  guns: { name: 'Refitted batteries', step: 0.03, text: n => `Your fleet does ${n}% more damage` }
+};
+export const REFIT_COSTS = [15000, 30000, 60000, 120000, 240000];
+export const refitGrade = (s, id) => Math.max(0, Math.min(REFIT_COSTS.length, s?.refits?.[id] | 0));
+/** Whether a mission's free refit (ai/missions.js) pays for the next grade: one of the first three. */
+export const freeRefit = (s, id) => s?.freeRefits > 0 && refitGrade(s, id) < 3;
+export const refitCost = (s, id) => {
+  const full = REFIT_COSTS[refitGrade(s, id)];
+  if (freeRefit(s, id)) return 0;
+  return full === undefined ? null : Math.round(full * (1 - (skillEffects(s).refitCost || 0)));
+};
+export const refitText = (id, grade) => REFITS[id].text(Math.round(grade * REFITS[id].step * 100));
+/** What the refits do in a battle: { armour, shields, guns } as shares, or null without any. */
+export function refitEffects(s) {
+  const e = Object.fromEntries(Object.entries(REFITS).map(([id, r]) => [id, refitGrade(s, id) * r.step]));
+  return Object.values(e).some(v => v > 0) ? e : null;
+}
+
 // ---- ranks and perks (decision 147) -------------------------------------------------------------------------------
 
 /** Decision 212: experience for a battle won, and for one lost in which the commander's ships did damage. */
-export const XP = { won: 100, lost: 33 };
+export const XP = { won: 100, lost: 33, settled: 50 }; // (settled: a win of theirs that nobody commanded, decision 334)
 /**
  * Decision 212: the experience each rank needs, for about 2, 5, 9, 14, 20, 28 and 40 battles with three won in four (85
  * experience a battle on average). Rank 0 is where a commander starts, the last is the top.
@@ -117,7 +144,7 @@ const XP_RULE = 2;
 
 /** Provisional. Each rank gained lets the player pick one perk they don't have. */
 export const PERKS = {
-  allowance: { name: 'Fleet budget', text: '20% more allowance', effect: { allowance: 1.2 } },
+  allowance: { name: 'Fleet budget', text: '20% more credits every payday', effect: { allowance: 1.2 } },
   respawn: { name: 'Fast recovery', text: 'Respawn after the fleet is lost in half the time', effect: { respawn: 0.5 } },
   modules: { name: 'Yard contacts', text: 'Modules cost 25% less', effect: { moduleCost: 0.75 } },
   swap: { name: 'Trade-in broker', text: 'Flagship swaps cost 20% less', effect: { swapCost: 0.8 } },
@@ -151,8 +178,9 @@ export function upgradeState(s) {
   s.xp ||= 0;
   s.skills ||= {}; // the skill trees (skills.js)
   s.perks ||= [];
+  s.refits ||= {};
+  delete s.megaGrow; // (the cap that grew with a mega flagship is gone, decision 323)
   s.stats ||= { battles: 0, won: 0, damage: 0 };
-  s.megaGrow ||= 0; // decision 172: population the cap has grown by while the flagship is a mega ship
   return s;
 }
 export const rankOf = s => rankFor(s?.xp);
@@ -163,11 +191,6 @@ export const TOP_RANK = RANKS.length - 1;
 export const atTopRank = s => rankOf(s) >= TOP_RANK;
 /** Decision 173: whether a mega ship needs the top rank (decision 172); off for now, so the faction's tech and a yard are enough. */
 export const MEGA_NEEDS_TOP_RANK = false;
-/**
- * Decision 21, the one place the rule lives (provisional): while the flagship is a mega ship, the commander's population cap
- * grows by the mega ship's population less that of the hull it replaced, so the rest of the fleet stays.
- */
-export const megaCapGrowth = (megaPop, replacedPop) => Math.max(0, megaPop - replacedPop);
 /** Perk picks owed: one per rank gained, less those taken, while there are perks left. (One for the aura needs its tree.) */
 export const perksOwed = s => {
   const taken = s?.perks || [],
@@ -232,6 +255,13 @@ export function takeBattleXP(s, r, time = null) {
   s.credits += wc.prize || 0; // Prize money (Raider)
   s.stats.damage += Math.round(wc.damage || 0);
   return gained;
+}
+
+/** Decision 429: the side of a commander whose fleet was lost in a battle has won it after all: they have a winner's experience, less what they got (`had`). */
+export function wonAfterAll(s, had = 0) {
+  if (!s) return;
+  s.xp += Math.max(0, XP.won - had);
+  s.stats.won++;
 }
 
 /** The faction's fighter for the hangar expansion: its cheapest space squadron at its tech, or null. */

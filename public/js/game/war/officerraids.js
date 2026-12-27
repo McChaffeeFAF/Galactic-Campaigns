@@ -3,6 +3,7 @@
 // Galaxy map: Raid (past one enemy world to the one behind it), Bounty Hunters and Saboteurs; officergalaxy.js lists the first two
 // with the officer's other abilities. Battle: Raider King's reinforcements, and how big each side is (Slippery, Underdog, Hard
 // target), which officertactics.js reads on every hit. The battle side draws from the sim's own random numbers.
+import { commanderStates, controlsOf } from './commanders.js';
 import { db } from '../../gamedata.js';
 import { orderMove } from '../fleets.js';
 import { enemy } from '../galacticrelation.js';
@@ -142,9 +143,12 @@ export function sabotage(g, s, planet, share) {
 }
 /** How fast an owner's orders at a planet go on (galacticproduction.js). */
 export function sabotagePace(g, p, owner) {
-  const s = g.warSandbox?.commander,
-    b = s?.sabotage;
-  return b && g.time < b.until && b.planets.includes(p.index) && enemy(s.faction, owner) ? 1 - b.share : 1;
+  let pace = 1;
+  for (const s of commanderStates(g)) {
+    const b = s.sabotage;
+    if (b && g.time < b.until && b.planets.includes(p.index) && enemy(s.faction, owner)) pace = Math.min(pace, 1 - b.share);
+  }
+  return pace;
 }
 
 // ---- the battle --------------------------------------------------------------------------------------------------------
@@ -186,7 +190,7 @@ export function kingTick(w, wc, place) {
   if (!wc.skills?.king || !king?.types?.length || !s || s.hyper || w.retreatState?.player?.id === wc.pid) return;
   if (w.time - (wc.startAt ?? w.time) < KING.every * ((wc.kingCalls || 0) + 1)) return;
   wc.kingCalls = (wc.kingCalls || 0) + 1;
-  const p = w.players.find(q => q.id === w.warControl?.ai) || s.player,
+  const p = w.players.find(q => q.id === controlsOf(w).find(c => Object.values(c.seats).includes(wc.pid))?.ai) || s.player,
     types = king.types.map(n => db.type(n)).filter(Boolean);
   let room = king.pop,
     n = 0;

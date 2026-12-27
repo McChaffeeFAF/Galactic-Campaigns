@@ -138,7 +138,7 @@ void main() {
 // The lens (SHADOW_LENS): drawn into post.js's distortion map, where red and green say which way the picture is pushed. Round the
 // hole what lies behind it is drawn round and in; the flash sends one wave out. strength: how far, to the screen's height; along:
 // the hole's size in the square, 0 for the wave; the last number is the screen's shape.
-const lensShader = `
+export const lensShader = `
 varying vec2 vUv; varying vec4 vLook;
 void main() {
   float r = length(vUv), power = vLook.y, hole = vLook.z;
@@ -153,7 +153,7 @@ void main() {
   float w = min(1.0, length(push) * 14.0);
   gl_FragColor = vec4((push + 0.5) * w, 0.0, w);
 }`;
-const lensVertex = vertexShader.replace('war mass shadow', 'war lens');
+export const lensVertex = vertexShader.replace('war mass shadow', 'war lens');
 
 const [_p, _q, _n, _m, _v, _core, _far, _x, _y] = Array.from({ length: 9 }, () => new THREE.Vector3());
 const FLAT_X = new THREE.Vector3(1, 0, 0),

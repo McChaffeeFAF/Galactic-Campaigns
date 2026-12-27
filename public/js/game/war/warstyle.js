@@ -16,6 +16,11 @@ const CSS = `
 .gw-veil { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; background: rgba(0,3,10,.66); }
 .gw-frame { box-sizing: border-box; border: 1px solid var(--gw-edge); background: #0b1120; padding: 14px 16px; }
 .gw-skin .gw-frame { --gw-f: calc(.8 * var(--eaw-k, 1)); border-style: solid; border-width: calc(var(--eaw-ft) * var(--gw-f)) calc(var(--eaw-fr) * var(--gw-f)) calc(var(--eaw-fb) * var(--gw-f)) calc(var(--eaw-fl) * var(--gw-f)); border-image: var(--eaw-frame) var(--eaw-ft-n) var(--eaw-fr-n) var(--eaw-fb-n) var(--eaw-fl-n) fill stretch; background: none; padding: 4px 8px; }
+.gw-veil { animation: gw-veil .2s ease-out; }
+.gw-veil > .gw-frame, .gw-hang > .gw-frame { animation: gw-open .34s cubic-bezier(.2,.75,.25,1); }
+@keyframes gw-veil { from { opacity: 0; } }
+@keyframes gw-open { 0% { clip-path: inset(49.5% 50% 49.5% 50%); filter: brightness(2.2) saturate(.5); } 40% { clip-path: inset(49% 0 49% 0); filter: brightness(2) saturate(.6); } 100% { clip-path: inset(0); filter: none; } }
+@media (prefers-reduced-motion: reduce) { .gw-veil, .gw-veil > .gw-frame, .gw-hang > .gw-frame { animation: none; } }
 .gw-box { box-sizing: border-box; border: 1px solid var(--gw-edge); background: #03060d; }
 .gw-skin .gw-box { border-style: solid; border-width: var(--eaw-st) var(--eaw-sr) var(--eaw-sb) var(--eaw-sl); border-image: var(--eaw-frame-s) var(--eaw-st-n) var(--eaw-sr-n) var(--eaw-sb-n) var(--eaw-sl-n) fill stretch; }
 .gw-h { margin: 0; font: 400 calc(20px * var(--eaw-k, 1))/1.25 var(--eaw-bold, Arial); letter-spacing: .02em; color: var(--eaw-gold, #c3ab02); text-shadow: 1px 1px 0 rgba(0,0,0,.6); }

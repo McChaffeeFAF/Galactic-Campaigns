@@ -16,6 +16,7 @@
 
 import { simRandom } from '../simrandom.js';
 import { reserveSpot } from './officertactics.js';
+import { warOtherEntry } from './arrivals.js';
 
 /** The scale a battle's map was spread by: WAR_MAP_SCALE for a war battle (war/battlemap.js), else 1. */
 export const warScaleOf = map => (map && map.warScale > 0 ? map.warScale : 1);
@@ -24,6 +25,8 @@ export const isWarMap = map => warScaleOf(map) !== 1;
 
 // Tuning, as fractions of the playable bounds' diagonal unless named otherwise.
 export const AREA = {
+  close: 15000, // decision 325: enemies' areas are drawn in to about this far from the defender's, whatever the map's size
+  enemies: 0.8, // ... and never nearer each other than this share of it
   inset: 0.08, // the ring's spots stay this far (of the shorter side) inside the playable bounds
   cluster: 0.08, // entry markers this close together are one spot
   apart: 0.2, // a marker spot must be this far from every area already placed
@@ -208,6 +211,8 @@ export function warEntryAreas({ map, bounds, teams, defenderTeam, defend = null,
     areas.set(f, { x: p.x, y: p.y, from: 'ring' });
   }
 
+  drawIn(areas, defender, inside, r);
+
   // each faces the nearest enemy area, else the centre
   return seq.map(f => {
     const a = areas.get(f);
@@ -236,6 +241,43 @@ export function warEntryAreas({ map, bounds, teams, defenderTeam, defend = null,
   });
 }
 
+/**
+ * Decision 325: draws the areas in toward the defender's, which stays where it is: each enemy team until its nearest area is
+ * AREA.close from it, the defender's allies by as much. Then they keep clear of each other. With no defender nothing moves.
+ */
+function drawIn(areas, defender, inside, r) {
+  const home = defender && areas.get(defender);
+  if (!home) return;
+  const from = a => Math.hypot(a.x - home.x, a.y - home.y),
+    pull = (a, k) => Object.assign(a, { x: home.x + (a.x - home.x) * k, y: home.y + (a.y - home.y) * k }),
+    list = [...areas].filter(([, a]) => a !== home),
+    teams = new Set(list.map(([f]) => f.team).filter(t => t !== defender.team));
+  const all = [...areas],
+    apart = all.map(([, a]) => all.map(([, b]) => Math.hypot(b.x - a.x, b.y - a.y))); // as the map had them
+  let least = 1;
+  for (const t of teams) {
+    const own = list.filter(([f]) => f.team === t).map(([, a]) => a),
+      k = Math.min(1, AREA.close / Math.max(1, Math.min(...own.map(from))));
+    least = Math.min(least, k);
+    for (const a of own) pull(a, k);
+  }
+  for (const [f, a] of list) if (f.team === defender.team) pull(a, least);
+  for (let pass = 0; pass < 40; pass++)
+    for (let i = 0; i < all.length; i++)
+      for (let j = i + 1; j < all.length; j++) {
+        const [f, a] = all[i],
+          [g, b] = all[j],
+          want = Math.min(apart[i][j], f.team === g.team ? 2.5 * r : AREA.close * AREA.enemies),
+          d = Math.hypot(b.x - a.x, b.y - a.y);
+        if (d >= want - 1) continue;
+        const ux = d > 1 ? (b.x - a.x) / d : 1,
+          uy = d > 1 ? (b.y - a.y) / d : 0,
+          half = a === home || b === home ? want - d : (want - d) / 2;
+        if (a !== home) Object.assign(a, inside({ x: a.x - ux * half, y: a.y - uy * half }));
+        if (b !== home) Object.assign(b, inside({ x: b.x + ux * half, y: b.y + uy * half }));
+      }
+}
+
 /** The area of a player's faction, or null. */
 export const areaOf = (areas, p) =>
   areas.find(a => a.team === p.team?.id && a.faction === up(p.factionName)) || areas.find(a => a.faction === up(p.factionName)) || null;
@@ -260,6 +302,38 @@ export function applyWarEntryAreas(teams, areas) {
   return areas;
 }
 
+/**
+ * Decision 359: the entry area of a faction that comes to a battle already being fought. A new team's lies about AREA.close from the
+ * defender's, on the bearing furthest from every area there is and from the ships where they
+ * are by then; one that joins a team there comes in where that team does.
+ */
+export function lateEntryArea(w, team, faction) {
+  const areas = (w.warEntryAreas ||= []),
+    index = w.teams.indexOf(team),
+    mate = areas.find(a => a.team === index),
+    home = areas.find(a => a.defender) || areas[0];
+  if (!home) return null;
+  let at = mate;
+  if (!at) {
+    const m = AREA.inset * Math.min(w.max.x - w.min.x, w.max.y - w.min.y),
+      taken = [...areas, ...w.units.filter(u => !u.dead && !u.isFighter && u.player?.id >= 0 && !u.player.team.mapSide)],
+      clear = p => Math.min(...taken.map(a => Math.hypot(a.x - p.x, a.y - p.y)));
+    for (let i = 0; i < 36; i++) {
+      const th = (i * Math.PI) / 18,
+        p = {
+          x: Math.min(w.max.x - m, Math.max(w.min.x + m, home.x + Math.cos(th) * AREA.close)),
+          y: Math.min(w.max.y - m, Math.max(w.min.y + m, home.y + Math.sin(th) * AREA.close))
+        };
+      if (!at || clear(p) > clear(at) + 1) at = p;
+    }
+    const foe = [...areas].sort((a, b) => Math.hypot(a.x - at.x, a.y - at.y) - Math.hypot(b.x - at.x, b.y - at.y))[0];
+    at.heading = Math.atan2(foe.y - at.y, foe.x - at.x);
+  }
+  const area = { faction: up(faction), team: index, defender: false, x: at.x, y: at.y, heading: at.heading, r: home.r, from: 'late' };
+  areas.push(area);
+  return area;
+}
+
 const spread = (sp, j) => ({ x: sp.x - Math.sin(sp.heading) * j, y: sp.y + Math.cos(sp.heading) * j });
 
 /**
@@ -272,6 +346,8 @@ export function warArrivalAt(w, p, at, st) {
   if (!isWarMap(w.map) || !sp) return at;
   const by = reserveSpot(w, p, st); // by the officer's flagship (officertactics.js)
   if (by) return by;
+  const other = warOtherEntry(w, sp, st);
+  if (other) return other;
   if (st.warJitter === undefined) st.warJitter = (simRandom() - 0.5) * 2 * AREA.jitter * warScaleOf(w.map);
   return spread(sp, st.warJitter);
 }

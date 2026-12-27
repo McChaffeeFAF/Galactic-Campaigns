@@ -1,7 +1,10 @@
 // Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
+import { joinNearby } from './latefleets.js';
+import { resolvedBattle } from './battlereport.js';
 import { retreatOrbit } from './fleetretreat.js';
 import { db } from '../gamedata.js';
 import { killerHits } from './war/killerchance.js'; // Galactic War fork
+import { keepAfterAutoBattle, usesRecords } from './shiprecords.js';
 import { GalacticRandom } from './galacticrandom.js';
 import { autoCombatant, resolveAutoBattle, overrunSide, landBomber } from './galacticautoresolve.js';
 import { isWarGalaxy } from './war/wargalaxy.js'; // Galactic War fork
@@ -14,6 +17,7 @@ import { shipOwner } from './galacticowner.js';
 import { warMultiSpace } from './war/multiside.js'; // Galactic War fork
 import { centerpointBattle } from './war/centerpoint.js'; // Galactic War fork
 import { reapRosters } from './war/reaper.js'; // Galactic War fork
+import { noteCall } from './war/ai/missions.js'; // Galactic War fork
 
 // Galactic War fork: in the sandbox a battle is the player's only where their commander's fleet is (war/commander.js)
 const humanAt = (game, p, faction) => (game.commander ? game.commander.fightsAt(p, faction) : game.isHuman(faction));
@@ -23,18 +27,28 @@ export const battleHostile = (owner, other) => enemy(owner, other);
 const raiding = f => f.units.length > 0 && f.units.every(u => u.raiding);
 const defenderOf = (g, planet, attacker, skip = () => false) => {
   const other = g.fleets.find(
-    b => b.planet === planet.index && !b.leg && b.units.some(u => !u.dead) && !hidden(b) && !skip(b) && key(b.owner) !== key(attacker) && enemy(attacker, b.owner)
+    b =>
+      b.planet === planet.index &&
+      !b.leg &&
+      b.units.some(u => !u.dead) &&
+      !hidden(b) &&
+      !skip(b) &&
+      key(b.owner) !== key(attacker) &&
+      enemy(attacker, b.owner)
   );
   if (other) return other.owner;
   // with three or more factions in orbit, an ally of the attacker is never its opponent
   const owner = planet.station && (planet.spaceLevel || 0) > 0 ? planet.stationOwner || planet.owner : null;
   return owner && key(owner) !== key(attacker) && enemy(owner, attacker) ? owner : null;
 };
+const pairKey = (attacker, defender) => [key(attacker), key(defender)].sort().join('|');
 export class GalacticBattles {
   constructor(game) {
     this.game = game;
     this.dirty = new Set(game.galaxy.planets.map(p => p.index));
     this.attackers = new Map();
+    // the pairs that already fought at a planet where others still have to, by planet index
+    this.settledPairs = new Map();
     this.history = [];
     this.galacticRandom = game.story?.galacticRandom ?? new GalacticRandom(game.setup?.seed);
   }
@@ -76,10 +90,13 @@ export class GalacticBattles {
   }
   arrive(fleet, p) {
     if (fleet.units.length) {
+      noteCall(this.game.galaxy, fleet, p); // Galactic War fork: courier missions
       this.dirty.add(p);
       const owners = this.attackers.get(p) || [];
       owners.push(fleet.owner);
       this.attackers.set(p, owners);
+      const settled = this.settledPairs.get(p);
+      if (settled) for (const pair of settled) if (pair.split('|').includes(key(fleet.owner))) settled.delete(pair);
     }
   }
   roster(p, owner, space, records = null) {
@@ -126,6 +143,7 @@ export class GalacticBattles {
         killerHits: space ? killerHits(this.game, p, this.galacticRandom) : null, // Galactic War fork: decision 236
         bombardment: space ? null : landBomber(this.game.galaxy, p, attacker)
       });
+    if (space && usesRecords(this.game.shipRules)) this.game.shipsPromoted(keepAfterAutoBattle(result, this.game.shipRules));
     planet[space ? 'lastSpaceConflict' : 'lastGroundConflict'] = this.game.galaxy.time;
     const player = this.game.galaxy.players.find(p => key(p.faction) === key(defender));
     if (player) player[space ? 'lastSpaceDefense' : 'lastGroundDefense'] = this.game.galaxy.time;
@@ -147,7 +165,9 @@ export class GalacticBattles {
     return { sides, result, row, context };
   }
   finish(planet, sides, result, row, context) {
-    this.game.story?.battleFinished(planet, [row.attacker, row.defender], sides, result.winner, row.mode === 'space', context);
+    const space = row.mode === 'space',
+      ships = space && this.game.story?.mods ? resolvedBattle(sides, result) : undefined;
+    this.game.story?.battleFinished(planet, [row.attacker, row.defender], sides, result.winner, space, context, ships);
     this.game.ai.plans.conflict?.(planet, [row.attacker, row.defender], row.mode === 'space', false);
     if (result.superweaponDestroyed) this.game.victory?.declareCondition?.(3, [row.attacker, row.defender][result.winner], 5);
   }
@@ -155,6 +175,7 @@ export class GalacticBattles {
     retreatOrbit(this.game.galaxy, planetIndex, owner);
   }
   space(p, attacker, defender) {
+    joinNearby(this.game, p, [attacker, defender]);
     // Galactic War fork: a war battle is fought by every faction at the planet (war/multiside.js, decision 128)
     const multi = warMultiSpace(this, p, attacker, defender);
     if (multi !== undefined) return multi;
@@ -333,6 +354,15 @@ export class GalacticBattles {
     this.space(p, owner, enemyOwner);
     return this.game.ai.plans.block({ k: 'true' });
   }
+  // As in the original game, each pair of enemies in orbit has its own battle: the others at the planet, such as an
+  // ally that came to help, fight once the one that just started is over.
+  awaitOthers(p, fought, owners) {
+    if (isWarGalaxy(this.game.galaxy)) return void this.attackers.delete(p); // Galactic War fork: everyone there is in it (war/multiside.js)
+    this.settledPairs.set(p, fought);
+    this.dirty.add(p);
+    if (owners.length) this.attackers.set(p, owners);
+    else this.attackers.delete(p);
+  }
   update() {
     const game = this.game,
       g = game.galaxy;
@@ -344,7 +374,9 @@ export class GalacticBattles {
       if (r.mode === 'space' || options.invasionIds) {
         this.dirty.delete(r.p);
         if (this.engage(r.p, r.attacker, r.defender, r.mode, options)) {
-          this.attackers.delete(r.p);
+          if (r.mode === 'space')
+            this.awaitOthers(r.p, new Set([pairKey(r.attacker, r.defender)]), (this.attackers.get(r.p) || []).slice(1));
+          else this.attackers.delete(r.p);
           return;
         }
         this.dirty.add(r.p);
@@ -352,12 +384,14 @@ export class GalacticBattles {
     }
     if (!game.busy) for (const f of g.fleets) for (const u of f.units) if (u.raiding) delete u.raiding;
     for (const p of [...this.dirty]) {
+      if (game.busy && this.settledPairs.has(p)) continue;
       this.dirty.delete(p);
       const planet = g.planets[p];
       if (!planet) continue;
       const owners = this.attackers.get(p) || [],
-        fought = new Set();
+        fought = this.settledPairs.get(p) || new Set();
       this.attackers.delete(p);
+      this.settledPairs.delete(p);
       for (;;) {
         let pair = null;
         const preferred = owners.shift(),
@@ -365,18 +399,18 @@ export class GalacticBattles {
           fleets = preferred ? [...orbit.filter(f => f.owner === preferred), ...orbit.filter(f => f.owner !== preferred)] : orbit;
         for (const a of fleets) {
           if (raiding(a) || hidden(a)) continue;
-          const paired = other => [key(a.owner), key(other)].sort().join('|');
           if (!conflictAt(g, p, a.owner, a)) continue;
           const defender = defenderOf(g, planet, a.owner, b => raiding(b));
-          if (defender && !fought.has(paired(defender))) {
+          if (defender && !fought.has(pairKey(a.owner, defender))) {
             pair = [a.owner, defender];
-            fought.add(paired(defender));
+            fought.add(pairKey(a.owner, defender));
             break;
           }
         }
         if (!pair) break;
         if (pair.some(f => humanAt(game, p, f))) { // Galactic War fork
-          if (!this.engage(p, ...pair)) {
+          if (this.engage(p, ...pair)) this.awaitOthers(p, fought, owners);
+          else {
             this.dirty.add(p);
             if (preferred) this.attackers.set(p, [preferred, ...owners]);
           }

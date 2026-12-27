@@ -4,7 +4,7 @@
 //   - it seizes a fleet: after a warning, one enemy fleet still at the world aimed at is at Corellia, facing what is there;
 //   - it seals a world: every lane to and from one planet is closed for a few minutes. A fleet already on its last lane arrives,
 //     one further off stops a world short, and nobody leaves, except the beaten side of a battle.
-// Every battle over Corellia from then on may damage it: 5% in the first, 5 points more in each after. That ends its powers
+// Every battle over Corellia from then on may damage it: 5% in the first, 10 points more in each after (decision 382). That ends its powers
 // (`dark`) until it is repaired (decision 267): the side that holds Corellia pays, a part at a time, and starts again if the world
 // changes hands. Repaired, it is as new, and the chance starts from 5%. `free` is when it was first damaged, and stays.
 //
@@ -22,7 +22,7 @@ export const CENTERPOINT = {
   site: 'Corellia_GC',
   era: 3,
   first: 0.05,
-  step: 0.05,
+  step: 0.1,
   every: 600,
   warning: 60,
   sealed: 180,

@@ -1,4 +1,5 @@
 // Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
+import { calmEngines } from './game/war/engineglow.js'; // Galactic War fork
 import { diag } from './diag.js';
 import * as THREE from 'three';
 import { ChunkReader, fetchBinary } from './vfs.js';
@@ -359,7 +360,7 @@ export function loadParticles(name) {
       buf => {
         let def = null;
         try {
-          def = buf ? diag.task('effect ' + key, () => parseParticles(buf)) : null;
+          def = buf ? calmEngines(key, diag.task('effect ' + key, () => parseParticles(buf))) : null; // Galactic War fork: war/engineglow.js
         } catch (e) {
           console.warn('particles', key, e.message);
         }
@@ -789,12 +790,15 @@ class Handle {
   }
 }
 
+const BRIEF_KEPT = 240; // Galactic War fork
+
 export class ParticleManager {
   // (`camera`: the one the scene is seen with, which particles drawn with a mod's own effect are turned to face)
   constructor(scene, camera = null) {
     this.scene = scene;
     this.camera = camera;
     this.systems = [];
+    this.brief = 0; // Galactic War fork: how many of them are hits, blasts and the like (roomFor)
     this.batches = new Map();
     this.total = 0;
     this.heatScene = null;
@@ -830,6 +834,7 @@ export class ParticleManager {
     this.batches.clear();
     this.kept = null;
     this.systems.length = 0;
+    this.brief = 0;
     this.byId.clear();
     this.sent.clear();
     this.frameTex.dispose();
@@ -945,6 +950,10 @@ export class ParticleManager {
     });
     this.byId.set(h.id, h);
     this.systems.push(h);
+    if (opts.brief) {
+      h.brief = true; // Galactic War fork
+      this.brief++;
+    }
     // a new effect is drawn on the next update even with no time passing, so one that starts pre-run (an emitter's
     // skip time) shows at once in a paused game, frozen, as the engine shows it
     this.fresh = true;
@@ -975,8 +984,14 @@ export class ParticleManager {
         f.scale = 1;
         f.vx = f.vy = 0;
       },
-      { scale, maxEmit }
+      { scale, maxEmit, brief: true }
     );
+  }
+
+  // Galactic War fork: whether one more effect of the battle may be drawn. Engines and the trails of shots are systems too, and in a
+  // large fleet battle they alone are past any limit on all of them: a share is kept for what is hit, burns and blows up.
+  roomFor(most, kept = BRIEF_KEPT) {
+    return this.systems.length < most || this.brief < kept;
   }
 
   update(dt, camera = null) {
@@ -996,11 +1011,13 @@ export class ParticleManager {
     }
     let n = 0,
       k = 0;
+    this.brief = 0;
     for (const h of list) {
       if (h.gone) continue;
       if (!h.dead && !h.released) h.visible = h.frame(h.f) !== false;
       if (h.dead && !h.killed) {
         if (!send) {
+          if (h.brief) this.brief++;
           list[n++] = h;
           continue;
         }
@@ -1035,6 +1052,7 @@ export class ParticleManager {
         frames[k + 23] = f.pitch || 0;
         k += FRAME;
       }
+      if (h.brief) this.brief++;
       list[n++] = h;
     }
     list.length = n;
