@@ -733,7 +733,7 @@ enemyInOrbit(g, p, q.owner)
     if (halted) continue;
     // Galactic War fork: every lane's head progresses at once (war/lanes.js)
     for (const list of Object.values(p.production)) for (const q of laneHeads(list)) {
-      const next = g.cheatFlags && g.cheatFlags.instantBuild.has(q.owner) ? 0 : Math.max(0, q.left - seconds * sabotagePace(g, p, q.owner) * yardPace(g, q)); // Galactic War fork: Saboteurs (war/officerraids.js), war/coop.js
+      const next = g.cheatFlags && g.cheatFlags.instantBuild.has(q.owner) ? 0 : Math.max(0, q.left - seconds * sabotagePace(g, p, q.owner) * yardPace(g, q, p)); // Galactic War fork: Saboteurs (war/officerraids.js), war/coop.js
       if (q.payg) {
         const amount = q.total > 0 ? ((q.left - next) / q.total) * q.cost : q.cost - (q.paid || 0);
         if (amount > (playerOf(g, q.owner)?.credits ?? 0)) continue;

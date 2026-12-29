@@ -7,7 +7,7 @@
 // ids they keep for life, as their places in the fleet lists move while the galaxy runs.
 //
 // A ship that arrives later is not in the battle (a slot of its own comes with slice 3). It waits in orbit, neither lost
-// nor sent away by the result, and faces whoever holds the orbit then.
+// nor sent away by the result, and faces whoever holds the orbit then. Those of a computer's side that was beaten leave (decision 437).
 //
 // Nothing here runs a battle: war/battlepool.mjs does, in a process of its own. The browser's war doesn't use this yet.
 import { commandersOf } from './commanders.js';
@@ -70,6 +70,7 @@ export class RunningBattles {
     } finally {
       putBack(g, p, late);
     }
+    sendBeatenAway(this.game, p, result, new Set(late.flatMap(l => l.units)));
     this.finished++;
     const battles = this.game.battles;
     battles.changed?.();
@@ -165,6 +166,57 @@ function putBack(g, p, late) {
     if (g.fleets.includes(fleet) && fleet.planet === p && !fleet.leg) fleet.units.push(...units);
     else g.fleets.push({ owner: fleet.owner, units, planet: p, pos: null, path: [], dest: -1, leg: null, slot: 0 });
   }
+}
+
+/** Sides that never withdraw. */
+const STAND = new Set(['VONG', 'INDEPENDENTS', 'PIRATES', 'HOSTILE', 'NEUTRAL']);
+const up = x => String(x || '').toUpperCase();
+
+/**
+ * Decision 437: what a beaten computer side still had waiting in orbit goes to its nearest world, and its fleets based here with
+ * it. It stayed for the next battle (decision 426), and the next: over Coruscant the winners were held by one after another. A
+ * player's ships stay, as do those with no world to go to and a force as strong as the winner's.
+ */
+function sendBeatenAway(game, p, result, late) {
+  const g = game.galaxy,
+    planet = g.planets[p],
+    won = up(result.warWinner),
+    teams = (result.warTeams || []).map(t => t.factions.map(up)),
+    mates = teams.find(t => t.includes(won));
+  if (!late.size || !mates) return;
+  const power = (u, f) => game.ai?.fightTools?.recordPower(u, f.owner) || 0,
+    here = () => g.fleets.filter(f => f.planet === p && !f.leg),
+    winners = here().reduce((n, f) => n + (mates.includes(up(f.owner)) ? f.units.reduce((m, u) => m + power(u, f), 0) : 0), 0);
+  for (const faction of new Set(teams.filter(t => t !== mates).flat())) {
+    if (STAND.has(faction)) continue;
+    const own = commandersOf(game).filter(c => up(c.faction) === faction),
+      parts = here()
+        .filter(f => up(f.owner) === faction)
+        .map(f => ({ f, away: f.units.filter(u => late.has(u) && !own.some(c => c.owns(u))) }))
+        .filter(x => x.away.length);
+    if (!parts.length) continue;
+    const strength = parts.reduce((n, { f, away }) => n + away.reduce((m, u) => m + power(u, f), 0), 0);
+    if (strength > 0 && strength >= winners) continue; // these can still turn it
+    const to = retreatDestination(g, planet, parts[0].f.owner);
+    if (!to || to === planet || up(to.owner) !== faction) continue;
+    for (const { f, away } of parts) {
+      let mover = f;
+      if (away.length < f.units.length) {
+        f.units = f.units.filter(u => !away.includes(u));
+        g.fleets.push((mover = { owner: f.owner, units: away, planet: p, pos: null, path: [], dest: -1, leg: null, slot: 0 }));
+      }
+      retreatFleet(g, mover, to.index);
+    }
+    for (const side of game.ai?.sides?.values?.() || [])
+      if (up(side.faction) === faction)
+        for (const fleet of side.fleets.values())
+          if (['main', 'sector'].includes(fleet.kind) && (fleet.home === p || (fleet.task?.target === p && fleet.task.kind !== 'escort'))) {
+            fleet.home = to.index;
+            fleet.task = { kind: 'refit', target: to.index, since: game.ai.time };
+          }
+  }
+  stampIds(g);
+  game.syncFleetViews?.();
 }
 
 /**

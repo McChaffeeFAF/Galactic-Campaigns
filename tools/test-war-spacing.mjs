@@ -5,7 +5,7 @@
 // --mod <path> or SWR_TEST_MOD, else vanilla. Runs headless.
 import assert from 'node:assert/strict';
 import { T, TICK, arrive, battle, run, stateHash, mapNames } from './war-spacing-scene.mjs';
-import { boxInside, boxesMeet, takesRoom, unitBox } from '../public/js/game/war/hulls.js';
+import { boxAt, boxInside, boxesMeet, slicesOf, takesRoom, unitBox } from '../public/js/game/war/hulls.js';
 import { PUSH, separateShips } from '../public/js/game/war/separation.js';
 import { arrange } from '../public/js/game/campaignbattle.js';
 
@@ -75,6 +75,9 @@ console.log(
   `ok   no overlap at the start (${checked} battles; hull centres at most ${farthest.toFixed(2)} of the area's radius from its middle)`
 );
 
+// a ship's hull: a mega ship's slice by slice (decision 453)
+const hullsOf = u => (u.layer & 8 ? slicesOf(u.type).map(h => boxAt(h, u.x, u.y, u.heading || 0)) : [unitBox(u)]);
+
 // ---- the push -----------------------------------------------------------------------------------------------------
 async function pair(a, b, { dx, dy, heading = 0, moving = true, seconds = 12, pilot = false, war = true }) {
   const g = await battle({ sides: [[a, b], [VD]], war });
@@ -105,7 +108,7 @@ async function pair(a, b, { dx, dy, heading = 0, moving = true, seconds = 12, pi
     const before = { x: x.x, y: x.y, yx: y.x, yy: y.y };
     w.update(TICK);
     if (y.route !== route) (route = y.route), r.plans++;
-    if (r.apart === null && !boxesMeet(unitBox(x), unitBox(y))) r.apart = w.time;
+    if (r.apart === null && !hullsOf(x).some(a => hullsOf(y).some(b => boxesMeet(a, b)))) r.apart = w.time;
     r.slow = Math.min(r.slow, (x.x - before.x) / TICK);
     const side = Math.cos(y.heading) * (y.y - before.yy) - Math.sin(y.heading) * (y.x - before.yx);
     if (Math.abs(side) > 0.1 && Math.sign(side) !== way) (way = Math.sign(side)), r.turns++;

@@ -3891,7 +3891,7 @@ export class SpaceShooter extends CraftCommander {
       const t = this.target && !this.target.dead ? this.target : null,
         me = this.me;
       _f.copy(X).applyQuaternion(this.q);
-      const far = def.kind === 'MASS_SHADOW' || def.kind === 'SIEGE_SALVO' ? def.range * 0.6 : 600; // Galactic War fork: past where it would catch the ship itself
+      const far = def.kind === 'MASS_SHADOW' || def.kind === 'SIEGE_SALVO' || def.kind === 'SPELL_OF_STORM' ? def.range * 0.6 : 600; // Galactic War fork: past where it would catch the ship itself
       r = w.useAbility(e, def.kind, true, t ? { x: t.x, y: t.y } : { x: me.x + _f.x * far, y: me.y + _f.y * far });
     } else r = w.useAbility(e, def.kind, true);
     if (r) {

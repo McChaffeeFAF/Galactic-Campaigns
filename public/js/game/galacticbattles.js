@@ -17,6 +17,8 @@ import { shipOwner } from './galacticowner.js';
 import { warMultiSpace } from './war/multiside.js'; // Galactic War fork
 import { centerpointBattle } from './war/centerpoint.js'; // Galactic War fork
 import { reapRosters } from './war/reaper.js'; // Galactic War fork
+import { heroRosters } from './war/autoheroes.js'; // Galactic War fork
+import { studyShares } from './war/study.js'; // Galactic War fork
 import { noteCall } from './war/ai/missions.js'; // Galactic War fork
 
 // Galactic War fork: in the sandbox a battle is the player's only where their commander's fleet is (war/commander.js)
@@ -134,6 +136,7 @@ export class GalacticBattles {
     const context = space ? this.game.story?.battleContext(planet, [attacker, defender]) : null,
       sides = [this.roster(p, attacker, space, records), this.roster(p, defender, space)];
     if (space && this.game.ai?.reap) reapRosters(this.game.ai, sides); // Galactic War fork: the Dark Reaper's drain
+    if (space) heroRosters(sides, this.game.galaxy.warRaider, studyShares(this.game.ai?.study)); // Galactic War fork: our heroes' bonuses (war/autoheroes.js)
     const result = resolveAutoBattle(...sides, this.game.ai.plans.autoContrast, {
         space,
         humanBattle: this.game.isHuman(attacker) || this.game.isHuman(defender),

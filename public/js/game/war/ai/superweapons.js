@@ -93,7 +93,7 @@ export const GUN_SHOT = 'GG_Bullet_E';
 /** Who builds them: the Empire only. */
 export const SUPERWEAPON_SIDE = 'EMPIRE';
 /** Whose planets a superweapon fires on, first to last (§4.2.1 steps 3 and 4). PROVISIONAL: no others. */
-export const TARGET_ORDER = ['REBELALLIANCE', 'CRIMINALUNDERWORLD'];
+export const TARGET_ORDER = ['REBELALLIANCE', 'CRIMINALUNDERWORLD', 'CIS'];
 /** A planet worth destroying earns at least this a cycle, or has a shipyard. */
 export const WORTH_CREDITS = 1000;
 /** How long a built superweapon waits for its full escort (galactic seconds). PROVISIONAL. */

@@ -467,6 +467,10 @@ const had = B.c.state.nids.slice(),
 B.say({ k: 'ss-cmd', cmd: { c: 'retreat' } });
 await until('word of the way out', () => ['wait', 'go'].includes(B.of('war-leave').at(-1)?.state?.s), 20000);
 assert(B.of('war-leave').at(-1).state.left > 0, 'with the seconds to it');
+// (asked again, it goes on, and says how long)
+B.say({ k: 'ss-cmd', cmd: { c: 'retreat' } });
+await until('the seconds', () => B.of('ss-why').filter(m => /(jumps|retreat) in \d+ s/.test(m.t)).length > 1, 20000);
+assert(!B.of('ss-why').some(m => /stays/.test(m.t)));
 B.order({ c: 'leave' });
 assert(B.shut, 'the window closes at once');
 assert.equal(battles.retreatFrom(B.id), p, 'the map says that they are leaving');

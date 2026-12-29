@@ -14,9 +14,11 @@
 // slowly, long before they touch. A small ship asks for less of it, its own length. Not the piloted ship. A mega ship
 // isn't moved by it, the others make room for her. Never two enemies: a ship would push its target across the map.
 //
+// A mega ship is measured slice by slice (decision 453): ships come right up to a wedge's sides, not only to the box around it.
+//
 // Pure arithmetic on the ships in id order, without random draws: every peer gets the same.
 import { mega } from './helm.js';
-import { boxAt, boxInside, hullOf, reachOf } from './hulls.js';
+import { boxAt, boxInside, hullOf, reachOf, slicesOf } from './hulls.js';
 
 /** The one place to tune it. */
 export const PUSH = {
@@ -86,6 +88,8 @@ export function separateShips(w, dt) {
     b.near = false;
     b.fights = b.free && !u.pilot && ((!!u.target && !u.target.dead) || FIGHTS.has(u.order?.kind));
     b.big = b.fights && mega(u);
+    b.parts = mega(u) ? slicesOf(u.type) : null;
+    b.at = null;
     list.push(b);
   }
   list.sort((a, b) => a.u.id - b.u.id);
@@ -101,7 +105,9 @@ export function separateShips(w, dt) {
         far = a.r + b.r + Math.max(PUSH.rest, space + PUSH.rest - PUSH.gap);
       if (dx * dx + dy * dy >= far * far || a.lo >= b.hi || b.lo >= a.hi) continue;
       if ((a.u.pilot && !b.free) || (b.u.pilot && !a.free)) continue;
-      touch(a, b, dx, dy, dt, space);
+      // (two mega ships by their boxes: slice against slice, two that cross would find no way apart)
+      if (!a.parts !== !b.parts) touchParts(a, b, dt, space);
+      else touch(a, b, dx, dy, dt, space);
     }
   for (const b of list) {
     const u = b.u;
@@ -110,7 +116,51 @@ export function separateShips(w, dt) {
   }
 }
 
-function touch(a, b, dx, dy, dt, space = 0) {
+const partsOf = b =>
+  !b.parts
+    ? [b]
+    : (b.at ||= b.parts.map((h, i, all) =>
+        Object.assign(boxAt(h, b.u.x, b.u.y, b.u.heading || 0), { astern: i === 0, ahead: i === all.length - 1, part: true })
+      ));
+
+/** The room between two boxes, less than 0 where they overlap (separating axes). */
+function room(a, b) {
+  const dx = b.x - a.x,
+    dy = b.y - a.y;
+  let most = -Infinity;
+  for (let k = 0; k < 4; k++) {
+    const o = k < 2 ? a : b,
+      x = k % 2 ? -o.s : o.c,
+      y = k % 2 ? o.c : o.s;
+    most = Math.max(most, Math.abs(dx * x + dy * y) - reachOf(a, x, y) - reachOf(b, x, y));
+  }
+  return most;
+}
+
+/** touch() for a mega ship: by the two slices that are nearest each other, or overlap the most. */
+function touchParts(a, b, dt, space) {
+  let A = null,
+    B = null,
+    least = Infinity;
+  for (const p of partsOf(a))
+    for (const q of partsOf(b)) {
+      const r = room(p, q);
+      if (r < least) {
+        least = r;
+        A = p;
+        B = q;
+      }
+    }
+  touch(a, b, B.x - A.x, B.y - A.y, dt, space, A, B);
+}
+
+/** Whether a push along (x, y), from a to b, would only take a ship from one slice of a mega ship into the next. */
+const inward = (p, x, y) => {
+  const along = p.part ? p.c * x + p.s * y : 0;
+  return Math.abs(along) > 0.7 && !(along > 0 ? p.ahead : p.astern);
+};
+
+function touch(a, b, dx, dy, dt, space = 0, A = a, B = b) {
   // each one's share of the push, the lighter one's the larger
   let ka = !a.free ? 0 : !b.free ? 1 : b.mass / (a.mass + b.mass);
   const vx = b.vx - a.vx,
@@ -125,15 +175,16 @@ function touch(a, b, dx, dy, dt, space = 0) {
     ny = 0,
     deep = 0;
   for (let k = 0; k < 4; k++) {
-    const o = k < 2 ? a : b,
+    const o = k < 2 ? A : B,
       x = k % 2 ? -o.s : o.c,
       y = k % 2 ? o.c : o.s,
       d = dx * x + dy * y,
       way = d < 0 ? -1 : 1, // from a to b; two ships on the very same line part by their order
-      over = reachOf(a, x, y) + reachOf(b, x, y) - Math.abs(d);
+      over = reachOf(A, x, y) + reachOf(B, x, y) - Math.abs(d);
     if (over <= -rest) return;
     if (over <= -gap) clear = true;
     most = Math.max(most, -over);
+    if (inward(A, x * way, y * way) || inward(B, -x * way, -y * way)) continue;
     const cost = (over + rest) * (1 + (v > 0 ? (PUSH.along * Math.max(0, -way * (vx * x + vy * y))) / v : 0));
     if (cost >= best) continue;
     best = cost;
@@ -142,7 +193,7 @@ function touch(a, b, dx, dy, dt, space = 0) {
     ny = y * way;
   }
   a.near = b.near = true;
-  if (clear) return;
+  if (clear || best === Infinity) return;
   const eased = most >= PUSH.gap, // they don't touch
     cap = ((a.hw + b.hw) / (eased ? PUSH.easy : PUSH.seconds)) * dt,
     step = Math.min(cap, deep * PUSH.rate * dt);

@@ -233,7 +233,7 @@ export function stepPolitics(g, dt, captured = null) {
     if (p.politicalChecked === undefined || p.politicalChecked < 0 || now - p.politicalChecked >= 0.25 || now < p.politicalChecked) {
       orbitOf ??= stationaryFleetsByPlanet(g.fleets);
       const orbit = orbitOf.get(p.index),
-        claim = presenceController(g, p, orbit);
+        claim = presenceController(g, p, g.warNoGround ? null : orbit); // Galactic War fork: there an orbit is claimed first (war/capture.js)
       if (claim.owner && key(claim.owner) !== key(p.owner) && p.politicalValue === undefined) p.owner = claim.owner;
       else if (claim.owner && key(claim.owner) !== key(p.owner)) {
         const old = changeController(p, claim.owner, g);

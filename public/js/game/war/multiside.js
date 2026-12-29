@@ -29,7 +29,9 @@ import { enemy, relation, hidden } from '../galacticrelation.js';
 import { shipOwner } from '../galacticowner.js';
 import { resolveAutoBattle, autoCombatant } from '../galacticautoresolve.js';
 import { killerHits } from './killerchance.js';
+import { heroRosters } from './autoheroes.js';
 import { reapRosters } from './reaper.js';
+import { studyShares } from './study.js';
 import { centerpointBattle } from './centerpoint.js';
 import { warCraftAlone, warOnField, warReservesComing } from './arrivals.js';
 import { sideHeld } from './scout.js';
@@ -247,8 +249,9 @@ export function warMultiSpace(battles, p, attacker, defender) {
     time = g.time;
   game.ai?.plans?.conflict?.(planet, factions, true, true);
   game.story?.scoringCall?.('Reset_Tactical_Stats');
-  const context = game.story?.battleContext?.(planet, [attacker, defender]) ?? null;
+  const context = game.story?.battleContext?.(planet, [attacker, defender], factions) ?? null;
   reapRosters(game.ai, rosters);
+  heroRosters(rosters, game.galaxy.warRaider, studyShares(game.ai?.study));
   const result = resolveMultiSide(rosters, game.ai?.plans?.autoContrast, {
     defenderTeam: defenderTeam >= 0 ? defenderTeam : 1,
     galacticRandom: battles.galacticRandom,

@@ -10,6 +10,7 @@
 // always on, nothing is said: that would tell the other side what an officer has learned (leadOf). A ship a side does not see is not
 // drawn. It draws no random number, and nothing in the battle reads it.
 import { HYPER } from '../sim.js';
+import { heroStates } from './herobattle.js';
 import { officersOf } from './commanders.js';
 
 const LOOK_EVERY = 0.25, // seconds of the battle
@@ -21,6 +22,8 @@ const LOOK_EVERY = 0.25, // seconds of the battle
     CORRUPT: 'hack',
     BUZZ: 'buzz',
     GW_CRIPPLE: 'lame',
+    GW_AMBUSH: 'ambush',
+    GW_STORM: 'storm',
     GW_SKILL_broadside: 'broad'
   };
 /** Seconds without a word after which a page takes it that nothing is on. */
@@ -34,13 +37,14 @@ export function abilityStates(w) {
     if (u.dead || u.hyper) continue;
     for (const s of u.statuses || []) {
       const state = STATUS[s.kind];
-      if (state) rows.push([u, state, 0, null]);
+      if (state && !(state === 'storm' && u.isFighter)) rows.push([u, state, 0, null]);
     }
     for (const st of u.abilities || [])
       if (st.active && st.def.kind === 'SUPER_LASER' && st.data?.target && !st.data.target.dead)
         rows.push([u, 'beam', st.data.phase === 'fire' ? 1 : 0, st.data.target]);
   }
   for (const wc of officersOf(w)) officer(w, wc, rows);
+  heroStates(w, rows);
   return rows;
 }
 
@@ -73,7 +77,7 @@ export function reached(w, s, state, reach, each) {
     if (state === 'supplier' ? u.player.id === s.player.id : !reach || (u.x - s.x) ** 2 + (u.y - s.y) ** 2 <= reach * reach) each(u, as);
   }
 }
-const HELP = { rallier: 'rally', mend: 'aid', supplier: 'supply', lead: 'aura' };
+const HELP = { analyst: 'analysed', reckless: 'bold', rallier: 'rally', mend: 'aid', supplier: 'supply', lead: 'aura' };
 
 /** How far an officer's Brilliant Leadership reaches, 0 for none (told to that officer's own page only: war/battleseating.mjs). */
 export const leadReach = wc => (wc?.leads > 0 ? wc.reach : 0);

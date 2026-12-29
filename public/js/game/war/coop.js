@@ -17,6 +17,7 @@ import { commanderStates } from './commanders.js';
 import { adjustCredits } from '../galacticeconomy.js';
 import { enemy } from '../galacticrelation.js';
 import { isSuperweapon } from './ai/megaships.js';
+import { foundryPace } from './foundry.js';
 
 /** PROVISIONAL, all of it. Everything but `on` and the seconds is what a faction with the full help gets. */
 export const COOP = {
@@ -93,9 +94,9 @@ export function coopYards(ai) {
   const rows = Object.keys((COOP.on && ai.coop?.shares) || {}).map(k => [k, 1 + COOP.yards * coopShare(ai, k)]);
   ai.g.warYards = rows.length ? Object.fromEntries(rows) : null;
 }
-/** ... for one order: the computer's ships for its fleets only, no stations, no superweapons, nothing of a player's. */
-export const yardPace = (g, q) =>
-  (g.warYards && q.ai && Number.isInteger(q.warFleet) && !isSuperweapon(q.type) && g.warYards[key(q.owner)]) || 1;
+/** ... for one order: the computer's ships for its fleets only, no stations, no superweapons, nothing of a player's. And a restarted foundry of the CIS's at `p` (foundry.js). */
+export const yardPace = (g, q, p) =>
+  ((g.warYards && q.ai && Number.isInteger(q.warFleet) && !isSuperweapon(q.type) && g.warYards[key(q.owner)]) || 1) * foundryPace(g, q, p);
 
 /** The help a faction gets now, 0 to 1. */
 export const coopShare = (ai, faction) => (COOP.on && ai?.coop?.shares[key(faction)]) || 0;

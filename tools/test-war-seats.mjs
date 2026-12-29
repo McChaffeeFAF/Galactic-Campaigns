@@ -139,7 +139,18 @@ if (!installed) {
   game.ai.centerpoint = { battles: 2, next: 0, dark: true, repair: null, aim: null, free: 5, woke: 6, omen: 1, beaten: { at: 7 } };
   await show(seats, a);
   assert.deepEqual(Object.keys(a.state.common.war.ai.centerpoint).sort(), ['aim', 'battles', 'dark', 'next', 'repair']);
-  assert.deepEqual(Object.keys(a.state.common.war.ai).sort(), ['centerpoint', 'chains', 'ending', 'era', 'reap', 'shroud', 'time']);
+  assert.deepEqual(Object.keys(a.state.common.war.ai).sort(), [
+    'centerpoint',
+    'chains',
+    'ending',
+    'era',
+    'katana',
+    'malevolence',
+    'reap',
+    'shroud',
+    'study', // (what Mar Tuuk has learned: his card says it)
+    'time'
+  ]);
   assert.equal(a.state.common.war.veiled, null);
   assert.ok(!JSON.stringify([a.got, a.state]).includes(String.fromCharCode(65, 98, 101, 108, 111, 116, 104)));
   if (real === undefined) delete game.ai.centerpoint;
@@ -159,9 +170,18 @@ if (!installed) {
   game.mergeFleets();
   assert.notEqual(ca.fleet(), cb.fleet(), 'two commanders over one world keep two fleets');
   assert.equal(ca.fleets().length, 1);
+  // a page reads its own side's goals; of the others', the CIS's find and its way among them, only how many are met
+  game.ai.chains = {
+    ...game.ai.chains,
+    CIS: { ...game.ai.chains.CIS, way: 'east', forge: 5, checks: [{ label: 'a secret', done: true }] }
+  };
+  game.ai.chains.EMPIRE = { ...game.ai.chains.EMPIRE, checks: [{ label: 'Hold 40 worlds', done: false }] };
   await show(seats, a, b);
   assert.equal(a.state.personal.seat.name, 'Ada b');
   assert.equal(b.state.personal.seat.name, 'Ben');
+  assert.deepEqual(a.state.common.war.ai.chains.CIS.checks, [{ done: true }]);
+  assert.equal(a.state.personal.chain.checks[0].label, 'Hold 40 worlds');
+  assert.ok(!/a secret|"forge"|"way"/.test(JSON.stringify(a.state)));
   assert.equal(b.state.common.war.players.length, 2);
   assert.equal(a.events('refused').length, 2, 'told of the two refusals');
   assert.equal(b.events('refused').length, 0, "not of another's");

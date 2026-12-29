@@ -16,6 +16,11 @@ const KINDS = {
   MASS_SHADOW: of('', 0),
   SIEGE_SALVO: of('', 0),
   LASER_DEFENSE: of('', 0),
+  SPELL_OF_STORM: of('rallier', HUE.violet), // on her ship; the storm itself is a place (abilityfx.js storm)
+  FORCE_STRIKE: of('strike', HUE.violet),
+  ASSASSINATION_PROTOCOL: of('hunt', HUE.red), // (on whom: `mark`)
+  BOARDING_PARTY: of('tractor', HUE.gold), // (and `breach`)
+  OVERRIDE: of('tractor', HUE.magenta), // (and `silent`)
   SELF_DESTRUCT: of('overload', HUE.red),
   INVULNERABILITY: of('barrier', HUE.gold),
   MISSILE_SHIELD: of('plates', HUE.teal),
@@ -51,6 +56,7 @@ export const WHY = {
   DEVOUR: 'devourfx.js',
   MASS_SHADOW: 'shadowfx.js',
   SIEGE_SALVO: 'siegefx.js',
+  THEATRE_SHIELD: 'the state `theatre`, which knows what it has left',
   LASER_DEFENSE: 'its own shots at missiles are its look; it is always on'
 };
 
@@ -99,11 +105,26 @@ export const STATES = {
   rallier: of('rallier', HUE.gold),
   rally: of('rally', HUE.gold),
   broad: of('broadside', HUE.red), // Full Broadside
+  ambush: of('broadside', HUE.ion), // out of the cloak (ambush.js)
   mend: of('mend', HUE.green), // Emergency Repairs
   aid: of('aid', HUE.green), // and the ships near it
   supplier: of('supplier', HUE.green),
   supply: of('supply', HUE.green),
-  jump: of('jump', HUE.ion) // Tactical Jump
+  jump: of('jump', HUE.ion), // Tactical Jump
+  // heroes (herobattle.js, decision 440)
+  analyst: of('lead', HUE.ion), // General Kalani's Analysis, and the ships near
+  analysed: of('aura', HUE.ion),
+  reckless: of('rallier', HUE.red), // Natasi Daala, outnumbered, and the ships near
+  bold: of('rally', HUE.red),
+  orderly: of('rallier', HUE.cyan), // Gilad Pellaeon, while his side withdraws
+  breach: of('breach', HUE.gold), // droids aboard, at the hard points they hold (droids.js)
+  theatre: of('theatre', HUE.teal), // Whorm Loathsom's field (separatists.js)
+  studied: of('aura', HUE.cyan), // Mar Tuuk knows this enemy
+  silent: of('hack', HUE.magenta), // IG-88 has its guns
+  storm: of('stun', HUE.ion), // a ship in Teneniel Djo's storm
+  temper: of('rallier', HUE.violet), // Kyp Durron, one strike short of too many
+  spent: of('stun', HUE.violet), // and after it
+  feud: of('hunt', HUE.red) // a hero shooting at the one they are after
 };
 /** The officers' active abilities (skills.js) -> the states that show them. */
 export const OFFICER = {

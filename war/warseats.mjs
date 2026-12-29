@@ -17,7 +17,7 @@ import { sharedChanges } from '../public/js/game/campaignreplica.js';
 import { CampaignPublisher } from '../public/js/game/campaignstream.js';
 import { stepVisibility } from '../public/js/game/galacticfog.js';
 import { Commander, FLAGSHIPS, newCommanderState } from '../public/js/game/war/commander.js';
-import { useOfficerPower, fleetToCall } from '../public/js/game/war/officergalaxy.js';
+import { useOfficerPower, fleetToCall, joinWay } from '../public/js/game/war/officergalaxy.js';
 import { stake, payOut } from '../public/js/game/war/pazaak.js';
 import { WAR_NOTICES } from '../public/js/game/war/notices.js';
 import { isAvatarRef, isPicture } from '../public/js/game/war/avatar.js';
@@ -91,7 +91,7 @@ export class WarSeats {
         const sides =
             name === 'warAlarm'
               ? [key(args[2]?.faction)]
-              : name === 'warGift' || name === 'warMission'
+              : ['warGift', 'warMission', 'warForgeFound'].includes(name)
                 ? [key(args[1].faction)]
                 : name === 'warFoe'
                   ? args[1].against.map(key)
@@ -139,7 +139,13 @@ export class WarSeats {
   watch(c) {
     c.completed = (record, q) => {
       Commander.prototype.completed.call(c, record, q);
-      if (q?.type) this.event('built', [q.type.name], c.state.id);
+      if (!q?.type) return;
+      // where it stands, when that isn't with the fleet, and whether it can come by itself (decision 445)
+      const f = record && this.g.fleets.find(x => x.units.includes(record)),
+        fleet = c.fleet(),
+        apart = f && !f.leg && f !== fleet,
+        comes = !fleet ? 'alone' : fleet.leg ? 'later' : !!joinWay(c, f?.planet, [record]);
+      this.event('built', [q.type.name, ...(apart ? [f.planet, comes] : [])], c.state.id);
     };
   }
 
@@ -314,6 +320,17 @@ export class WarSeats {
             (planet.production?.space || []).find(q => c.ordered(q) && q.orderId === o.id)
           )
         );
+      case 'rush':
+        return (
+          !!planet &&
+          Number.isInteger(o.id) &&
+          c.rush(
+            planet,
+            (planet.production?.space || []).find(q => c.ordered(q) && q.orderId === o.id)
+          )
+        );
+      case 'overflow':
+        return c.setOverflow(o.n);
       case 'swap':
         return !!type && !this.battles?.committed(c.fleet()) && c.swap(type);
       case 'sell':
@@ -512,7 +529,9 @@ export class WarSeats {
           canCall: !!c && !!c.skillFx().callFleet && !!fleetToCall(c),
           megas: c ? (megas[c.faction] ||= c.megaCensus()) : null, // (its own side's only)
           gifts: c?.gifts() || null, // (its own side's only)
+          hired: c?.hiredFleets() || 0, // (likewise)
           missions: c?.missions() || null,
+          chain: (c && game.ai.chains?.[key(c.faction)]) || null, // (likewise: what its goals are, and what it found)
           events: this.events.filter(
             e =>
               e.id > P.from &&

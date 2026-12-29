@@ -19,7 +19,8 @@ export const OMENS = {
     says: 'I sense a great disturbance in the Force. Something very old has opened its eyes.',
     ends: 'It is done. The old thing in the Maw is silent, and there is one power left in this galaxy. Mine.',
     seen: 'I have foreseen them. Invaders from beyond the rim, whom the Force cannot touch. This is why the Empire exists.',
-    rid: 'The invaders are ash. Let the galaxy remember who held the line, and who did not.'
+    rid: 'The invaders are ash. Let the galaxy remember who held the line, and who did not.',
+    clans: 'The Mandalorians march on the Consortium, over a sword. Let them. Two enemies will bleed, and neither is us.'
   },
   REBELALLIANCE: {
     movie: 'MON_MOTHMA_LOOP',
@@ -27,7 +28,8 @@ export const OMENS = {
     says: 'Every scout we had near the Maw fell silent in the same moment. I fear we are no longer each other’s greatest danger.',
     ends: 'It is over. The crews she took are waking, and asking where they are. Bring them home.',
     seen: 'Our outposts at the edge are gone, and the last thing they sent us was screaming. Whatever our quarrels, this is everyone’s war now.',
-    rid: 'They are gone. We have lost more than we can count. Let us not lose what we learned by standing together.'
+    rid: 'They are gone. We have lost more than we can count. Let us not lose what we learned by standing together.',
+    clans: 'The clans are gathering at Mandalore, and it is the Consortium they want. It may give our worlds time to breathe.'
   },
   CRIMINALUNDERWORLD: {
     movie: 'TYBER_LOOP',
@@ -35,7 +37,17 @@ export const OMENS = {
     says: 'My smugglers won’t fly near the Maw. Not for any price. When greed goes quiet, I start to worry.',
     ends: 'So the monster is dead, and the lanes are open. Good. Terror was bad for business.',
     seen: 'I’ve dealt with every kind of killer there is. These don’t want credits. They don’t want anything we have. That makes them the worst kind.',
-    rid: 'Can’t be bought, can’t be scared. But they could be killed. That’ll do.'
+    rid: 'Can’t be bought, can’t be scared. But they could be killed. That’ll do.',
+    clans: 'Maul and his sword. Every clan on Mandalore wants it back, and they’ll burn Hutt space to get it. Bring the fleets home.'
+  },
+  // (no film of him: his words alone, decision 469)
+  CIS: {
+    who: 'General Kalani',
+    says: 'All scouts near the Maw have ceased transmission at the same second. Probability of coincidence: zero. I advise distance.',
+    ends: 'The entity in the Maw is no longer functioning. Projected survival of this army has improved by eleven percent.',
+    seen: 'Unknown vessels at the rim. They are grown, not built. Their stated objective includes the destruction of all machines. We are machines.',
+    rid: 'The invaders have been removed. Droid losses were heavy. They were also replaceable. Continue the war.',
+    clans: 'The clans of Mandalore are marching on the Consortium. We are not their objective. I see no reason to correct them.'
   }
 };
 const said = o => `${o.who}: “${o.says}”`;
@@ -59,6 +71,38 @@ const MISSIONS = {
       'Living ships have come out of the dark past the edge of the galaxy. They answer no hail and take no prisoners. They call themselves the Yuuzhan Vong.',
       'They grow their ships at the worlds they take, so every world lost to them makes them stronger, and every one taken back makes them weaker.',
       'Take back every world they hold and destroy every ship. Until then the other sides think twice before attacking one another.'
+    ]
+  },
+  crusade: {
+    title: 'The Mandalorian Crusade',
+    lines: [
+      'Darth Maul carries the Darksaber for the Consortium, and claims to rule Mandalore by it. The clans have come together under Mand’alor Shysa to take it back.',
+      'They come for the Consortium alone, and mean to take Hutt space, the worlds around Nal Hutta. They leave everyone else in peace who is not in their way.',
+      'It ends when they hold five worlds of Hutt space, when Maul falls to them, when their fleets are broken, or when the Consortium is no longer far ahead of the rest. If they kill Maul, he and the Darksaber are gone for good.'
+    ]
+  },
+  katana: {
+    title: 'The lost Katana Fleet',
+    lines: [
+      'Before the Clone Wars, two hundred Dreadnaughts jumped into nowhere with their crews dying aboard. Some of them have been seen again.',
+      'Everyone is told a new clue to their place every two minutes, and then the place itself. The last clue is in the list of countdowns on the galaxy map.'
+    ]
+  },
+  katana_1: {
+    title: 'Take the Katana Fleet',
+    lines: [
+      'The Katana Fleet is found. Its place has a ring round it on the galaxy map.',
+      'Whoever has the only ships in that orbit for two minutes gets it. A battle, an enemy station there, or ships of another side stop the count, and it begins again.',
+      'The Empire, the Rebels and the CSA crew the Dreadnaughts: first the commanders who are there, as far as their fleets have room. The Consortium and all others sell them as salvage.',
+      'If nobody holds it within twenty minutes, it jumps away again.'
+    ]
+  },
+  malevolence: {
+    title: 'The Malevolence returns',
+    lines: [
+      'The CIS is close to beaten, and has brought back a ship everyone thought destroyed: the Malevolence. Its ion wave strips the shields of all it catches.',
+      'It raids along the lanes for twenty minutes, past whoever holds the worlds between. Two minutes before it sets out, its next target gets a ring on the galaxy map with the time left. It strikes no capital and takes no world.',
+      'The Empire and the Rebels hunt it: any of their commanders who fights it has a part in the reward when it is destroyed, whoever does it.'
     ]
   },
   maw: {
@@ -115,7 +159,7 @@ for (const [what, { title, lines }] of Object.entries(MISSIONS)) {
     if (speaks) warLine(`TEXT_${tag}_${side}`, said(o));
     // (the first TEXT is what the list of missions shows)
     const script = ['[CHAPTER 0]', `TITLE TEXT_${tag}_TITLE`, 'TEXTCOLOR 255 214 90 255', `TEXT TEXT_${tag}_TITLE`, 'NEWLINE 1'];
-    if (o) script.push(`MOVIE ${o.movie}`);
+    if (o?.movie) script.push(`MOVIE ${o.movie}`);
     script.push('TEXTCOLOR 255 255 255 255');
     if (speaks) script.push(`TEXT TEXT_${tag}_${side}`, 'NEWLINE 1');
     lines.forEach((_, i) => script.push(`TEXT TEXT_${tag}_${i}`, 'NEWLINE 1'));
@@ -204,6 +248,30 @@ export function shroudText(game, what, at, by) {
   return null;
 }
 
+/** The Mandalorian Crusade (crusade.js): { text, flash, movie }. */
+export function crusadeText(game, what, at) {
+  const o = OMENS[key(sideOf(game))];
+  switch (what) {
+    case 'called':
+      return {
+        text: o ? `${o.who}: “${o.clans}”` : `The clans are gathering at ${at}, to take the Darksaber back from Darth Maul.`,
+        movie: o?.movie,
+        flash: 'warn'
+      };
+    case 'came':
+      return { text: `The Mandalorian Crusade has begun. The clans have come to ${at}, and march on the Consortium.`, flash: 'warn' };
+    case 'won':
+      return { text: 'Hutt space belongs to the Mandalorians. Their Crusade is won, and most of the clans go home.' };
+    case 'saber':
+      return { text: 'Darth Maul has fallen to the Mandalorians. The Darksaber is theirs again, and their Crusade is over.' };
+    case 'broken':
+      return { text: 'The Mandalorian Crusade is broken. Darth Maul keeps the Darksaber.' };
+    case 'calm':
+      return { text: 'The Consortium is humbled, and the Mandalorian Crusade is over. Most of the clans go home.' };
+  }
+  return null;
+}
+
 /** The Yuuzhan Vong (vong.js): { text, flash, movie }. `where` is their entry worlds' names. */
 export function vongText(game, what, where = []) {
   const o = OMENS[key(sideOf(game))],
@@ -232,6 +300,13 @@ function missionNews(name, args) {
   if (name === 'warShroud' && args[0] === 'beaten') return { what: 'maw', done: true };
   if (name === 'warCenterpoint' && args[0] === 'broken') return { what: 'station' };
   if (name === 'warCenterpoint' && args[0] === 'repaired') return { what: 'station', done: true };
+  if (name === 'warCrusade') return args[0] === 'called' ? null : { what: 'crusade', done: args[0] !== 'came' };
+  if (name === 'warKatana') {
+    if (args[0] === 'held') return null;
+    return args[0] === 'clue' ? { what: 'katana' } : args[0] === 'open' ? { what: 'katana_1' } : { what: 'katana', done: true };
+  }
+  if (name === 'warMalevolence')
+    return args[0] === 'target' ? null : { what: 'malevolence', ...(args[0] === 'came' ? {} : { done: true }) };
   if (name === 'warVong' && args[0] === 'came') return { what: 'vong' };
   if (name === 'warVong' && args[0] === 'beaten') return { what: 'vong', done: true };
   return null;
@@ -245,11 +320,17 @@ export function warLogged(log, name, args) {
   else if (log[tag]) log[tag].done = true;
 }
 /** That log for a save from before it was kept, from what the war itself remembers. */
-export function loggedSoFar({ centerpoint: s, vong: v }) {
+export function loggedSoFar({ centerpoint: s, vong: v, crusade: c, katana: k, malevolence: m }) {
   const log = {};
   if (s?.dark) warLogged(log, 'warCenterpoint', ['broken']);
   if (s?.omen > 0) warLogged(log, 'warOmen', [s.omen - 1]); // (omen: how many were told)
   if (s?.beaten) warLogged(log, 'warShroud', ['beaten']);
+  if (c?.came !== undefined) warLogged(log, 'warCrusade', ['came']);
+  if (c?.over !== undefined) warLogged(log, 'warCrusade', [c.why]);
+  if (k?.told) warLogged(log, 'warKatana', [k.open === undefined ? 'clue' : 'open']);
+  if (k?.over !== undefined) warLogged(log, 'warKatana', [k.why]);
+  if (m?.began !== undefined) warLogged(log, 'warMalevolence', ['came']);
+  if (m?.over !== undefined) warLogged(log, 'warMalevolence', [m.why]);
   if (v?.came !== undefined) warLogged(log, 'warVong', ['came']);
   if (v?.over !== undefined) warLogged(log, 'warVong', ['beaten']);
   return log;

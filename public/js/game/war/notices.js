@@ -4,8 +4,12 @@
 import { db } from '../../gamedata.js';
 import { centerpointText } from './centerpointmap.js';
 import { announceEra, leaderSays } from './eras.js';
-import { endMission, logMission, shroudText, speakOmen, vongText } from './omens.js';
+import { crusadeText, endMission, logMission, shroudText, speakOmen, vongText } from './omens.js';
 import { bonusWords, missionWords } from './ai/missions.js';
+import { contractText } from './contract.js';
+import { raxusText } from './envoy.js';
+import { katanaText } from './katana.js';
+import { malevolenceText } from './malevolence.js';
 import { heardOf } from './sightings.js';
 import { showWarVictory } from './warend.js';
 
@@ -71,13 +75,27 @@ const NOTICES = {
           : `The Galaxy Gun has hit the fleet at ${at}: ${lost} ${lost === 1 ? 'ship' : 'ships'} lost.`;
     if (this.commander) say(this, 'WAR_GALAXY_GUN', text, 9);
   },
-  warStarForge(planet) {
+  warStarForge(planet, faction = 'RebelAlliance') {
     if (this.commander)
       say(
         this,
         'WAR_STAR_FORGE',
-        `The Rebels have the Star Forge at ${db.t(planet.type.str('Text_ID')) || planet.name}. While it stands, their fleets are built at half the price and many times the speed.`,
+        `${/^cis$/i.test(faction) ? 'The CIS has' : 'The Rebels have'} the Star Forge at ${db.t(planet.type.str('Text_ID')) || planet.name}. While it stands, their fleets are built at half the price and many times the speed.`,
         12
+      );
+  },
+  // the CIS has found it (ai/cismissions.js, decision 470): told to its own players alone
+  // `by`: whoever has one there already, which everybody was told of
+  warForgeFound(planet, { names = [], by } = {}) {
+    // (a war on one computer tells its page everything, whichever side the player is on)
+    if (this.commander && !this.galaxy?.observer && /^cis$/i.test(this.localFaction ?? this.me))
+      say(
+        this,
+        'WAR_FORGE_FOUND',
+        by
+          ? `Somebody else woke the Star Forge first. Take ${planetLabel(planet)} from them, and it can be made to work for us.`
+          : `${names.length ? names.join(' and ') : 'Our fleet'} found the Star Forge at ${planetLabel(planet)}, a shipyard older than the Republic. If we hold ${planetLabel(planet)}, we can make it work again.`,
+        14
       );
   },
   // the Rebels' superweapon hunter is built, or lost (ai/hunter.js, decision 201)
@@ -140,7 +158,7 @@ const NOTICES = {
   },
   // a side's capital is attacked, holds, falls or is taken back; its Death Star is begun, or its shipyard is (alarm.js, decisions 347
   // and 348). For that side's players, and who only watches
-  warAlarm(what, planet, { faction, by, capital, star, seconds = 0 } = {}) {
+  warAlarm(what, planet, { faction, by, capital, star, first = false, seconds = 0 } = {}) {
     const key = x => String(x || '').toUpperCase(),
       own = !this.galaxy?.observer && key(this.localFaction ?? this.me) === key(faction); // (who watches has a side only for the page's sake)
     if (!this.commander || !(own || this.galaxy?.observer)) return;
@@ -155,7 +173,9 @@ const NOTICES = {
       safe: () => `${at} has held.`,
       lost: () =>
         `${at} has fallen${by ? ` (${side(by)})` : ''}. ${star ? `${Our} Death Star is lost with it.` : `${Our} capital is lost.`}`,
-      back: () => `${at} is ${own ? 'yours' : `the ${side(faction)}'s`} again.`,
+      // (one this war has not seen them hold may never have been theirs)
+      back: () =>
+        `${at} is ${own ? 'yours' : `the ${side(faction)}'s`}${first ? `, a capital of ${own ? 'your side' : 'theirs'}` : ' again'}.`,
       star: () =>
         `${own ? 'Your side' : `The ${side(faction)}`} has begun a Death Star at ${at}. It is ready in ${clock(seconds)}. Defend ${at} until then.`,
       built: () => `${Our} Death Star at ${at} is finished.`
@@ -235,6 +255,51 @@ const NOTICES = {
     if (!said) return;
     if (said.flash && this.planetViews) for (const p of worlds) this.planetFlash(p, true);
     leaderSays(this, { id: 'WAR_VONG', text: said.text, movie: said.movie, seconds: 12 });
+  },
+  // the Mandalorian Crusade is called, begins or is over (crusade.js, decision 438)
+  warCrusade(what, planet) {
+    if (!this.commander) return;
+    if (what === 'came') logMission(this, 'crusade');
+    else if (what !== 'called') endMission(this, 'crusade');
+    const said = crusadeText(this, what, planetLabel(planet));
+    if (!said) return;
+    if (said.flash && this.planetViews) this.planetFlash(planet.index, true);
+    leaderSays(this, { id: 'WAR_CRUSADE', text: said.text, movie: said.movie, seconds: 12 });
+  },
+  // the Katana Fleet: a clue to it, its place, who holds it, and what became of it (katana.js, decision 450)
+  warKatana(what, d = {}) {
+    if (!this.commander) return;
+    if (what === 'clue' && d.n === 1) logMission(this, 'katana');
+    else if (what === 'open') logMission(this, 'katana_1');
+    else if (what === 'taken' || what === 'gone') endMission(this, 'katana');
+    if (what === 'open' && this.planetViews) this.planetFlash(d.p, false);
+    say(this, 'WAR_KATANA', katanaText(this.galaxy, what, d), 12);
+  },
+  // the Malevolence: it is back, where it strikes next, and its end (malevolence.js, decision 451)
+  warMalevolence(what, d = {}) {
+    if (!this.commander) return;
+    if (what === 'came') logMission(this, 'malevolence');
+    else if (what !== 'target') endMission(this, 'malevolence');
+    if (this.planetViews && Number.isInteger(d.p) && (what === 'came' || what === 'target')) this.planetFlash(d.p, what === 'target');
+    say(this, 'WAR_MALEVOLENCE', malevolenceText(this.galaxy, what, d), 12);
+  },
+  // Lando Calrissian's fleet flies past `past` to attack `to` (ai/heroplans.js, decision 441)
+  warBold(past, to) {
+    if (this.commander)
+      say(this, 'WAR_BOLD', `Lando Calrissian’s fleet is slipping past ${planetLabel(past)}. It is on its way to ${planetLabel(to)}.`, 9);
+  },
+  // Avi Singh begins to win over a world, has, or is stopped (envoy.js, decision 465); `at`: where he is
+  warRaxus(what, planet, at) {
+    if (!this.commander) return;
+    if (this.planetViews) this.planetFlash(planet.index, what === 'began');
+    say(this, 'WAR_RAXUS', raxusText(what, planetLabel(planet), planetLabel(at)), 12);
+  },
+  // Gallandro's contract (contract.js, decision 440); `on`: { type, name, nid } of the target's ship, `by` whoever destroyed it
+  warContract(what, on, by) {
+    if (!this.commander) return;
+    const mine = this.commander.state?.flagshipNid === on.nid,
+      text = contractText(what, mine ? '' : on.name || typeName(on.type), by);
+    say(this, 'WAR_CONTRACT', text, 12, mine && what === 'taken' ? ALARM : '');
   },
   // a Death Star is destroyed with its hero aboard, or Vader turns (ai/superweapons.js, decisions 230 and 231)
   warStarLost(hero, turned) {

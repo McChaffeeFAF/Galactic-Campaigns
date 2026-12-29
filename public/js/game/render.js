@@ -47,6 +47,7 @@ import { HullScars } from './war/hullscars.js'; // Galactic War fork
 import { ShieldRipples } from './war/shieldripples.js'; // Galactic War fork
 import { hyperJumps, jumpTint } from './war/hyperjump.js'; // Galactic War fork
 import { AbilityFx } from './war/abilityfx.js'; // Galactic War fork
+import { heroWords } from './war/herowords.js'; // Galactic War fork
 
 const DEG = Math.PI / 180;
 const NO_FX = [];
@@ -1569,6 +1570,14 @@ export class Renderer {
   siegeSalvo(u, x, y, r, what, k) {
     (this.sieges ||= new SiegeFx(this.scene, this.post?.heatScene)).show(u, x, y, r, what, k);
   }
+  // Galactic War fork: Teneniel Djo's storm (war/storm.js), and the circle on its place before it
+  warStorm(x, y, r, open, k) {
+    if (warFx('abilities')) (this.abilityLooks ||= new AbilityFx(this.scene)).storm(x, y, r, open, k);
+    else if (!(this.warStormAt > performance.now())) {
+      this.warStormAt = performance.now() + 900;
+      this.flash(x, y, 0, r, 0xb8a0ff); // (with our effects off, it still has to be seen)
+    }
+  }
   aimSiege(at) {
     if (at || this.sieges) (this.sieges ||= new SiegeFx(this.scene, this.post?.heatScene)).aim = at;
   }
@@ -1859,6 +1868,7 @@ export class Renderer {
   // Galactic War fork: what abilities and officers did to ships (war/abilitystate.js)
   abilityState(rows) {
     if (this.abilityLooks || warFx('abilities')) (this.abilityLooks ||= new AbilityFx(this.scene)).told(rows);
+    heroWords(this, rows); // (war/herowords.js)
   }
 
   abilityFx(u, abilityIndex, file, boneNames = null, requestedAt = performance.now()) {

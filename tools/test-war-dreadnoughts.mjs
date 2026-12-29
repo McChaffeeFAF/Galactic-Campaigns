@@ -19,7 +19,7 @@ const { parseALO, preloadModels } = await import('../public/js/alo.js').then(asy
   ...a,
   ...(await import('../public/js/model.js'))
 }));
-const { DREADNOUGHTS, DREADNOUGHT_TYPES, addDreadnoughts } = await import('../public/js/game/war/dreadnoughtdata.js');
+const { DREADNOUGHTS, DREADNOUGHT_TYPES, addDreadnoughts, gunsOfPart, partsNow } = await import('../public/js/game/war/dreadnoughtdata.js');
 const { MEGA_CAPS } = await import('../public/js/game/war/typeoverlay.js');
 const { isMega, isMegaHull, isPrimaryMega, megaAllowed } = await import('../public/js/game/war/ai/megaships.js');
 const { warArt } = await import('../public/js/game/war/warart.js');
@@ -51,7 +51,12 @@ for (const [name, d] of Object.entries(DREADNOUGHTS)) {
       at.every((v, i) => v > min[i] - 60 && v < max[i] + 60),
       `${n} at ${at}`
     );
-    if (n.endsWith('_R')) assert.ok(parts.includes(n.slice(0, -1) + 'L'), n);
+    if (/_R(?=$|~)/.test(n)) assert.ok(parts.includes(n.replace(/_R(?=$|~)/, '_L')), n);
+  }
+  for (const [kind, list] of Object.entries(d.parts)) {
+    const side = s => list.filter(n => new RegExp(`_${s}(?=$|~)`).test(n)).length;
+    assert.equal(side('R'), side('L'), `${name}: as many ${kind} to port as to starboard`);
+    if (d.turrets[kind]) for (const n of list) for (const gun of gunsOfPart(d, kind, n)) assert.ok(bones.has(gun), gun);
   }
 }
 
@@ -87,6 +92,87 @@ for (const [name, d, side] of DREADNOUGHT_TYPES) {
   for (const list of ['Starting_Spawned_Units_Tech_0', 'Reserve_Spawned_Units_Tech_0'])
     for (const [squad, n] of t.tuples(list)) assert.ok(db.type(squad)?.list('Squadron_Units').length && +n > 0, squad);
   assert.ok(t.raw('SFXEvent_Select')?.length && t.raw('SFXEvent_Engine_Idle_Loop')?.length, `${name} is heard`);
+}
+// ---- as many parts as the mod's own have, each about as strong (decision 455); all told what they stood and did before that
+const damageOf = h => {
+  const shots = h.num('Fire_Pulse_Count', 1);
+  return (
+    (shots * db.type(h.str('Fire_Projectile_Type')).num('Projectile_Damage', 0)) /
+    ((h.num('Fire_Min_Recharge_Seconds', 0) + h.num('Fire_Max_Recharge_Seconds', 0)) / 2 +
+      (shots - 1) * h.num('Fire_Pulse_Delay_Seconds', 0))
+  );
+};
+// parts, their health together, guns, damage a second of those and how much of it is ions; the last three numbers are of before; the weapons she is known for
+for (const [name, parts, guns, health, damage, ion, known] of [
+  ['War_Vengeance_Dreadnaught_E', 85, 76, 134500, 12389, 2149, { SIEGE_GREEN: [8, 480] }],
+  ['War_Expanse_Dreadnought_RA', 91, 66, 174500, 8665, 2149, { MISSILE_SILO: [16, 223] }],
+  ['War_Consortium_Dreadnought_CU', 74, 56, 167000, 6324, 0, { MASS_DRIVER: [6, 273] }]
+]) {
+  const all = db
+      .type(name)
+      .list('HardPoints')
+      .map(n => db.hardpoint(n)),
+    armed = all.filter(h => h.str('Fire_Projectile_Type')),
+    sum = (list, f) => list.reduce((n, h) => n + f(h), 0),
+    close = (is, was, what) => assert.ok(Math.abs(is - was) <= was * 0.03, `${name}: ${what} ${is}, ${was} before`),
+    stands = sum(all, h => h.num('Health', 0)),
+    shot = h => h.str('Fire_Projectile_Type').toUpperCase();
+  assert.deepEqual([all.length, armed.length], [parts, guns], name);
+  assert.ok(all.every(h => h.bool('Is_Targetable') && h.bool('Is_Destroyable')));
+  assert.equal(new Set(all.map(h => h.str('Collision_Mesh').toUpperCase())).size, parts, `${name}: a hit on one part is no other's`);
+  close(stands, health, 'health');
+  assert.ok(stands / parts > 1500 && stands / parts < 2500, `${name}: ${stands / parts} each`);
+  close(sum(armed, damageOf), damage, 'damage');
+  close(
+    sum(
+      armed.filter(h => /ION_CANNON/.test(shot(h))),
+      damageOf
+    ),
+    ion,
+    'ion damage'
+  );
+  for (const h of armed) {
+    const own = Object.keys(known).find(k => shot(h).includes(k));
+    if (own) assert.ok(Math.abs(damageOf(h) - known[own][1]) < 1, `${h.name} hits as hard as it did`);
+    else assert.ok(damageOf(h) < 200, `${h.name}: ${damageOf(h)}`);
+  }
+  for (const [k, [n]] of Object.entries(known)) assert.equal(armed.filter(h => shot(h).includes(k)).length, n, k);
+  // her card counts them all, each kind of gun once
+  const card = db
+      .type(name)
+      .list('Encyclopedia_Text')
+      .map(id => db.text.get(id.toUpperCase()) || ''),
+    lines = card.map(l => /^(\d+) × (.*)$/.exec(l)).filter(Boolean);
+  assert.equal(
+    lines.reduce((n, l) => n + +l[1], 0),
+    guns,
+    lines.map(l => l[0]).join('; ')
+  );
+  assert.equal(new Set(lines.map(l => l[2])).size, lines.length);
+}
+{
+  // a save from before then: a crippled part still is, the guns that went along with it too, and what is new of a kind is as that was
+  const E = db.type('War_Tyber_Zann_Consortium'),
+    d = DREADNOUGHTS.War_Consortium_Dreadnought,
+    old = Object.values(d.was).flatMap(([bones]) => bones),
+    now = Object.values(d.parts).flat(),
+    list = old.map(b => (b === 'TURBO_10_R' || b === 'HP_ENGINE_01_L' ? 0 : b === 'HP_SHIELD_R' ? 0.4 : 1)),
+    at = Object.fromEntries(partsNow(E, list).map((v, i) => [now[i], v]));
+  assert.equal(old.length, 36);
+  assert.equal(E.list('HardPoints').length, now.length, 'his has them too');
+  assert.deepEqual(
+    [at.TURBO_10_R, at['TURBO_10_R~3'], at.TURBO_10_L, at['TURBO_10_L~3'], at.HP_ENGINE_01_L, at.HP_ENGINE_03_L, at.HP_SHIELD_R],
+    [0, 0, 1, 1, 0, 0.75, 0.4]
+  );
+  assert.equal(partsNow(E, partsNow(E, list)).length, now.length);
+  // a battle saved midway counts in health, not in shares
+  const half = partsNow(E, [6250, ...Array(35).fill(1500)], i => 100 + i);
+  assert.deepEqual([half[0], half[1], half[2]], [50, 12.12, 51]);
+  // of parts that stand half as much again, as in the game; and a part that was shot off is still gone, with the guns that went along
+  const more = partsNow(E, [9375, 9375, ...Array(34).fill(-1)], () => 100, 1.5);
+  assert.deepEqual([more[0], more[1]], [50, 50]);
+  assert.equal(more[now.indexOf('TURBO_10_R~3')], -1);
+  assert.equal(partsNow(db.type('Star_Destroyer_II'), list), list, "nobody else's list is touched");
 }
 const before = db.types.size;
 addDreadnoughts(db, null);
@@ -181,7 +267,27 @@ assert.ok(!megaAllowed('Empire', V, { total: 1, primary: 0 }), "a place stays op
   console.log(
     `     damage a second (Praetor, Vengeance, Executor, Consortium, Expanse, Viscount, Subjugator): off the beam ${beam.join(', ')}; ahead ${bow.join(', ')}`
   );
-  assert.ok(beam[1] > beam[0] && beam[1] < beam[2], 'between the two');
+  // (off the beam she and the Executor are level: which of them leads by a few in a hundred is the seed's, so what both do ahead counts too)
+  assert.ok(beam[1] > beam[0] && beam[1] < beam[2] * 1.1 && beam[1] + bow[1] < beam[2] + bow[2], 'between the two');
+  {
+    // the same through the battle's own door, for one of the ships of before: 35 parts, two of them crippled
+    const { damageAsBefore, damageOf: kept } = await import('../public/js/game/shiprecords.js'),
+      { w, put } = arena(),
+      u = put(fleet[1], 0, 0, 0),
+      points = Array(35).fill(1);
+    points[0] = points[30] = 0; // the first bow battery and her middle engine
+    damageAsBefore(w, u, { hull: 0.8, points });
+    const out = u.hardpoints.filter(h => h.crippled).map(h => h.def.name.replace(/^War_Vengeance_Dreadnaught_/, ''));
+    assert.deepEqual(out, ['HP_TURBOLASER_BOW_01_R', 'HP_TURBOLASER_BOW_01_R~0', 'HP_ENGINE_CENTRE']);
+    assert.equal(kept(u).points.length, u.hardpoints.length);
+    // an engine less costs its share of what engines do, no more
+    const [all, less] = [0, 1].map(n => {
+      const v = put(fleet[1], 0, 0, 6000);
+      v.hardpoints.filter(h => h.kind === 'HARD_POINT_ENGINE').forEach((h, i) => i < n && (h.health = 0));
+      return w.warHardpoints.speed(v);
+    });
+    assert.ok(Math.abs(all - less - (0.75 * all) / 7) < 1e-9, `${all} to ${less}`);
+  }
 
   const { w, put } = arena(),
     u = put(fleet[1], 0, 0, 0),

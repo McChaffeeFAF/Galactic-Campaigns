@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import { foldRemovedFactions, WAR_INHERITED_HEROES } from '../public/js/game/war/factions.js';
 import { createHeroes, HERO_REVIEW } from '../public/js/game/war/ai/heroes.js';
-import { heroesToCome, tendEraHeroes } from '../public/js/game/war/eraheroes.js';
+import { arrivalPlanet, heroesToCome, tendEraHeroes } from '../public/js/game/war/eraheroes.js';
 import { FIRST_SECONDS, heroWait, shipFor, tendHeroShips } from '../public/js/game/war/heroships.js';
 import { addHeroHulls, HERO_HULLS, HERO_SHIPS, heroOf, isHeroShip } from '../public/js/game/war/heroshipdata.js';
 import { ObjType } from '../public/js/gamedata.js';
 import { applyWarHulls } from '../public/js/game/war/typeoverlay.js';
+import { setDiplomacy } from '../public/js/game/galacticrelation.js';
 import { StoryPlots } from '../public/js/game/storyplots.js';
 
 const type = (name, cats, hero = false) => ({
@@ -22,6 +23,24 @@ const type = (name, cats, hero = false) => ({
 const PROTECTOR = type('VSD_Protector', ['CAPITAL'], true),
   ACE = type('Ace_Squadron', ['FIGHTER'], true),
   CORVETTE = type('Corvette', ['CORVETTE']);
+
+{
+  // a hero does not arrive where an enemy lies in orbit, while the side has a quieter world
+  const world = (name, index, credits) => ({ name, index, owner: 'CIS', type: { num: () => credits } }),
+    g = {
+      players: [{ faction: 'CIS', home: 0 }],
+      planets: [world('Muunilinst', 0, 10), world('Mygeeto', 1, 100), world('Borosk', 2, 200)],
+      fleets: []
+    },
+    at = quiet => arrivalPlanet(g, 'CIS', quiet).name;
+  setDiplomacy({ 'CIS|EMPIRE': 1, 'EMPIRE|CIS': 1 });
+  assert.equal(at(true), 'Muunilinst');
+  g.fleets.push({ owner: 'Empire', planet: 0, units: [{}] }, { owner: 'Empire', planet: 2, units: [{}], leg: { a: 2, b: 1 } });
+  assert.deepEqual([at(true), at(false)], ['Borosk', 'Muunilinst'], 'one that is leaving does not count');
+  g.fleets.push({ owner: 'Empire', planet: 1, units: [{}] }, { owner: 'Empire', planet: 2, units: [{}] });
+  assert.equal(at(true), 'Muunilinst', 'enemies everywhere: the capital all the same');
+  setDiplomacy(null);
+}
 
 {
   // decision 317: gone as long as their ship says, whatever the faction

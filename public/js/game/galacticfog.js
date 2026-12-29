@@ -4,7 +4,7 @@ import { planetIncome } from './galacticeconomy.js';
 import { spyMask } from './galacticspy.js';
 import { planetCreditValue } from './planetstats.js';
 import { abilityEnabled, overrideState } from './abilityoverride.js';
-import { officerSight } from './war/officersight.js'; // Galactic War fork
+import { warSight } from './war/fulcrum.js'; // Galactic War fork
 import { allied } from './galacticrelation.js';
 
 export const VIS = Object.freeze({
@@ -286,7 +286,7 @@ function advance(g, state, viewer, elapsedFrames) {
     minLevel = faction?.num('Minimum_Visible_Base_Level', 1) ?? 1;
   const baseline = same(viewer, 'Rebel') || same(viewer, 'Underworld') ? 0x11 : 0;
   const scouts = scouting(g, viewer),
-    officer = officerSight(g, viewer); // Galactic War fork: what the officer's skills show (war/officersight.js)
+    officer = warSight(g, viewer); // Galactic War fork: what the officer's skills and Fulcrum show (war/fulcrum.js)
   const qualified = [],
     adjacent = neighbours(g),
     limit = 30 * db.constants.num('Planet_Reveal_Delay_Time', 0.5);
@@ -359,7 +359,7 @@ export function visibleTransit(g, f, viewer) {
   if (g.observer || same(f.owner, viewer)) return true;
   const hidden = f.units.length > 0 && f.units.every(strategicStealth);
   if (!hidden && same(g.planets[f.leg.b]?.owner, viewer)) return true;
-  const officer = officerSight(g, viewer); // Galactic War fork (war/officersight.js)
+  const officer = warSight(g, viewer); // Galactic War fork (war/fulcrum.js)
   if (!hidden && (officer?.moving.has(f.leg.a) || officer?.moving.has(f.leg.b))) return true;
   if (!intelligence(g, g.planets[f.leg.a])?.discovered && !intelligence(g, g.planets[f.leg.b])?.discovered) return false;
   if (f.units.every(strategicStealth)) return false;

@@ -9,6 +9,12 @@ const NONE = [];
 /** The saved state of every commander in this galaxy. */
 export const commanderStates = g => (g?.warSandbox?.commander ? [g.warSandbox.commander] : g?.warSeats ? Object.values(g.warSeats) : NONE);
 
+/** The side the player of a war played alone joined, by its name in this galaxy, or null: the map is built anew after every battle. */
+export const sideJoined = g => {
+  const f = g?.warSandbox?.commander?.faction;
+  return (f && g.players?.find(p => String(p.faction).toUpperCase() === String(f).toUpperCase())?.faction) || null;
+};
+
 /** Every Commander (commander.js) in this game. */
 export const commandersOf = game => (game?.commander ? [game.commander] : game?.seats ? [...game.seats.values()] : NONE);
 

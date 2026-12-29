@@ -19,6 +19,7 @@ import { BattleSession, startRelay } from '../../war/battlerelay.mjs';
 import { TacticalStream } from '../../public/js/game/tacticalstream.js';
 import { UNIT, ABILITY } from '../../public/js/game/spacerecord.js';
 import { tallyText } from '../../public/js/game/war/battletally.js';
+import { leaveText } from '../../public/js/game/war/leaveline.js';
 import { portraitsFor, stockRef } from '../../public/js/game/war/portraits.js';
 
 const arg = (k, d = null) => (process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : d);
@@ -54,6 +55,7 @@ const { Commander, FLAGSHIPS, newCommanderState, typeLabel } = await import('../
   { hostilePlace } = await import('../../public/js/game/airoute.js'),
   { bypassRoute } = await import('../../public/js/game/war/bypass.js'),
   { clock, wayText, wayTo } = await import('../../public/js/game/war/wayfinding.js'),
+  { claimLeft } = await import('../../public/js/game/war/capture.js'),
   { foughtText } = await import('../../public/js/game/war/multiside.js'),
   { heardOf, lookOut, sorted, whereSeen } = await import('../../public/js/game/war/sightings.js'),
   { arrivalSeconds } = await import('../../public/js/game/war/officersight.js'),
@@ -61,6 +63,7 @@ const { Commander, FLAGSHIPS, newCommanderState, typeLabel } = await import('../
   { ERAS } = await import('../../public/js/game/war/eras.js'),
   { WIN_SHARE, warStandings } = await import('../../public/js/game/war/warend.js'),
   { holdTime, goalHeld, mayMiss } = await import('../../public/js/game/war/ai/goals.js'),
+  { forgeLine } = await import('../../public/js/game/war/ai/cismissions.js'),
   { parseAbilities } = await import('../../public/js/game/abilities.js');
 
 const key = x => String(x || '').toUpperCase(),
@@ -160,7 +163,10 @@ class Player {
       this.called = (this.called || 0) + 1; // (whoever hosts the war, and watches it: that ends a wait)
       return `THE HOST SAYS [${CHANNELS[ch].name}]${who === HOST_NAME ? '' : ', as ' + who.replace(/ \(host\)$/, '')}: ${line}`;
     }
-    if (kind === 'built') return `${label(db.type(args[0]))} is finished and has joined your fleet.`;
+    if (kind === 'built') {
+      const [type, p, comes] = args;
+      return `${label(db.type(type))} is finished ${p === undefined ? 'and has joined your fleet' : comes ? `at ${at(p)}, away from your fleet, and will fly to it` : `at ${at(p)}. It is NOT with your fleet: there is no free way, so it waits there. See: call`}.`;
+    }
     if (kind === 'broken') return `The battle at ${at(args[0])} broke off. It waits on the map again.`;
     if (kind === 'fought') {
       const [p, had, left, who, after] = args;
@@ -225,6 +231,7 @@ class Battle {
       this.pid = m.me;
       for (const s of m.list) this.types.set(s.wid, s);
     } else if (m.k === 'war-officers') this.officers = m;
+    else if (m.k === 'war-leave') this.leave = m.state || null;
     else if (m.k === 'war-tally') this.tally = m.rows;
     else if (m.k === 'ss-why') this.said.push(String(m.t));
   }
@@ -292,6 +299,19 @@ class Battle {
 }
 
 const km = v => (v / 1000).toFixed(1);
+/** What holds the fleet in the battle, or how long until it jumps, by the numbers of the list; '' when there is nothing to say. */
+function leaveLine(P) {
+  const { leave } = P.battle || {};
+  if (!leave) return '';
+  if (leave.s !== 'held') return `${leaveText(leave)}.`;
+  const all = P.see(() => P.battle.list()),
+    me = P.battle.big(all).find(u => u.mine),
+    by = leave.by.map(id => {
+      const u = all.find(x => x.id === id);
+      return u ? `#${id} ${label(u.type)}${me ? ` ${km(Math.hypot(u.x - me.x, u.y - me.y))} away` : ''}` : 'one out of your sight';
+    });
+  return `${leave.asked ? 'YOUR RETREAT IS HELD' : 'You can’t retreat now'} by the gravity well of: ${by.join('; ')}. Destroy ${by.length > 1 ? 'them' : 'it'} to jump out.${leave.asked ? ' Your order stands, no need to repeat it.' : ''}`;
+}
 function battleView(P) {
   const B = P.battle;
   if (!B) return battleNear(P) || 'You are not in a battle.';
@@ -347,9 +367,10 @@ function battleView(P) {
       `HOW IT STANDS  ${tallyText(B.tally, B.team ?? null, (i, f) => side(f ?? B.setup.teamFactions?.[i] ?? B.setup.players.find(p => p.team === i)?.faction))}`,
     built.length && `What they have built here still stands, and holds them in the battle: ${built.slice(0, 6).map(short).join('; ')}`,
     loose.length && `Enemy squadrons ${loose.length}, nearest ${loose.slice(0, 3).map(u => `#${u.id} ${label(u.type)} ${km(Math.hypot(u.x - lead.x, u.y - lead.y))} away`).join('; ')}`, // prettier-ignore
+    leaveLine(P),
     ...B.said.splice(0).map(t => 'The battle says: ' + t),
     first &&
-      'Orders: attack <who> <enemy #> · move <who> <x> <y> [attack] · guard <who> <friend #> · stop <who> · ability <who> <NAME> [target #] · officer <number> · retreat. <who> is all, ships, fighters, or numbers such as 12,15'
+      'Orders: attack <who> <enemy #> · move <who> <x> <y> [attack] · guard <who> <friend #> · stop <who> · ability <who> <NAME> [target #] · officer <number> · retreat (the whole fleet: 30 s without firing, then it jumps; retreat cancel). <who> is all, ships, fighters, or numbers such as 12,15'
   ]
     .filter(Boolean)
     .join('\n');
@@ -384,9 +405,11 @@ async function battleOrder(P, c, a) {
   if (!B?.shot) return battleNear(P) || 'You are not in a battle.';
   const cmd = o => B.up({ k: 'ss-cmd', cmd: o });
   if (c === 'retreat') {
-    cmd({ c: 'retreat' });
+    const stay = /^(stay|cancel|off)$/i.test(a[0] || '');
+    if (a[0] && !stay) return 'retreat takes your whole fleet out; single ships cannot leave. Type: retreat, or: retreat cancel';
+    cmd({ c: 'retreat', stay });
     await sleep(800);
-    return ['Your fleet has been told to leave as soon as it may. It can still be shot at until it jumps.', ...B.said.splice(0)].join('\n');
+    return [...B.said.splice(0), leaveLine(P)].filter(Boolean).join('\n') || 'No retreat is under way.';
   }
   const reserve = (B.shot.players.find(p => p[0] === B.pid)?.[5] || '').split('|').filter(Boolean);
   if (c === 'officer') {
@@ -487,7 +510,8 @@ function worldLine(p, me) {
     p.spaceLevel && found(p) ? `station level ${p.spaceLevel}` : '',
     `income ${n0(displayIncome(g, p))}`,
     fleetsAt(p, me),
-    zoneText(p)
+    zoneText(p),
+    p.warClaim && !game.warZones.at(p.index) ? `BEING CLAIMED by ${side(p.warClaim.by)}, theirs in ${Math.ceil(claimLeft(g, p))} s if they stay and nobody comes to fight for it` : ''
   ]
     .filter(Boolean)
     .join(' | ');
@@ -526,6 +550,22 @@ setInterval(() => {
     }
 }, 2000);
 
+/** The stacks of a commander's ships that aren't with their fleet (decision 445). */
+const apartOf = c => {
+  const main = c.fleet();
+  return c.fleets().filter(f => f !== main);
+};
+function apartText(c) {
+  return apartOf(c)
+    .map(f => {
+      const n = f.units.filter(u => c.owns(u) && !u.dead && isLiving(u)).length;
+      return n
+        ? `NOT WITH YOUR FLEET: ${n} of your ships ${f.leg ? `under way to ${world(g.planets[f.dest])}` : `at ${world(g.planets[f.planet])} (call: they come to your fleet)`}.`
+        : '';
+    })
+    .filter(Boolean)
+    .join('\n');
+}
 function battleNear(P) {
   const c = P.c;
   if (!c) return '';
@@ -536,7 +576,9 @@ function battleNear(P) {
   if (v.id === null)
     return v.ready
       ? `You are going into the battle at ${at}${v.starts === null ? '' : ` in ${v.starts} s`}. Type: wait 15`
-      : `YOUR FLEET IS AT A BATTLE that waits at ${at}. "fight" to command it yourself, "go <world>" to slip away, or do nothing: then your ships fight it without your orders, and may all be lost. ${zoneText(g.planets[v.p])}`;
+      : v.apart
+        ? `${v.apart} of your ships, AWAY FROM YOUR FLEET, are at ${at}, where a battle waits. "fight" to command them, "call" to have them come to your fleet, or do nothing. ${zoneText(g.planets[v.p])}`
+        : `YOUR FLEET IS AT A BATTLE that waits at ${at}. "fight" to command it yourself, "go <world>" to slip away, or do nothing: then your ships fight it without your orders, and may all be lost. ${zoneText(g.planets[v.p])}`;
   if (v.open) return v.inside ? '' : 'You are watching this battle. "warp" brings your fleet in.';
   return `A battle is being fought at ${at}. "fight" to ${v.inside ? 'command your ships in it' : 'watch it, then "warp" to bring your fleet in'}.`;
 }
@@ -549,7 +591,7 @@ function missionLines(P) {
         list
           .map(m => {
             const { title, text } = missionWords(g, m);
-            return `  ${title}: ${text} ${m.xp} XP${m.bonus ? ` and ${bonusWords(m.bonus)}` : ''}${!isEraMission(m) ? `, within ${clock(m.left)}` : ''}${m.part ? '. You have a part in it' : ''}.`;
+            return `  ${title}: ${text} ${m.xp} XP${m.bonus ? ` and ${bonusWords(m.bonus)}` : ''}${!isEraMission(m) && m.left !== undefined ? `, within ${clock(m.left)}` : ''}${m.part ? '. You have a part in it' : ''}.`;
           })
           .join('\n')
     : '';
@@ -563,7 +605,8 @@ function status(P) {
     rank = rankOf(s),
     era = game.ai.era,
     cyc = fiscalCycleSeconds(),
-    mine = game.ai.chains?.[key(c.faction)];
+    mine = game.ai.chains?.[key(c.faction)],
+    forge = forgeLine(game.ai, g, c.faction, world);
   const ships = {},
     lost = { ships: 0, pop: 0 }; // in a battle that goes on (decision 360)
   for (const x of c.fleets())
@@ -585,6 +628,7 @@ function status(P) {
         ? `Under way to ${world(g.planets[f.dest ?? f.leg.b] || g.planets[f.leg.b])}.`
         : `At ${p ? worldLine(p, c.faction) : 'nowhere'}`
       : 'You have no fleet now.',
+    apartText(c),
     shapeText(c),
     c.pointsLeft() ? `${c.pointsLeft()} skill points to spend: skills` : '',
     perksOwed(s) > 0 ? `${perksOwed(s)} perk to pick: perks` : '',
@@ -593,14 +637,15 @@ function status(P) {
     era && ERAS[era.level]
       ? !ERAS[era.level + 1]
         ? `ERA ${era.level}: ${ERAS[era.level].name}, the last one: no more goals for it. ${WINNING}`
-        : `ERA ${era.level}: ${ERAS[era.level].name}. The next begins when two of the three main factions are ready (worlds count once held for ${holdTime(era.level) / 60} min).${mayMiss(mine) > 0 ? ` You may leave ${mayMiss(mine)} of them unmet.` : ''} Your faction's goals:\n` +
+        : `ERA ${era.level}: ${ERAS[era.level].name}. The next begins when two of the main factions are ready (worlds count once held for ${holdTime(era.level) / 60} min).${mayMiss(mine) > 0 ? ` You may leave ${mayMiss(mine)} of them unmet.` : ''} Your faction's goals:\n` +
           (mine?.checks || [])
             .map(
               k =>
                 `  [${k.done ? 'x' : ' '}] ${k.label}${k.done ? '' : goalHeld(game.ai, k) ? ` (held ${goalHeld(game.ai, k).map(clock).join(' of ')}: keep it until then)` : k.need > 1 ? ` (${k.have} of ${k.need})` : ''}${k.at?.length && !k.done ? '. Worlds: ' + k.at.map(i => world(g.planets[i]) + (same(g.planets[i].owner, c.faction) ? ' (yours)' : '')).join(', ') : ''}`
             )
             .join('\n')
-      : ''
+      : '',
+    forge ? `ALSO: ${forge.label} (${forge.held ? 'held' : 'not yet'}).` : ''
   ]
     .filter(Boolean)
     .join('\n');
@@ -608,11 +653,11 @@ function status(P) {
 
 const HELP = `You command one fleet in a war that goes on in real time. The computer runs the rest of your faction.
 GALAXY   status (also your side's missions and goals) · missions · map [jumps] (around your fleet) · world <name> · front (your side's threatened worlds, and battles) · factions · players
-FLEET    go <world> · go <world> past (Rebels and Underworld: past enemy worlds to one of your side's) · fight · warp · leave (a battle)
-YARD     build (what this yard offers) · build <type> [how many] · orders · cancel <number> · sell <type> [how many] (half its price back, frees population) · swap (another flagship) · swap <type> · modules · fit <module> <slot> · refit (upgrades for your whole fleet, never lost: what spare credits are for) · refit <id>
-DONATE   donate (what your side saves for and could use) · donate project <credits> · donate chest <credits> (ships for its fleets) · donate flagship <credits> [type] · donate world <credits> <world> (its station, guns and garrison). At least 1,000; final; for credits your own fleet has no use for
+FLEET    go <world> · go <world> past (Rebels, CIS and Underworld: past enemy worlds to one of your side's) · call (ships of yours elsewhere come to your fleet) · fight · warp · leave (a battle)
+YARD     build (what this yard offers) · build <type> [how many] · orders · rush <number> (an order ready at once, for up to its price again) · cancel <number> · sell <type> [how many] (half its price back, frees population) · swap (another flagship) · swap <type> · modules · fit <module> <slot> · refit (upgrades for your whole fleet, never lost: what spare credits are for) · refit <id>
+DONATE   donate (what your side saves for and could use) · donate project <credits> · donate chest <credits> (ships for its fleets) · donate flagship <credits> [type] · donate world <credits> <world> (its station, guns and garrison) · donate auto <credits> (each payday, all you have over that goes to the chest) · donate auto off. At least 1,000; final; for credits your own fleet has no use for
 CARDS    pazaak (credits on a game of cards; GAMBLING, you can lose it all) · pazaak <stake> · card <number> [minus] · draw · stand
-YOU      portrait (the list) · portrait <name> · skills · skill <tree> <option> · perks · perk <id> · powers · power <id> [target] · respec
+YOU      portrait (the list) · portrait <name> · skills · skill <tree> <option> · perks · perk <id> · powers · power <id> [target] (power hire: a mercenary fleet, for a large sum) · respec
 TALK     say <text> (everyone, wherever they are) · say @faction <text> (your side only, wherever they are: plans, calls for help) · say @here <text> (everyone where you are: on the map, or in your battle) · say @here-faction <text> (your side there) · name <text>
 TIME     wait <seconds, up to ${WAIT}> (comes back by itself when something needs you: a battle, contact, a ship badly hurt, an arrival, a finished order)
 SEVERAL  put ; between commands to give them in one go: build Despot_CU 2; say on my way; wait ${WAIT}. When one of them is refused, a wait after it is skipped
@@ -760,6 +805,26 @@ const COMMANDS = {
     const ok = P.order({ c: 'move', f: ['n', f.nid], to: p.index, path: past ? null : path, pass: past ? by.path : null });
     return ok ? `Under way to ${world(p)}${by?.toll ? ` for ${n0(by.toll)} credits` : ''}, ${wayText(g, { path: path || by.path, seconds: arrivalSeconds(g, f) })}.${building.length ? ' Your unfinished orders are cancelled and refunded.' : ''}` : 'The fleet can’t go there.'; // prettier-ignore
   },
+  call(P) {
+    const c = P.c,
+      main = c?.fleet();
+    if (!main) return 'You have no fleet.';
+    const away = apartOf(c).filter(f => !f.leg);
+    if (!away.length) return 'All your ships are with your fleet, or on their way to it.';
+    if (main.leg) return 'Your fleet is under way: call them once it has arrived.';
+    return away
+      .map(f => {
+        const from = world(g.planets[f.planet]);
+        if (seats.battles.committed(f)) return `Those at ${from} are in a battle.`;
+        const path = findPath(g, f.planet, main.planet, null, routeFor(f, c.faction)),
+          by = path?.length ? null : bypassRoute(g, f, main.planet, { known: found });
+        if (!path?.length && !by) return `There is no way from ${from} to your fleet: ${wayText(g, wayFor(f, main.planet), world)}.`;
+        return P.order({ c: 'move', f: ['n', f.nid], to: main.planet, path: by ? null : path, pass: by ? by.path : null })
+          ? `Those at ${from} are coming${by?.toll ? ` for ${n0(by.toll)} credits` : ''}.`
+          : `Those at ${from} can't come now.`;
+      })
+      .join('\n');
+  },
   build(P, [name, n]) {
     const c = P.c,
       y = c?.yard();
@@ -772,14 +837,22 @@ const COMMANDS = {
     const want = +n || 1;
     for (let i = 0; i < Math.min(5, want) && P.order({ c: 'build', p: y.index, type: t.name }); i++) done++;
     return done
-      ? `${done} ordered${done < want ? (done === 5 ? ' (five at a time)' : `, no more${why(c.block(y, t))}`) : ''}. ${n0(c.state.credits)} credits left. The yard builds them one after another; ${c.skillFx().train ? 'You may leave: they fly to your fleet when they are done.' : 'stay here until they are done.'}`
+      ? `${done} ordered${done < want ? (done === 5 ? ' (five at a time)' : `, no more${why(c.block(y, t))}`) : ''}. ${n0(c.state.credits)} credits left. The yard builds them side by side; ${c.skillFx().train ? 'You may leave: they fly to your fleet when they are done.' : 'stay here until they are done.'}`
       : no(`Not ordered${why(c.block(y, t))}.`);
   },
   orders: P =>
     g.planets
       .flatMap(p => (P.c ? (p.production?.space || []).filter(q => P.c.ordered(q)) : []))
-      .map((q, i) => `  ${q.orderId}: ${label(q.type)}, ${Math.round(q.left)} s${i ? ' once those before it are done' : ' left'}`)
+      .map(q => `  ${q.orderId}: ${label(q.type)}, ${Math.round(q.left)} s left${P.c.rushBlock(g.planets[q.planet], q) ? '' : `, or rush ${q.orderId} for ${n0(P.c.rushCost(q))} credits`}`)
       .join('\n') || 'Nothing on order.',
+  rush(P, [id]) {
+    const y = P.c && g.planets.find(p => p.production?.space?.some(q => P.c.ordered(q) && q.orderId === +id)),
+      q = y?.production.space.find(x => P.c.ordered(x) && x.orderId === +id);
+    if (!q) return no('No such order. See: orders');
+    const block = P.c.rushBlock(y, q);
+    if (block) return no(block);
+    return P.order({ c: 'rush', p: y.index, id: +id }) ? `${label(q.type)} is ready in a few seconds. ${n0(P.c.state.credits)} credits left.` : no('That can’t be done now.');
+  },
   cancel(P, [id]) {
     const y = P.c && g.planets.find(p => p.production?.space?.some(q => P.c.ordered(q) && q.orderId === +id));
     return y && P.order({ c: 'cancel', p: y.index, id: +id }) ? 'Cancelled and refunded.' : 'No such order.';
@@ -834,6 +907,11 @@ const COMMANDS = {
         `world: a world's station, guns and garrison${v.worlds.length ? '; ' + v.worlds.map(w => `${world(g.planets[w.p])} ${n0(w.left)} not spent yet`).join(', ') : ''}.`,
         `Your side's treasury: ${n0(v.treasury)}. You have ${n0(c.state.credits)}. Given so far: ${n0(v.total)}${v.by.length ? ` (${v.by.map(b => `${b.name} ${n0(b.n)}`).join(', ')})` : ''}.`
       ].join('\n');
+    if (kind === 'auto') {
+      const keep = /^off$/i.test(n || '') ? null : Math.floor(+String(n).replace(/[,$]/g, ''));
+      if (!P.order({ c: 'overflow', n: keep })) return no('donate auto <credits to keep>, or donate auto off');
+      return keep === null ? 'Off.' : `Each payday, what you have over ${n0(keep)} credits goes to your side's war chest.`;
+    }
     const amount = Math.floor(+String(n).replace(/[,$]/g, '')),
       name = to.join(' '),
       p = kind === 'world' ? lookup(name) : null;
@@ -1124,7 +1202,7 @@ if (saveFile)
     log({ saved: Math.round(g.time), ms: Math.round(performance.now() - began) });
   }, 500);
 
-const SIDES = { empire: 'EMPIRE', rebels: 'REBELALLIANCE', underworld: 'CRIMINALUNDERWORLD' };
+const SIDES = { empire: 'EMPIRE', rebels: 'REBELALLIANCE', underworld: 'CRIMINALUNDERWORLD', cis: 'CIS' };
 /** Seat `host`: it plays nothing, sees everything, and speaks as the host (never tell a side what it can't see itself). */
 const HOSTING = {
   overview() {
@@ -1195,7 +1273,7 @@ const server = http.createServer((req, res) => {
       try {
         answer = Object.hasOwn(HOSTING, c || '')
           ? HOSTING[c](rest.trim())
-          : 'overview · goals · say <text> · say @empire|@rebels|@underworld <text> · tell <seat> <text>';
+          : 'overview · goals · say <text> · say @empire|@rebels|@underworld|@cis <text> · tell <seat> <text>';
       } catch (e) {
         console.error('command failed:', line, e);
         answer = 'The table broke on that. It has been noted.';

@@ -257,6 +257,40 @@ function sectorFleet(g, ai, side, home, n = 10) {
 }
 
 {
+  // decision 436: everyone who can comes to the capital together, also from a hold or a refit and from further away
+  const main = (g, ai, side, home, n, task) => {
+    const ef = park(g, 'Empire', home, n),
+      fleet = ai.newFleet(side, 'main', home, { task });
+    for (const u of ef.units) fleet.members.add(u.nid);
+    return fleet;
+  };
+  const war = foes => {
+    const g = galaxy(),
+      { ai, side, think } = stand(g);
+    const a = main(g, ai, side, 1, 8, { kind: 'hold', target: 1, since: 0 }),
+      b = main(g, ai, side, 5, 8, { kind: 'refit', target: 5, since: 0 });
+    const threat = park(g, 'RebelAlliance', 0, foes);
+    think();
+    return { g, ai, think, a, b, threat };
+  };
+  const { g, think, a, b, threat } = war(14);
+  assert.deepEqual(
+    [a.task?.kind, a.task?.target, b.task?.kind, b.task?.target],
+    ['defend', 0, 'defend', 0],
+    'both come, though neither is enough alone'
+  );
+  think(700);
+  assert.deepEqual([a.task?.kind, b.task?.kind], ['defend', 'defend'], 'and stay for as long as it is attacked');
+  g.fleets.splice(g.fleets.indexOf(threat), 1);
+  think();
+  assert.ok(![a, b].some(f => f.task?.kind === 'defend'), 'then they are free again');
+  const few = war(7);
+  assert.ok(few.a.task?.target === 0 && few.b.task?.kind !== 'defend', 'no more than it takes');
+  const lost = war(60);
+  assert.ok(![lost.a, lost.b].some(f => f.task?.kind === 'defend'), 'and none where all of them would be lost with it');
+}
+
+{
   // a raid breaks off to defend a planet of its sector, and goes home once the threat is gone
   const g = galaxy();
   const { ai, side, think } = stand(g);

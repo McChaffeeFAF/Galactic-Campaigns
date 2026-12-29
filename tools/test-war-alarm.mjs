@@ -91,6 +91,14 @@ assert.deepEqual(step(), ['lost Coruscant_GC']);
 assert.deepEqual(step(), []);
 planets[0].owner = 'Empire';
 assert.deepEqual(step(), ['back Coruscant_GC']);
+assert.equal(told[0][2].first, false);
+// a capital that was never theirs, as far as this war knows (Mustafar in a war from before it was the CIS's)
+planets.push(planet('Mustafar_GC', 'Pirates', 5));
+g.players.push({ faction: 'CIS', home: -1 });
+assert.deepEqual(step(), []);
+planets[5].owner = 'CIS';
+assert.deepEqual(step(), ['back Mustafar_GC']);
+assert.equal(told[0][2].first, true);
 
 // other worlds have no alarm, until a Death Star is built there
 zones.set(1, { attacker: 'RebelAlliance', defender: 'Empire', since: g.time, until: g.time + 180 });
@@ -144,6 +152,9 @@ assert.match(said(new Page('Empire'), ...attack), /^Coruscant_GC, your capital, 
 assert.equal(said(new Page('RebelAlliance'), ...attack), undefined, 'enemies are not told');
 for (const side of ['RebelAlliance', 'Empire'])
   assert.match(said(new Page(side, { galaxy: { observer: true } }), ...attack), /the EMPIRE's capital/, 'who watches is, as no side');
+const back = first => said(new Page('CIS'), 'back', planets[5], { faction: 'CIS', capital: true, first });
+assert.equal(back(true), 'Mustafar_GC is yours, a capital of your side.');
+assert.equal(back(false), 'Mustafar_GC is yours again.');
 const battle = new Page('Empire'),
   inBattle = new Page('Empire', { warLink: { battle: { current: { frame: { contentWindow: { game: battle } } } } } });
 said(inBattle, ...attack);

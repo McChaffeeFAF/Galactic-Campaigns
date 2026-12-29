@@ -6,6 +6,7 @@
 // no such list and keeps the heroes it has. Once a hero has arrived, deaths and returns are Remake's own.
 import { db } from '../../gamedata.js';
 import { placeStartingForce } from '../galaxy.js';
+import { hostile } from './multiside.js';
 import { shroudCalls } from './shroud.js';
 
 const key = x => String(x || '').toUpperCase();
@@ -21,8 +22,13 @@ export const ERA_HEROES = [
 /** A new war: every hero of the list is still to come. */
 export const heroesToCome = () => ERA_HEROES.map(h => h.type);
 
-/** Where a hero arrives: the faction's capital while it holds it, else its richest world. */
-export function arrivalPlanet(g, faction) {
+/** A faction's seat: its capital while it holds it, else its richest world. With `quiet`, of the worlds with no enemy in orbit, if any. */
+export function arrivalPlanet(g, faction, quiet = false) {
+  if (quiet) {
+    const foes = new Set(g.fleets.filter(f => !f.leg && f.units.length && hostile(faction, f.owner)).map(f => f.planet)),
+      at = arrivalPlanet({ ...g, planets: g.planets.map(p => (foes.has(p.index) ? null : p)) }, faction);
+    if (at) return at;
+  }
   const mine = p => p && !p.destroyed && !p.background && !p.warPlaceholder && key(p.owner) === key(faction);
   const home = g.planets[g.players.find(p => key(p.faction) === key(faction))?.home];
   if (mine(home)) return home;
@@ -39,7 +45,7 @@ export function tendEraHeroes(ai, { find = n => db.type(n), place = placeStartin
   let changed = false;
   for (const [k, h] of waiting) {
     if (level < h.from && !(h.called && shroudCalls(ai))) continue;
-    const at = arrivalPlanet(g, h.faction),
+    const at = arrivalPlanet(g, h.faction, true),
       type = find(h.type);
     if (!type) waiting.delete(k); // not in this version of the mod
     if (!at || !type) continue;

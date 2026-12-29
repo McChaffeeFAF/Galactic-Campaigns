@@ -57,7 +57,14 @@ const icons = {
   SUPER_LASER: 'fire_energy_weapon',
   DEVOUR: 'drain_life', // Galactic War fork: Darth Nihilus (war/devour.js)
   MASS_SHADOW: 'weaken_enemy', // Galactic War fork (war/shadowwell.js)
+  SPELL_OF_STORM: 'weaken_enemy', // Galactic War fork (war/storm.js)
+  FORCE_STRIKE: 'fire_energy_weapon', // Galactic War fork (war/forcestrike.js)
   SIEGE_SALVO: 'barrage_area', // Galactic War fork (war/siegesalvo.js)
+  THEATRE_SHIELD: 'power_to_shields', // Galactic War fork (war/separatists.js)
+  // Galactic War fork (war/droids.js)
+  ASSASSINATION_PROTOCOL: 'all_ships_concentrate_fire',
+  BOARDING_PARTY: 'capture_vehicles',
+  OVERRIDE: 'corrupt_systems',
   LASER_DEFENSE: 'laser_defense',
   FORCE_CONFUSE: 'force_confuse',
   LEECH_SHIELDS: 'leech_shields',

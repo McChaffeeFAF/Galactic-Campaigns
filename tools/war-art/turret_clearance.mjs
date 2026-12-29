@@ -260,7 +260,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     files = asked.length
       ? asked.map(f => pathToFileURL(f))
       : readdirSync(art)
-          .filter(f => /(DREADNOUGHT|VENGEANCE|TF_CARRIER|TF_CARRIER_PLAIN|MASS_SHADOW_GENERATOR)\.ALO/.test(f))
+          .filter(f => /(DREADNOUGHT|VENGEANCE|INTRANSIGENT|DISSIDENT|TF_CARRIER|TF_CARRIER_PLAIN|MASS_SHADOW_GENERATOR)\.ALO/.test(f))
           .map(f => new URL(f, art)),
     all = {};
   for (const file of files) {

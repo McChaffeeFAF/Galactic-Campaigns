@@ -10,6 +10,7 @@ import { composeTurn } from './hardpoints.js';
 import { battleOdds, kingTick } from './officerraids.js';
 import { isCapital } from './skills.js';
 import { officersOf } from './commanders.js';
+import { orderly } from './herobattle.js';
 
 /** PROVISIONAL: seconds, map units and angles the design left open. */
 export const TACTICS = {
@@ -114,7 +115,7 @@ export function retreatPace(w, player, list) {
     else if (sk.pin > pin && s && !s.dead && !s.hyper && player.team !== s.player.team)
       if ((list || []).some(e => !e.dead && near(e.isSquad ? e.fighters?.[0] || e : e, s))) pin = sk.pin;
   }
-  return own / (1 + pin);
+  return (own / (1 + pin)) * orderly(w, player); // (Gilad Pellaeon, herobattle.js)
 }
 
 const isAlly = (wc, w, p) => p.id !== wc.pid && p.id >= 0 && w.players.find(q => q.id === wc.pid)?.team === p.team;

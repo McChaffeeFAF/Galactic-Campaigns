@@ -20,6 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BattleSession, startRelay } from './battlerelay.mjs';
 import { Seating } from './battleseating.mjs';
+import { Unheard } from './unheard.mjs';
 import { warNearestArrival } from '../public/js/game/war/arrivals.js';
 import { warCodec } from '../public/js/game/war/battlepatch.js';
 
@@ -438,12 +439,23 @@ export async function hostBattle(
   if (realtime) {
     let last = performance.now(),
       failed = NaN,
+      told = 0,
       owed = 0;
+    // (decision 447: with nobody receiving it the battle waits)
+    const unheard = seating && new Unheard(net.battle.stream.publisher.connections, () => seating.playing());
     const loop = () => {
       if (stopped) return;
       const now = performance.now();
       owed = Math.min(owed + ((now - last) / 1000) * pace, 4 * TICK * pace);
       last = now;
+      if (unheard?.holds(now)) {
+        owed = 0;
+        // (who lost a picture asks for a new one, and the steps that send them stand still)
+        if (now - told > 500) {
+          told = now;
+          net.battle.stream.publish();
+        }
+      }
       while (owed >= TICK) {
         // a failing step is logged and the battle goes on: one bad step must not take every player's battle down
         try {
@@ -513,7 +525,7 @@ class WarSpaceNet extends SpaceNet {
     if (m && m.k === 'ss-cmd') {
       // (leaving a hosted war's battle, and thinking better of it: decision 158)
       if (m.cmd?.c === 'retreat' && this.seating && this.seatOf(from)) {
-        const why = this.seating.retreat(from);
+        const why = this.seating.retreat(from, !!m.cmd.stay);
         return why && this.session.send(from, { k: 'ss-why', t: why });
       }
       // (and of a commander's own: the officer's abilities and auto command)

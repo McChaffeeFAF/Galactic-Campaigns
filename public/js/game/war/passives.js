@@ -13,7 +13,7 @@
 // average, and it draws no random number. Enhance_Defense isn't here: the mod leaves it switched off on its ships.
 import { bomberType } from './bomberroom.js';
 import { isHeroCraft } from './herocraft.js';
-import { HUNTER, isHunter } from './heroshipdata.js';
+import { FEUDS, heroOf, HUNTER, isHunter } from './heroshipdata.js';
 
 /** What a bomber's warhead does to a ship or station, times the mod's. PROVISIONAL. */
 export const BOMBER_WARHEAD = { damage: 3 };
@@ -50,6 +50,12 @@ function passivesOf(type) {
   return p;
 }
 
+/** Whether `target` is the ship of the one hero that the hero on `by` is after (heroshipdata.js FEUDS). */
+export function isFoe(by, target) {
+  const f = FEUDS[heroOf(by?.name)?.hero];
+  return !!f && (heroOf(target?.name)?.hero === f.hero || !!f.types?.includes(target?.name));
+}
+
 const HEAVY_SHOT = /MISSILE|TORPEDO|ROCKET|BOMB/i;
 
 /** What a hit on a `target` type from a ship of type `by` with the projectile `proj` is multiplied by. */
@@ -67,6 +73,7 @@ export function passiveHit(target, by, proj) {
     const cats = target.categories();
     if (cats.has('SUPER') || cats.has('DREADNOUGHT')) k *= HUNTER.prey;
   }
+  if (by && isFoe(by, target)) k *= FEUDS[heroOf(by.name).hero].damage; // decision 440
   const w = by ? passivesOf(by) : none;
   if (w.bonus) {
     const cats = target.categories();

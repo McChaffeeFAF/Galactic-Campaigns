@@ -18,6 +18,8 @@
 //   a save replays it). When the front is further out than that, he moves up: he bases his fleet at the Underworld's own world
 //   nearest a battle it can win, and comes back when the capital is attacked or the world is lost (decision 362). In a hosted war
 //   he also joins a battle that is being fought already, as any ship that comes late does (decision 358).
+// - General Kalani leads the CIS (decision 469) as Mon Mothma leads the Rebels: at the capital, and out to a battle within two jumps
+//   that he turns or that is close. His Analysis is worth more the longer a battle lasts, which a close one does.
 // - On any outing, a leader whose side's odds at the battle fall below RETREAT_ODDS goes home, as
 //   other fleets retreat.
 // Battles to join are the war's conflict zones (war/conflictzones.js), held on the server and in the
@@ -37,7 +39,8 @@ const key = x => String(x || '').toUpperCase();
 export const LEADERS = {
   EMPIRE: { hero: 'palpatine', temper: 'strike' },
   REBELALLIANCE: { hero: 'mothma', temper: 'support' },
-  CRIMINALUNDERWORLD: { hero: 'zann', temper: 'aggressive' }
+  CRIMINALUNDERWORLD: { hero: 'zann', temper: 'aggressive' },
+  CIS: { hero: 'kalani', temper: 'support' }
 };
 /** Population of the escort besides the leader's ship (decision 90). */
 export const ESCORT_POP = 150;
@@ -278,6 +281,7 @@ export function createLeaders(ai) {
       return;
     }
     if (pos(fleet, at) !== fleet.home) return;
+    if (fleet.home === ai.player(side.faction)?.home && t().attackers(fleet.home, side.faction) > 0) return; // the capital first (decision 436)
     const temper = LEADERS[key(side.faction)].temper;
     if (temper === 'strike') strike(side, at, fleet);
     else if (temper === 'support') support(side, at, fleet);

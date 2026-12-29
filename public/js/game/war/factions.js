@@ -14,8 +14,8 @@ import { placeStartingForce } from '../galaxy.js';
 /** Factions the war takes off the map, and who gets what they held. */
 export const WAR_REMOVED_FACTIONS = ['Warlords', 'Republic', 'Cartels', 'Rebel'];
 export const WAR_INDEPENDENTS = 'Independents';
-/** The war's own faction colours (decision 338): the mod gives the Independents the very yellow of the Zann Consortium. */
-export const WAR_COLOURS = { Independents: '255, 92, 200, 255' };
+/** The war's own faction colours (decision 338): the mod gives the Independents the very yellow of the Zann Consortium. Decision 469: and the CIS a navy too dark to read, and any lighter blue is the Empire's or the CSA's: teal. */
+export const WAR_COLOURS = { Independents: '255, 92, 200, 255', CIS: '45, 212, 170, 255' };
 export function applyWarColours(db, colours = WAR_COLOURS) {
   for (const [name, colour] of Object.entries(colours)) {
     const f = db.faction(name);

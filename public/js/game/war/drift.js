@@ -12,7 +12,7 @@
 // Pure arithmetic on the ship's own state, without random draws: every peer gets the same.
 
 import { mega } from './helm.js';
-import { hullOf, reachOf, unitBox } from './hulls.js';
+import { boxAt, hullOf, hullReach, slicesOf } from './hulls.js';
 
 /** The one place to tune it; `on: false` parks ships as the engine does. */
 export const DRIFT = {
@@ -25,6 +25,7 @@ export const DRIFT = {
   leg: 0.9, // radians around the target per leg
   near: 0.72, // the ring it keeps to, as shares of its firing distance (decision 420: further out, so there is room on it; 0.55 to 0.8 before)
   far: 0.92,
+  big: 0.7, // the rings around a mega ship, as a share of the others: there is room all round her (decision 453)
   most: 0.98, // further out only where a mega ship's hull is in the way
   turnOver: 0.5, // the next leg starts once this share of the leg is left
   edge: 300, // and none goes this near the map's edge
@@ -41,18 +42,23 @@ const inside = (w, p) =>
 function clear(w, u, p) {
   for (const o of w.solid || []) {
     if (o === u || o.dead || o.hyper || !mega(o)) continue;
-    const b = unitBox(o);
-    if (!b) continue;
-    const own = hullOf(u.type)?.hl || 0,
-      dx = p.x - b.x,
-      dy = p.y - b.y;
-    if (Math.abs(dx * b.c + dy * b.s) < b.hl + own && Math.abs(dy * b.c - dx * b.s) < b.hw + own) return false;
+    const own = hullOf(u.type)?.hl || 0;
+    for (const h of slicesOf(o.type) || []) {
+      const b = boxAt(h, o.x, o.y, o.heading || 0),
+        dx = p.x - b.x,
+        dy = p.y - b.y;
+      if (Math.abs(dx * b.c + dy * b.s) < b.hl + own && Math.abs(dy * b.c - dx * b.s) < b.hw + own) return false;
+    }
   }
   return true;
 }
 
 /** The nearest place on a bearing from `t`, from `ring` outward, that is on the map and clear; null if none is in reach. */
 function placeAt(w, u, t, b, ring, range) {
+  // (what a mega ship's size adds to the firing distance is an average of her length and beam: off her side it is less, decision 453)
+  const D = u.warDrift,
+    near = D?.guns && mega(t) ? DRIFT.big * Math.min(1, (D.guns + hullReach(t, Math.cos(b), Math.sin(b))) / range) : 1;
+  ring *= near;
   for (let r = ring; r <= Math.max(ring, range * DRIFT.most); r += range * 0.1) {
     const p = { x: t.x + Math.cos(b) * r, y: t.y + Math.sin(b) * r };
     if (inside(w, p) && clear(w, u, p)) return p;
@@ -93,27 +99,31 @@ function roomiest(w, u, t, a, dir, leg, ring, range) {
         const n = crowd(w, u, p) + (d === dir ? 0 : 0.6) + (k === 1 ? 0 : 0.05) + (r === ring ? 0 : 0.05);
         if (n < least) {
           least = n;
-          best = { x: p.x, y: p.y, dir: d, ring: r };
+          best = { x: p.x, y: p.y, dir: d, ring: Math.hypot(p.x - t.x, p.y - t.y) };
         }
         if (!n) return best;
       }
   return best;
 }
 
-/** Where a ship in firing distance of `t` (`range`, hull to hull) heads now, with its `pace`; null to stay put. */
-export function warDrift(w, u, t, range) {
+/**
+ * Where a ship in firing distance of `t` heads now, with its `pace`; null to stay put. `range` is that distance from the middle of
+ * `t`, `guns` without what its size adds.
+ */
+export function warDrift(w, u, t, range, guns = range) {
   if (!DRIFT.on || u.isFighter || u.squad || u.isSquad || u.isStructure || u.isStation || u.retreatFlight || !u.engineAlive()) return null;
   const S = u.sides || (u.sides = w.sideFirepower(u)),
     dx = u.x - t.x,
     dy = u.y - t.y,
     far = Math.hypot(dx, dy) || 1,
     D = u.warDrift?.t === t ? u.warDrift : (u.warDrift = { t, dir: 0, x: 0, y: 0, len: 0 });
+  D.guns = guns;
   if (Math.max(S[1], S[2]) < DRIFT.side * S[0]) {
     // in to the near ring bow on, then a swing out to the far ring, a new side of the target each time
-    const b = mega(t) && unitBox(t),
+    const reach = mega(t) && hullReach(t, dx / far, dy / far),
       stop = Math.max(
-        range * DRIFT.near,
-        b ? Math.min(range * DRIFT.most - 60, reachOf(b, dx / far, dy / far) + (hullOf(u.type)?.hl || 0) + 60) : 0 // (clear of a mega ship's hull)
+        (reach ? Math.min(range, guns + reach) * DRIFT.big : range) * DRIFT.near,
+        reach ? Math.min(range * DRIFT.most - 60, reach + (hullOf(u.type)?.hl || 0) + 60) : 0 // (clear of a mega ship's hull)
       );
     if (D.out && (Math.hypot(D.x - u.x, D.y - u.y) < 80 || far > range * DRIFT.far)) D.out = false;
     if (D.out) return D;

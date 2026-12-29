@@ -16,11 +16,15 @@
 import { planetCreditValue } from '../../planetstats.js';
 import { enemy } from '../../galacticrelation.js';
 import { setRebelHome } from '../rebelbase.js';
+import { REPUBLIC_CAPITALS } from '../warend.js';
 import { REBEL_BASES } from '../rebelcapitals.js';
+import { FOE_NAMES as FOES, MAINS as MAJORS } from '../mains.js';
 import { WAR_STARTS, setWarCapitals } from '../starts.js';
 import { ERAS } from '../eras.js';
 import { raiseTech } from '../../galacticproduction.js';
 import { ownHeavy } from './orbitals.js';
+import { FORGE, FORGE_TECH } from './starforge.js';
+import { forgeFound, holdForge } from './cismissions.js';
 
 const key = x => String(x || '').toUpperCase();
 const WAR_STARTS_CAPITAL = new Set(
@@ -45,7 +49,6 @@ export const LEAN_BONUS = 2;
 /** How far (hops) a minor faction looks for worlds to take and majors to strike. */
 const MINOR_REACH = 2;
 const STRIKE_REACH = 4;
-const MAJORS = ['EMPIRE', 'REBELALLIANCE', 'CRIMINALUNDERWORLD'];
 
 /**
  * Minor-faction leanings (decisions 89, 106): `planets` they favour by name, or `favours` by test;
@@ -53,20 +56,6 @@ const MAJORS = ['EMPIRE', 'REBELALLIANCE', 'CRIMINALUNDERWORLD'];
  * fall as well as their worth.
  */
 export const LEANS = {
-  CIS: {
-    planets: [
-      'Geonosis_GC',
-      'Hypori_GC',
-      'Mygeeto_GC',
-      'Muunilinst_GC',
-      'Cato_Neimoidia_GC',
-      'Serenno_GC',
-      'Raxus_GC',
-      'Felucia_GC',
-      'Saleucami_GC',
-      'Utapau_GC'
-    ]
-  },
   // decision 251: while they border the CSA, slower against the main three; the CSA are no easier for it, only first
   SITH: { planets: ['Korriban_GC', 'MalachorV_GC', 'Lehon_GC', 'Yavin_GC'], feud: { with: 'CSA', attackOdds: 0, others: 0.15 } },
   CSA: { favours: p => (planetCreditValue(p) || 0) >= 1000 || !!p.type?.bool?.('Planet_Is_Mining_Colony') },
@@ -88,11 +77,11 @@ const BASE_WORLDS = 10;
  * Each faction's named worlds by era (1 to 5): `planets` (names), `neighbours` (theirs too), `region` (a position test:
  * the REGION_TARGETS nearest the side), `regions` (that for each of several) or `select` (a function of the galaxy and side). `done` is how many of them to
  * hold: a share up to 1, or a count; `must` are ones that have to be among them. Lists that depend on who holds what
- * are fixed when the goal begins, so captures count. `also` is the rest of a main faction's checklist for the era.
+ * are fixed when the goal begins, so captures count. `toward`: those of them the computer goes for
+ * first. `ways`: what is different by the way the side goes (CIS_WAYS). `also` is the rest of a main faction's checklist for the era.
  */
 const goal = (id, label, done, what) => ({ id, label, done, ...what });
 
-const FOES = { EMPIRE: 'the Empire', REBELALLIANCE: 'the Rebels', CRIMINALUNDERWORLD: 'the Consortium' };
 /** Hold this many worlds in all. */
 const worlds = need => ({ id: 'worlds', label: `Hold ${need} worlds`, need, hold: true, have: c => c.owned.length });
 /** Win this many space battles this era, against one faction or anyone. */
@@ -128,6 +117,25 @@ const yards = need => ({
   hold: true,
   have: c => c.owned.filter(p => ownHeavy(p, c.side.faction)).length
 });
+/** The CIS's kind (decision 470): it has one sort of shipyard, and what makes one build its largest ships is the station beside it. */
+const foundryYards = need => ({
+  id: 'yards',
+  label: `Hold shipyards beside level 3 stations at ${need} worlds`,
+  need,
+  hold: true,
+  have: c =>
+    c.owned.filter(p => p.spaceLevel >= 3 && (p.orbitalStructures || []).some(u => !u.dead && key(u.type?.name) === 'GC_SHIPYARD_CIS'))
+      .length
+});
+/**
+ * Decision 470: the CIS's two ways to the far side, one of them drawn for a war: the worlds along each. A route along them costs its
+ * fleets a fraction of the usual, so it goes round the Core.
+ */
+export const CIS_WAYS = {
+  east: ['Birgis_GC', 'Ciutric_GC', 'Celanon_GC', 'Serenno_GC', 'Korriban_GC', 'Felucia_GC', 'Lianna_GC', 'Raxus_GC'],
+  west: ['Ansion_GC', 'Utegetu_Nebula_GC', 'Jedha_GC', 'Lehon_GC', 'Rattatak_GC', 'Endor_GC']
+};
+const ALONG = 0.25;
 const DEATH_STAR = 'DEATH_STAR';
 const deathStar = g => ({
   built: (g.players || []).some(
@@ -231,10 +239,49 @@ export const ERA_GOALS = {
     }),
     goal('core', 'The Core’s yards and throne', 0.5, { planets: ['Coruscant_GC', 'Kuat_GC'] })
   ],
-  CIS: () =>
-    minorGoals('Relight the Separatists’ foundries', {
-      planets: ['Muunilinst_GC', 'Mygeeto_GC', 'Cato_Neimoidia_GC', 'Serenno_GC', 'Raxus_GC', 'Felucia_GC']
+  // decision 470: its two halves, then one of two ways to the far side of the galaxy (CIS_WAYS)
+  CIS: () => [
+    goal('remnant', 'The remnant wakes: two free worlds near Muunilinst or Mustafar', 2, {
+      planets: [
+        ...['Bastion_GC', 'Dubrillion_GC', 'Dantooine_GC', 'AetenII_GC', 'Garqi_GC', 'Birgis_GC', 'Orinda_GC', 'Ansion_GC', 'Sernpidal_GC'],
+        ...['Eriadu_GC', 'AlzocIII_GC', 'Naboo_GC']
+      ],
+      enough: 2,
+      also: [worlds(11), wins(2)]
     }),
+    goal('old-worlds', 'Call the old worlds home', 2, {
+      ways: {
+        east: {
+          label: 'Call the old worlds home, by the northeast: two of the first four on the way',
+          planets: ['Birgis_GC', 'Ciutric_GC', 'Celanon_GC', 'Serenno_GC']
+        },
+        west: {
+          label: 'Call the old worlds home, through the Unknown Regions: two of the first four on the way',
+          planets: ['Ansion_GC', 'Utegetu_Nebula_GC', 'Jedha_GC', 'Lehon_GC']
+        }
+      },
+      enough: 2,
+      also: [worlds(16), wins(2, 'EMPIRE')]
+    }),
+    // (it starts with two of them)
+    goal('foundries', 'Relight the foundries', 3, {
+      planets: ['Geonosis_GC', 'Mustafar_GC', 'Cato_Neimoidia_GC', 'Utapau_GC', 'Felucia_GC'],
+      ways: {
+        east: { label: 'Relight three foundries, whichever is nearest' },
+        west: { label: 'Relight three foundries, by the Unknown Regions and the south to Geonosis', toward: ['Geonosis_GC'] }
+      },
+      enough: 2,
+      also: [worlds(22), foundryYards(2)]
+    }),
+    goal('congress', 'The Congress returns to Raxus', 1, {
+      planets: ['Raxus_GC'],
+      must: ['Raxus_GC'],
+      ways: { east: {}, west: {} },
+      enough: 2,
+      also: [worlds(26), takes(3)]
+    }),
+    goal('clone-wars', 'Finish the Clone Wars: two of Coruscant, Kuat and Kamino', 2, { planets: ['Coruscant_GC', 'Kuat_GC', 'Kamino_GC'] })
+  ],
   SITH: () => minorGoals('The ancient sites', { planets: ['Korriban_GC', 'MalachorV_GC', 'Yavin_GC'] }).map(feudWith('CSA')),
   CSA: () => minorGoals('Rich worlds for the Authority', { select: (g, side) => richOf(g, side), freeze: true }),
   HAPAN: () =>
@@ -344,6 +391,7 @@ function weakestMajor(g, side) {
   for (const f of g.fleets) ships.set(key(f.owner), (ships.get(key(f.owner)) || 0) + f.units.length);
   let best = null;
   for (const m of MAJORS) {
+    if (m === key(side.faction)) continue;
     const theirs = nearbyOf(g, side, [m], STRIKE_REACH);
     if (theirs.length && (!best || (ships.get(m) || 0) < best.ships)) best = { ships: ships.get(m) || 0, theirs };
   }
@@ -454,10 +502,11 @@ export function createEras(ai, log, rules = ERA_RULES, raise = raiseTech) {
       if (!ai.era) {
         const techs = (g.players || []).filter(p => ERA_GOALS[key(p.faction)]).map(p => p.tech || 0);
         start(Math.min(last, Math.max(1, ...techs)));
-        for (const p of g.players || [])
-          if (ERA_GOALS[key(p.faction)] && (p.tech || 0) < ai.era.level) raise(ai.game, p.faction, ai.era.level);
       }
       g.warEra = ai.era.level;
+      // a save whose war let a side go less far than it may now (the CIS, decision 466): it catches up with the era
+      for (const p of g.players || [])
+        if (ERA_GOALS[key(p.faction)] && (p.tech || 0) < Math.min(ai.era.level, p.maxTech ?? 0)) raise(ai.game, p.faction, ai.era.level);
       return ai.era.level;
     },
     /**
@@ -500,7 +549,8 @@ export function createEras(ai, log, rules = ERA_RULES, raise = raiseTech) {
         log(side, { event: 'era-met', target: `era ${ai.era.level}` });
       }
       if (ai.era.level >= last) return;
-      const alive = MAJORS.filter(m => g.planets.some(p => real(p) && key(p.owner) === m));
+      // one without a checklist for this era can't be ready, so the era doesn't wait for it (decision 469)
+      const alive = MAJORS.filter(m => ERA_GOALS[m]?.()[ai.era.level - 1]?.also && g.planets.some(p => real(p) && key(p.owner) === m));
       if (!alive.length || alive.filter(m => ai.era.ready[m] !== undefined).length < Math.min(rules.majors, alive.length)) return;
       const level = ai.era.level + 1;
       start(level);
@@ -532,8 +582,8 @@ export function createGoals(ai) {
       log(side, { event: 'start', stage: ERA_GOALS[k]()[0].id });
     }
     // the capital isn't saved with the galaxy: set it again
-    if (k === 'REBELALLIANCE') setRebelHome(g, side.faction);
-    // nor is a fixed one (the CIS's Muunilinst, war/starts.js)
+    if (k === 'REBELALLIANCE') setRebelHome(g, side.faction, ai.ending?.republic === undefined ? [] : REPUBLIC_CAPITALS);
+    // nor is a fixed one (the CIS's Muunilinst or Mustafar, war/starts.js)
     if (WAR_STARTS_CAPITAL.has(k)) setWarCapitals(g);
     return s;
   };
@@ -541,6 +591,10 @@ export function createGoals(ai) {
     const goals = ERA_GOALS[key(side.faction)]();
     // the Dark Empire's campaign is for the whole galaxy (decision 72)
     if (key(side.faction) === 'EMPIRE' && ai.ending?.dark !== undefined) goals[goals.length - 1] = DARK_GOAL;
+    if (goals.some(x => x.ways)) {
+      s.way ||= ai.roll() < 0.5 ? 'east' : 'west'; // once a war, and saved with it
+      return goals.map(x => (x.ways ? { ...x, through: CIS_WAYS[s.way], ...x.ways[s.way] } : x));
+    }
     return feuds.get(key(side.faction)) ? goals.map(x => (x.feud ? { ...x.feud, id: 'feud-' + x.id } : x)) : goals;
   };
   const eras = createEras(ai, log);
@@ -598,7 +652,8 @@ export function createGoals(ai) {
         targets.length ? 1 : 0,
         Math.min(targets.length, now.done <= 1 ? Math.ceil(now.done * targets.length - 1e-9) : now.done)
       ),
-      lacking = (now.must || []).some(n => targets.includes(byName.get(n)) && !mine.includes(byName.get(n))),
+      missing = n => targets.includes(byName.get(n)) && !mine.includes(byName.get(n)),
+      lacking = (now.must || []).some(missing),
       have = lacking ? Math.min(mine.length, need - 1) : mine.length;
     s.story = need ? Math.min(1, have / need) : 1;
     // (a short list is shown by name)
@@ -615,12 +670,26 @@ export function createGoals(ai) {
       } else if (!open.length) open = targets;
     }
     s.goal = aimed.id;
-    const unmet = open.filter(i => real(g.planets[i]) && !held(g.planets[i], side));
+    const left = open.filter(i => real(g.planets[i]) && !held(g.planets[i], side)),
+      first = left.filter(i => aimed.toward?.some(n => byName.get(n) === i)),
+      unmet = first.length ? first : left,
+      must = [...(now.must || [])];
+    let count = Math.max(1, need - have);
+    // decision 470: the CIS wants the Star Forge once it knows of it
+    if (key(side.faction) === 'CIS') {
+      const p = g.planets[byName.get(FORGE.planet)];
+      holdForge(ai);
+      if (forgeFound(ai) && level >= FORGE_TECH.CIS && real(p) && !held(p, side) && !unmet.includes(p.index)) {
+        unmet.push(p.index);
+        must.push(p.name);
+        count++;
+      }
+    }
     fields.set(key(side.faction), {
       worlds: unmet,
       label: aimed.label,
       hops: hopsFrom(g, unmet, GOAL_HOPS),
-      way: MAJORS.includes(key(side.faction)) || aimed.march ? way(side, unmet, Math.max(1, need - have), now.must) : new Set()
+      way: MAJORS.includes(key(side.faction)) || aimed.march ? way(side, unmet, count, must, aimed.through) : new Set()
     });
   }
 
@@ -630,7 +699,8 @@ export function createGoals(ai) {
    * never sets out. A world costs a jump and one more for every WAY_DEFENCE of its defence, so a route goes round a
    * fortress.
    */
-  function way(side, unmet, count, must = []) {
+  function way(side, unmet, count, must = [], through = []) {
+    const along = new Set(through.map(n => byName.get(n)));
     const cost = new Map(),
       from = new Map(),
       open = new Set(),
@@ -645,7 +715,7 @@ export function createGoals(ai) {
         const p = g.planets[to];
         if (cost.has(to) && !open.has(to)) continue;
         if (!real(p) || held(p, side)) continue;
-        const c = cost.get(at) + 1 + (ai.fightTools?.defence(to, side.faction) || 0) / WAY_DEFENCE;
+        const c = cost.get(at) + (1 + (ai.fightTools?.defence(to, side.faction) || 0) / WAY_DEFENCE) * (along.has(to) ? ALONG : 1);
         if (cost.has(to) && cost.get(to) <= c) continue;
         cost.set(to, c);
         from.set(to, at);

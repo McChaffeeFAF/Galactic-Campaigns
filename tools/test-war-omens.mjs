@@ -79,7 +79,7 @@ for (const [side, movie, words] of [
   const game = make('Empire', ['Empire', 'RebelAlliance', 'Empire']);
   logMission(game, 'maw');
   // (the Underworld's too, for whoever joins later)
-  assert.deepEqual(game.story.storyGoals.map(x => x.audience).sort(), ['CRIMINALUNDERWORLD', 'EMPIRE', 'REBELALLIANCE']);
+  assert.deepEqual(game.story.storyGoals.map(x => x.audience).sort(), ['CIS', 'CRIMINALUNDERWORLD', 'EMPIRE', 'REBELALLIANCE']);
   assert.equal(game.told.length, 1);
 }
 // the Maw's mission says more in steps, each in the last one's place; only the last has a name, and how to end it

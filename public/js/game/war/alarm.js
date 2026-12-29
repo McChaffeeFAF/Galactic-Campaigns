@@ -5,23 +5,22 @@
 // players fought elsewhere. Looked at once a second as the AI thinks (warai.js), on the page of a war on one computer and on the host
 // of a war for many; the words are notices.js `warAlarm`.
 import { captor } from './capture.js';
-import { REBEL_BASES } from './rebelcapitals.js';
+import { MAIN_FACTIONS as PLAYED } from './mains.js';
+import { CAPITALS } from './rebelcapitals.js';
 
 const key = x => String(x || '').toUpperCase();
 const same = (a, b) => key(a) === key(b);
 
-/** The factions players can join. */
-const PLAYED = ['Empire', 'RebelAlliance', 'CriminalUnderworld'];
 /** What the shipyard alarm is for. */
 const STARS = /^Death_Star(_II)?$/i;
 /** Galactic seconds before the same world's alarm for an attack sounds again. PROVISIONAL */
 export const ALARM_EVERY = 120;
 
-/** A faction's capitals, as planet indexes: its home, and both of the Rebels' bases (decision 243). */
+/** A faction's capitals, as planet indexes: its home, and both of the two the Rebels and the CIS have (decisions 243 and 471). */
 export function capitalsOf(g, faction) {
   const home = g.players.find(p => same(p.faction, faction))?.home,
     out = new Set(Number.isInteger(home) && g.planets[home] ? [home] : []);
-  if (same(faction, 'RebelAlliance')) for (const n of REBEL_BASES) out.add(g.planets.find(p => p.name === n && !p.background)?.index);
+  for (const n of CAPITALS[key(faction)] || []) out.add(g.planets.find(p => p.name === n && !p.background)?.index);
   out.delete(undefined);
   return out;
 }
@@ -50,8 +49,10 @@ export function tendAlarms(ai) {
     }
     for (const p of new Set([...capitals, ...yards.keys()])) {
       const id = key(faction) + ':' + p;
-      if (!s.sites.has(id))
-        s.sites.set(id, { faction, p, held: same(g.planets[p].owner, faction), attacked: null, told: -Infinity, star: null });
+      if (!s.sites.has(id)) {
+        const held = same(g.planets[p].owner, faction);
+        s.sites.set(id, { faction, p, held, had: held, attacked: null, told: -Infinity, star: null });
+      }
     }
     for (const [id, site] of s.sites) {
       if (site.faction !== faction) continue;
@@ -63,8 +64,9 @@ export function tendAlarms(ai) {
       if (site.held && !held) {
         tell('lost', site.p, { ...about, by: planet.owner });
         Object.assign(site, { attacked: null, star: null });
-      } else if (!site.held && held && capital) tell('back', site.p, about);
+      } else if (!site.held && held && capital) tell('back', site.p, { ...about, first: !site.had });
       site.held = held;
+      site.had ||= held; // (as far as this look at the war goes back)
       if (held && yard && !site.star) {
         site.star = { had: new Set(starsOf(g, faction)) };
         if (!first) tell('star', site.p, { ...about, star: true, seconds: Math.round(yard.left ?? yard.total ?? 0) });

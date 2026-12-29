@@ -136,6 +136,7 @@ export class GalacticVictory {
   heroKilled(record, planet, owner, killer) {
     const t = record.carries || record.type;
     scheduleHeroRespawn(this.game, record, planet, owner, killer);
+    this.game.ai?.heroLost?.(t.name, killer, { record, planet, owner }); // Galactic War fork: decision 438
     const actual = [record.type, ...t.list('Company_Units').map(n => db.type(n))];
     const leader = db.faction(owner)?.str('Faction_Leader');
     if (actual.some(t => t && key(t.name) === key(leader))) {

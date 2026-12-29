@@ -10,6 +10,8 @@
 // of Trieron's population levels: players are held to their 150-population fleet and the AI to
 // its fleet caps (decisions 61 and 62), so the cap is never what holds anyone back.
 
+import { MAIN_FACTIONS } from './mains.js';
+
 /** The galactic population cap for every faction. */
 export const WAR_POPULATION = 10000;
 
@@ -26,14 +28,30 @@ export const WAR_INCOME_MULTIPLIER = 0.75;
 export const WAR_HOLDINGS = { homeworld: 3000, sector: 1500, system: 1000, other: 500 };
 
 /** The factions whose capital earns the homeworld rate (decision 96; the poor Sith's too, 251). */
-export const CAPITAL_FACTIONS = ['Empire', 'RebelAlliance', 'CriminalUnderworld', 'Sith'];
+export const CAPITAL_FACTIONS = [...MAIN_FACTIONS, 'Sith'];
+
+const homesOf = g =>
+  new Set(g.players.filter(pl => CAPITAL_FACTIONS.some(f => f.toUpperCase() === String(pl.faction).toUpperCase())).map(pl => pl.home));
+
+/**
+ * Each think: the homeworld rate goes where the capitals are now, and a world that is none any more has its own class's again, whoever holds
+ * it. `g.warRates`: the worlds whose rate changed since this war was loaded, for the pages of a hosted one (seatwire.js).
+ */
+export function followCapitals(g, holdings = WAR_HOLDINGS) {
+  const capitals = homesOf(g);
+  for (const p of g.planets) {
+    if (p.warClassHoldings === undefined || p.warPlaceholder) continue;
+    const rate = capitals.has(p.index) ? holdings.homeworld : p.warClassHoldings;
+    if (p.warHoldings !== rate) (g.warRates ||= {})[p.index] = p.warHoldings = rate;
+  }
+}
 
 /**
  * Sets each planet's holdings income. The homeworld rate goes to the major factions' capitals and the Sith's
  * (each player's home: Coruscant, Yavin, Ryloth and Dromund Kaas at the start), not to Remake's own homeworld
  * list, which names Tatooine for the Underworld (decision 96). Every other planet takes Remake's
  * class for it, read with the story host's perception equations (Is_GC_Sector, Is_GC_System).
- * Run on every boot, and again whenever a capital moves. Returns the count per class.
+ * Run on every boot; followCapitals keeps up with a capital that moves. Returns the count per class.
  */
 export function classifyPlanets(game, holdings = WAR_HOLDINGS, Reason) {
   const g = game.galaxy,
@@ -46,20 +64,12 @@ export function classifyPlanets(game, holdings = WAR_HOLDINGS, Reason) {
     reason.see = (variable, params, target) => story.perception(variable, params, viewer, target);
     ask = (name, p) => (story.brain.eq.has(name) ? reason.fn(name, { key: p.index, planet: p }) : 0);
   }
-  const capitals = new Set(
-    g.players.filter(pl => CAPITAL_FACTIONS.some(f => f.toUpperCase() === String(pl.faction).toUpperCase())).map(pl => pl.home)
-  );
+  const capitals = homesOf(g);
   for (const p of g.planets) {
-    const cls = p.warPlaceholder
-      ? null
-      : capitals.has(p.index)
-        ? 'homeworld'
-        : ask('IS_GC_SECTOR', p) === 1
-          ? 'sector'
-          : ask('IS_GC_SYSTEM', p) === 1
-            ? 'system'
-            : 'other';
+    const own = p.warPlaceholder ? null : ask('IS_GC_SECTOR', p) === 1 ? 'sector' : ask('IS_GC_SYSTEM', p) === 1 ? 'system' : 'other',
+      cls = own && capitals.has(p.index) ? 'homeworld' : own;
     p.warHoldings = cls ? holdings[cls] : 0;
+    p.warClassHoldings = own ? holdings[own] : 0; // (without a capital there)
     if (cls) count[cls] = (count[cls] || 0) + 1;
   }
   return count;

@@ -1,6 +1,6 @@
 // Galactic War fork (GPL-3.0-or-later): the answer to a Death Star that has fired (DESIGN.md §6 decision 229).
 //
-// Once one has destroyed a world, the Rebels hunt it, and the Underworld does if the last world it fired on, or the one it is
+// Once one has destroyed a world, the Rebels hunt it, and the Underworld and the CIS do if the last world it fired on, or the one it is
 // after, is theirs. A side needs a unit that can kill it (the mod's `Is_Super_Weapon_Killer`): without one autoresolve gives the
 // superweapon's side the battle whatever the odds, so without one nothing is sent.
 //
@@ -24,7 +24,7 @@ import { odds, ATTACK_ODDS, RETREAT_ODDS } from './fighting.js';
 
 const key = x => String(x || '').toUpperCase();
 /** Who hunts it, and whether only for their own worlds. */
-export const STAR_HUNTERS = { REBELALLIANCE: { own: false }, CRIMINALUNDERWORLD: { own: true } };
+export const STAR_HUNTERS = { REBELALLIANCE: { own: false }, CRIMINALUNDERWORLD: { own: true }, CIS: { own: true } };
 const STARS = ['deathStar', 'deathStar2'];
 /** PROVISIONAL. The odds needed fall by STEP with each world after the first, down to FLOOR. */
 export const HUNT_STEP = 0.05;

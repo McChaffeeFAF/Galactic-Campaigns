@@ -9,10 +9,15 @@
 //
 // Deterministic: no random numbers, no state outside the units.
 import { aiUseAbilities, useAbility } from '../abilities.js';
-import { DEVOUR, MASS_SHADOW, SIEGE_SALVO } from './heroshipdata.js';
+import { DEVOUR, MASS_SHADOW, SIEGE_SALVO, STORM, STRIKE, THEATRE } from './heroshipdata.js';
 import { devourPrey } from './devour.js';
 import { shadowSpot } from './shadowwell.js';
 import { siegeSpot } from './siegesalvo.js';
+import { strikePrey } from './forcestrike.js';
+import { stormSpot } from './storm.js';
+import { DROIDS } from './droids.js';
+import { theatreNeeded } from './separatists.js';
+import { useCloak } from './ambush.js';
 import { useWell } from './interdiction.js';
 
 const HURT = 0.6; // a defence goes off below this share of shield or hull
@@ -55,11 +60,33 @@ export function warUseAbilities(world, e) {
     const spot = siegeSpot(world, lead, siege.def.range);
     if (spot && !useAbility(world, e, SIEGE_SALVO.kind, true, spot)) return;
   }
+  // Teneniel Djo's storm, and Kyp Durron's strike while he can master himself
+  const storm = lead.abilities.find(st => st.def.kind === STORM.kind);
+  if (storm && !storm.active && !(storm.cooldown > 0)) {
+    const spot = stormSpot(world, lead, storm.def.range);
+    if (spot && !useAbility(world, e, STORM.kind, true, spot)) return;
+  }
+  const strike = lead.abilities.find(st => st.def.kind === STRIKE.kind);
+  if (strike && !strike.active && !(strike.cooldown > 0)) {
+    const prey = strikePrey(world, lead, strike);
+    if (prey && !useAbility(world, e, STRIKE.kind, true, prey)) return;
+  }
+  // Whorm Loathsom's shield (separatists.js)
+  const field = lead.abilities.find(s => s.def.kind === THEATRE.kind);
+  if (field && !field.active && !(field.cooldown > 0) && theatreNeeded(world, lead) && !useAbility(world, e, THEATRE.kind, true)) return;
+  // HK-47, N-K Necrosis and IG-88 (droids.js)
+  for (const { kind, prey } of DROIDS) {
+    const st = lead.abilities.find(s => s.def.kind === kind);
+    if (!st || st.active || st.cooldown > 0) continue;
+    const t = prey(world, lead);
+    if (t && !useAbility(world, e, kind, true, t)) return;
+  }
   let foe = (e.isSquad ? e.target : lead.target) || null;
   if (foe?.isSquad) foe = foe.fighters[0] || null;
   if (foe?.dead || foe?.x === undefined) foe = null;
   const range = lead.maxRange || 0;
   const gap = foe ? Math.hypot(foe.x - lead.x, foe.y - lead.y) - (foe.hitRadius || 0) : 0;
+  if (useCloak(world, e, lead, foe, gap)) return; // Asajj Ventress (ambush.js)
   for (const st of lead.abilities) {
     const role = abilityRole(st.def);
     if (!role) continue;

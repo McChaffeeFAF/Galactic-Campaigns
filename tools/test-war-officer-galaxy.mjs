@@ -9,6 +9,7 @@ import {
   raidDrops,
   useOfficerPower,
   gather,
+  joinWay,
   officerDeath,
   officerBattle
 } from '../public/js/game/war/officergalaxy.js';
@@ -23,7 +24,7 @@ import { VIS } from '../public/js/game/galacticfog.js';
 import { setDiplomacy } from '../public/js/game/galacticrelation.js';
 import { db } from '../public/js/gamedata.js';
 
-const sides = ['EMPIRE', 'REBELALLIANCE'];
+const sides = ['EMPIRE', 'REBELALLIANCE', 'CRIMINALUNDERWORLD'];
 setDiplomacy(Object.fromEntries(sides.flatMap(a => sides.filter(b => b !== a).map(b => [a + '|' + b, 1]))));
 const T = (name, v = {}) => ({
   name,
@@ -199,6 +200,26 @@ const full = tree => ({ [tree]: Array(9).fill(0) });
   assert.equal(of(), w.mine, 'and joins');
   assert.deepEqual(w.c.state.coming, []);
   assert.equal(apart.planet, 1, 'a ship parked apart stays');
+  // decision 445: with enemy worlds in the way the Rebels' fly past them for nothing; one that has to pay, or can't pass, waits
+  for (const [side, goes] of [
+    ['RebelAlliance', true],
+    ['Empire', false],
+    ['CriminalUnderworld', false]
+  ]) {
+    const v = war(),
+      foe = side === 'Empire' ? 'RebelAlliance' : 'Empire';
+    v.g.planets.forEach((p, i) => Object.assign(p, { pos: [i * 100, 0, 0], owner: i === 1 ? foe : side }));
+    v.g.warNoGround = true;
+    v.g.players.forEach(p => (p.credits = 9999));
+    v.c.faction = v.mine.owner = side;
+    const late = v.park(side, 0, 1),
+      ship = late.units[0];
+    v.park(foe, 1, 3);
+    v.c.state.coming = [ship.nid];
+    assert.equal(!!joinWay(v.c, 0, [ship]), goes, side);
+    gather(v.c);
+    assert.equal(!!v.g.fleets.find(f => f.units.includes(ship)).leg, goes, side);
+  }
   console.log('ok   Forward depot sends a finished ship to the fleet');
 }
 {
@@ -212,7 +233,7 @@ const full = tree => ({ [tree]: Array(9).fill(0) });
   const list = (w.g.planets[2].production.space = [order(undefined, 900), order('me', 10), order('me', 300)]),
     long = list[2];
   assert(useOfficerPower(w.c, 'rush'));
-  assert.deepEqual([list[0].left, list[1] === long, long.left, list[2].left], [900, true, 0, 10], "never the AI's");
+  assert.deepEqual([list[0].left, list[1].left, long.left], [900, 10, 0], "never the AI's");
   assert.equal(w.c.state.powers.rush, RUSH_EVERY);
   assert(!useOfficerPower(w.c, 'rush'));
   console.log('ok   Master of Logistics finishes an order');

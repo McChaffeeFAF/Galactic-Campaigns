@@ -74,6 +74,7 @@ export class WarHardpoints {
   }
 
   partHealth(hp) {
+    if (hp.warOut && hp.warOut > hp.unit.world?.time) return 0; // boarded (droids.js)
     return hp.destroyable && hp.maxHealth > 0 ? clamp01(hp.health / hp.maxHealth) : 1;
   }
 
@@ -180,12 +181,14 @@ export class WarHardpoints {
   /** What a part does now, for the hardpoint displays: { crippled, factor, text, cls }. */
   state(hp) {
     const u = hp.unit,
-      crippled = hp.crippled,
+      now = u.world?.time,
+      out1 = hp.warOut > now || hp.warShownOut > now, // knocked out for a time (droids.js)
+      crippled = hp.crippled || out1,
       pct = Math.round(100 * this.partHealth(hp));
     let factor = 1,
       what = '';
     if (hp.isWeapon) {
-      factor = this.fire(u, hp);
+      factor = out1 ? 0 : this.fire(u, hp);
       what = 'fire rate';
     } else if (hp.kind === SHIELD) {
       factor = this.shield(u);
@@ -198,7 +201,7 @@ export class WarHardpoints {
     return {
       crippled,
       factor,
-      text: (crippled ? 'crippled' : pct + '%') + out,
+      text: (out1 ? 'knocked out' : crippled ? 'crippled' : pct + '%') + out,
       cls: crippled ? 'crippled' : factor < 0.999 ? 'weak' : ''
     };
   }

@@ -180,6 +180,20 @@ const names = l => l.map(e => e.type.name).sort();
   assert(execute(w, b, { c: 'warFleet' }).why && fleetHeld(w, a));
   // leaving, and staying after all, changes nothing
   assert(S.leave('ada') && S.stay('ada') && fleetHeld(w, a) && B.of('ada').length === 1);
+  // decision 446: with a gravity well in the way, asking to leave twice doesn't call it off; only staying does
+  {
+    const well = w.units.find(u => !u.dead && u.player?.id >= 0 && u.player.team !== a.team && !u.isFighter),
+      had = [well.abilities, w.interdictors];
+    well.abilities = [{ active: true, def: { kind: 'INTERDICT' } }];
+    w.interdictors = [{ team: well.player.team }];
+    assert.match(S.retreat(1), /as soon as no gravity well holds it. Now one does/);
+    assert.match(S.retreat(1), /Now one does/);
+    assert(S.isLeaving('ada'), 'still on the way out');
+    assert.equal(S.retreat(1, true), 'Your fleet stays.');
+    assert(!S.isLeaving('ada'));
+    assert.equal(S.retreat(1, true), '');
+    [well.abilities, w.interdictors] = had;
+  }
 
   // she dies, and the whole side but for her: the battle waits for the word
   for (const u of [...w.units]) if (!u.dead && u.player.team === a.team) w.kill(u, null);

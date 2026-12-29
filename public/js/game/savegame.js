@@ -4,6 +4,7 @@ import { db } from '../gamedata.js';
 import { buildListFor, spaceHealthMultiplier } from './sim.js';
 import { useAbility, refreshMods } from './abilities.js';
 import { loadHold } from './war/scout.js'; // Galactic War fork
+import { partsNow } from './war/dreadnoughtdata.js'; // Galactic War fork
 import { saveShot, loadShot, saveShells, loadShells } from './war/shotsave.js'; // Galactic War fork
 import { applyWarCommander, officerState } from './war/commanderbattle.js'; // Galactic War fork
 import { BUILD } from '../build.js';
@@ -548,16 +549,19 @@ export function restore(game, save) {
   const damage = (u, o) => {
     const legacy = o.hu === undefined && o.hp !== undefined,
       k = legacy ? spaceHealthMultiplier() : 1;
-    if (o.hps && o.hps.length === u.hardpoints.length) {
-      u.hardpoints.forEach((h, i) => {
-        if (o.hps[i] < 0) {
+    const parts = u.hardpoints,
+      times = parts.length ? parts[0].maxHealth / k / parts[0].def.num('Health', 100) : 1, // Galactic War fork
+      hps = o.hps && o.hps.length !== parts.length ? partsNow(u.type, o.hps, i => parts[i].maxHealth / k, times) : o.hps; // Galactic War fork
+    if (hps && hps.length === parts.length) {
+      parts.forEach((h, i) => {
+        if (hps[i] < 0) {
           h.alive = false;
           h.health = 0;
           h.smoke = true;
           u.smokingPoints++;
           if (h.part) h.part.visible = false;
           if (h.decal) h.decal.visible = true;
-        } else h.health = Math.min(h.maxHealth, o.hps[i] * k);
+        } else h.health = Math.min(h.maxHealth, hps[i] * k);
       });
     }
     if (o.hu !== undefined) u.health = Math.max(1, Math.min(u.maxHealth, o.hu));

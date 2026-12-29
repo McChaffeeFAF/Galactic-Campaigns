@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs';
 import * as THREE from '../public/vendor/three/build/three.module.js';
 import { AbilityFx, MOST, shapeOf } from '../public/js/game/war/abilityfx.js';
 import { HUE, OFFICER, STATES, UNKNOWN, WHY, lookOf } from '../public/js/game/war/abilityfamily.js';
+import { fitted, reach } from '../public/js/game/war/shellfit.js';
 import { FORGET, abilityStates, leadReach, tellAbilityStates } from '../public/js/game/war/abilitystate.js';
 import { ribbonFragment, ribbonWgsl, shellFragment, shellWgsl } from '../public/js/game/war/abilityfxshader.js';
 import { FX_NEEDS, setFxChoice } from '../public/js/game/war/fxlevel.js';
@@ -121,6 +122,56 @@ assert.ok(
     .every(s => STATES[s])
 );
 
+// ---- a shell fits its hull: all of a wedge lies inside, and it is slim at the bow and broad at the stern ----
+{
+  const at = [];
+  for (let i = 0; i <= 40; i++) {
+    const y = -1000 + i * 50,
+      wide = (550 * i) / 40;
+    at.push(wide, y, 0, -wide, y, 0, 0, y, (150 * i) / 40, 0, y, (-100 * i) / 40);
+  }
+  for (const x of [-120, 120]) for (const y of [800, 950]) at.push(x, y, 150, x, y, 420); // its tower
+  const f = fitted(at);
+  for (let i = 0; i < at.length; i += 3)
+    assert.ok(reach(f, at[i] - f.x, (at[i + 1] - f.y) / f.long, at[i + 2] - f.z) <= 1, 'the hull comes through');
+  assert.ok(f.wide[0] < 150 && f.wide[1] < 260 && f.wide[2] < 480 && f.wide[3] > f.wide[2], `a wedge: ${f.wide.map(Math.round)}`);
+}
+
+// ---- an ion hit is no shield: arcs on the hull, and no shell round the ship ----
+{
+  const hit = ship();
+  world.units = [hit];
+  step(0.1, 10); // (past the speck that readies both draws)
+  let lit = 0;
+  for (let i = 0; i < 30; i++) {
+    hit.ionUntil = world.time + 5;
+    step(0.1);
+    assert.equal(fx.shells.geometry.instanceCount, 0, 'an ion hit draws a shell');
+    if (!quiet()) lit++;
+  }
+  assert.ok(lit > 8, `arcs show in ${lit} of 30 looks`);
+  hit.ionUntil = 0;
+  step(0.1, 30);
+  assert.ok(quiet());
+  world.units = [];
+}
+
+// ---- a storm at a place (storm.js): its circle, then the storm, in the fog too, and gone soon after the last word of it ----
+{
+  world.units = [];
+  world.viewFogged = () => true;
+  for (const open of [false, true]) {
+    fx.storm(500, 0, 1100, open, 0.5);
+    step(0.1, 3);
+    assert.ok(!quiet(), open ? 'the storm' : 'its mark');
+    const at = fx.light.geometry.attributes.position?.array;
+    if (at) assert.ok(at.subarray(0, 300).every(Number.isFinite));
+    step(0.1, 10);
+    assert.ok(quiet(), 'over');
+  }
+  world.viewFogged = () => false;
+}
+
 // ---- what an ability does decides, not what its kind is called ----
 const look = (kind, mods, more) => lookOf(def(kind, { mods, ...more })).look;
 assert.equal(look('TURBO', { SPEED_MULTIPLIER: 1.5 }), 'engines');
@@ -142,7 +193,12 @@ for (const [kind, mods] of [
   ['FULL_SALVO', {}],
   ['INTERDICT', {}],
   ['STEALTH', {}],
-  ['LEECH_SHIELDS', {}]
+  ['LEECH_SHIELDS', {}],
+  ['SPELL_OF_STORM', {}],
+  ['FORCE_STRIKE', {}],
+  ['ASSASSINATION_PROTOCOL', {}],
+  ['BOARDING_PARTY', {}],
+  ['OVERRIDE', {}]
 ]) {
   const a = ability(kind, { mods }),
     u = ship([a]);

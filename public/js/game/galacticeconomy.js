@@ -1,6 +1,7 @@
 // Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { simRandom } from './simrandom.js';
 import { db } from '../gamedata.js';
+import { voiceShare } from './war/raxusvoice.js'; // Galactic War fork
 import { stepGambling } from './planetabilities.js';
 import { planetCreditValue } from './planetstats.js';
 import { galacticCreditCapLifted } from './cheats.js';
@@ -103,6 +104,8 @@ export function planetIncome(g, p, owner = p.owner, orbit = null, terms = null) 
   // so an income bonus ability on a starbase type adds nothing there.
   for (const f of orbit ? orbit.get(p.index) || [] : g.fleets)
     if (f.planet === p.index && !f.leg && f.owner === owner) for (const u of f.units) bonus(u.carries || u.type, f.owner);
+  // Galactic War fork: Avi Singh is near (war/raxusvoice.js)
+  if (g.warIncomeMult !== undefined && total > 0) total += term('TEXT_WAR_VOICE_OF_RAXUS', total * voiceShare(g, p, owner));
   // Galactic War fork: the war's income multiplier scales everything the planet earns (war/economy.js)
   return Math.fround(total * (g.warIncomeMult ?? 1));
 }

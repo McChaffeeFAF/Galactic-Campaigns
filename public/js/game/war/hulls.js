@@ -6,7 +6,7 @@
 // lies along its heading. Pure functions of the type and the pose: every peer gets the same.
 import { db } from '../../gamedata.js';
 import { getModelData } from '../../model.js';
-import { collisionOf } from '../collmesh.js';
+import { collisionOf, drawnSolidOf } from '../collmesh.js';
 
 /** The one place to tune how close hulls may be. */
 export const SPACING = {
@@ -15,7 +15,9 @@ export const SPACING = {
   // Destroyer's length (642 in EaW, 764 in Remake)
 };
 
-const hulls = new WeakMap(); // type -> hull, once its model is loaded
+const SLICES = 10;
+const hulls = new WeakMap(), // type -> hull, once its model is loaded
+  sliced = new WeakMap(); // and its slices
 
 function visibleBox(model) {
   let out = null;
@@ -50,6 +52,57 @@ export function hullOf(type) {
     out = h && h.hl > 0 && h.hw > 0 ? h : null;
   hulls.set(type, out);
   return out;
+}
+
+/**
+ * A long hull as SLICES boxes from stern to bow, each as wide as the ship is there (decision 453): a wedge fills half of its box, and
+ * ships were kept out of the empty corners beside its bow. [{ ox, oy, hl, hw }] as hullOf has them, or null without a model.
+ */
+export function slicesOf(type) {
+  if (sliced.has(type)) return sliced.get(type);
+  const h = hullOf(type);
+  if (!h) return null; // (nor kept: the model may still load)
+  const data = getModelData(type.str('Space_Model_Name')),
+    T = (collisionOf(data) || drawnSolidOf(data))?.T,
+    k = type.num('Scale_Factor', 1) || 1,
+    stern = h.ox - h.hl,
+    long = (2 * h.hl) / SLICES,
+    lo = Array(SLICES).fill(Infinity),
+    hi = Array(SLICES).fill(-Infinity),
+    see = (i, y) => ((lo[i] = Math.min(lo[i], y)), (hi[i] = Math.max(hi[i], y)));
+  for (let i = 0; i + 8 < (T?.length || 0); i += 9)
+    for (let e = 0; e < 3; e++) {
+      // one edge of a triangle, cut where one slice ends and the next begins
+      const p = i + e * 3,
+        q = i + ((e + 1) % 3) * 3,
+        a = (-T[p + 1] * k - stern) / long,
+        b = (-T[q + 1] * k - stern) / long,
+        ya = T[p] * k,
+        yb = T[q] * k,
+        first = Math.max(0, Math.min(SLICES - 1, Math.floor(Math.min(a, b)))),
+        last = Math.max(0, Math.min(SLICES - 1, Math.floor(Math.max(a, b)))),
+        at = s => (a === b ? ya : ya + (yb - ya) * Math.max(0, Math.min(1, (s - a) / (b - a))));
+      for (let s = first; s <= last; s++) {
+        see(s, at(Math.max(s, Math.min(a, b))));
+        see(s, at(Math.min(s + 1, Math.max(a, b))));
+      }
+    }
+  const out = [];
+  for (let i = 0; i < SLICES; i++)
+    if (hi[i] > lo[i]) out.push({ ox: stern + (i + 0.5) * long, oy: (lo[i] + hi[i]) / 2, hl: long / 2, hw: (hi[i] - lo[i]) / 2 });
+  const all = out.length ? out : [h];
+  sliced.set(type, all);
+  return all;
+}
+
+/** How far a ship's hull reaches from its place in the direction (nx, ny). */
+export function hullReach(u, nx, ny) {
+  let most = 0;
+  for (const h of slicesOf(u.type) || []) {
+    const b = boxAt(h, 0, 0, u.heading || 0);
+    most = Math.max(most, b.x * nx + b.y * ny + reachOf(b, nx, ny));
+  }
+  return most;
 }
 
 /** The hull of a type as it is placed: a squadron's is the box round its members. Never null. */

@@ -10,6 +10,8 @@
 //
 // The host never streams what a player isn't to know yet: only the parts of the Global AI's state named in warView leave it.
 
+import { katanaView } from './katana.js';
+import { malevolenceView } from './malevolence.js';
 import { warStandings } from './warend.js';
 
 /**
@@ -33,6 +35,7 @@ export const ORDERS = [
   'move',
   'build',
   'cancel',
+  'rush', // an order of theirs, finished at once for credits
   'swap',
   'sell',
   'refit',
@@ -48,6 +51,7 @@ export const ORDERS = [
   'stake',
   'paid',
   'donate', // credits to the faction (ai/gifts.js)
+  'overflow', // what they have over so much goes to it by itself
   'say',
   'fight', // the battle the fleet is at
   'warp', // brings the fleet into the battle they watch, the scout first; with n: 1 all of it
@@ -86,6 +90,13 @@ const STATION = ['battles', 'next', 'dark', 'repair', 'aim', 'seal'];
 /** What the map shows of Centerpoint Station. The rest of its state is about what may come of it, which nobody is told ahead. */
 const station = s => (s ? Object.fromEntries(STATION.filter(k => s[k] !== undefined).map(k => [k, s[k]])) : null);
 
+/** What everybody may know of a side's goals: how many it has and has met. Its own players get all of it (warseats.mjs `chain`). */
+const brief = c => {
+  const all = c.checks?.length || 0,
+    met = c.checks?.filter(x => x.done).length || 0;
+  return { era: c.era ?? null, checks: Array.from({ length: all }, (_, i) => ({ done: i < met })) };
+};
+
 export function warView(game) {
   const g = game.galaxy,
     ai = game.ai;
@@ -94,15 +105,20 @@ export function warView(game) {
     era: g.warEra ?? null,
     sealed: g.warSealed ?? null,
     veiled: g.warVeiled ?? null,
+    rates: g.warRates ?? {}, // (what a capital that moved changed: economy.js)
+    homes: Object.fromEntries((g.players || []).map(p => [p.faction, p.home ?? -1])),
     log: g.warLog ?? {}, // the missions told so far (omens.js)
     score: warStandings(g).slice(0, 12),
     ai: {
       time: ai.time,
       era: ai.era ?? null,
-      chains: ai.chains ?? null,
+      chains: ai.chains ? Object.fromEntries(Object.entries(ai.chains).map(([k, c]) => [k, brief(c)])) : null,
       reap: ai.reap ?? null,
+      study: ai.study?.n ? { n: ai.study.n } : null, // (for his card: study.js)
       centerpoint: station(ai.centerpoint),
       shroud: ai.shroud ?? null,
+      katana: katanaView(ai.katana), // (never its place before everyone is told)
+      malevolence: malevolenceView(ai.malevolence),
       ending: ai.ending?.endsAt ? { endsAt: ai.ending.endsAt } : null
     },
     zones: [...(game.warZones?.zones.values() || [])].map(({ id, p, attacker, defender, since, until, players, sides, running }) => ({

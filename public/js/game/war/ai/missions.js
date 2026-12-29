@@ -10,6 +10,8 @@
 //   patrol  stand guard at one of its worlds beside the enemy's
 //   courier from one of its worlds to another
 //   hunt    an enemy hero or commander in its sight
+// The CIS's commanders have some of their own besides (cismissions.js, decision 470).
+// While the Malevolence is about the Empire and the Rebels have one more, for both together (malevolence.js, decision 451).
 // What a mission brings goes to those who took part, none to who didn't. One the Global AI did by itself is replaced without a word.
 // Only what the side can see is ever a target. The state is `side.missions`, saved with the war (warai.js).
 import { db } from '../../../gamedata.js';
@@ -20,9 +22,11 @@ import { commanderStates, commandersOf } from '../commanders.js';
 import { upgradeState } from '../commanderkit.js';
 import { ERA_GOALS } from './goals.js';
 import { catalogue } from './spending.js';
+import { huntFights, sharedHunt } from '../malevolence.js';
+import { CIS_KINDS, CIS_MISSIONS, CIS_TURNS, cisLook, cisOffers, cisTurn, cisWords, tendFoundry, wokenDroids } from './cismissions.js';
+import { FOE_NAMES as FOES, MAINS as MAJORS } from '../mains.js';
 
 const key = x => String(x || '').toUpperCase();
-const MAJORS = ['EMPIRE', 'REBELALLIANCE', 'CRIMINALUNDERWORLD'];
 const FREE = ['INDEPENDENTS', 'PIRATES'];
 
 /** PROVISIONAL, all of them. A battle won is worth 100 experience (commanderkit.js XP), the top rank 3,400. */
@@ -41,10 +45,9 @@ export const MISSIONS = {
 };
 export const BONUSES = ['escort', 'swift', 'refit'];
 const RANDOM = ['raid', 'patrol', 'courier', 'hunt'];
-export const isEraMission = m => !RANDOM.includes(m.kind);
+export const isEraMission = m => m.kind !== 'raider' && !RANDOM.includes(m.kind) && !CIS_KINDS.includes(m.kind);
 
-const planetLabel = p => db.t(p?.type?.str?.('Text_ID')) || String(p?.name || '').replace(/_GC$/, '');
-const FOES = { EMPIRE: 'the Empire', REBELALLIANCE: 'the Rebels', CRIMINALUNDERWORLD: 'the Consortium' };
+export const planetLabel = p => db.t(p?.type?.str?.('Text_ID')) || String(p?.name || '').replace(/_GC$/, '');
 const minutes = s => (s >= 90 ? `${Math.round(s / 60)} minutes` : `${Math.round(s)} seconds`);
 
 /** What a mission asks for, in words: { title, text }. For a page of a hosted war too, which has only the plain data. */
@@ -63,14 +66,20 @@ export function missionWords(g, m) {
     raid: () => ({ title: `Strike at ${at}`, text: 'Win a battle at this enemy world.' }),
     patrol: () => ({ title: `Patrol ${at}`, text: `Keep your fleet there for ${minutes(MISSIONS.guard)}, or win a battle there.` }),
     courier: () => ({ title: `Courier run to ${at}`, text: `Call at ${planetLabel(g.planets[m.from])} with your fleet, then at ${at}.` }),
-    hunt: () => ({ title: `Hunt ${m.name}`, text: `Last seen at ${at}. Destroy their ship in a battle you are in.` })
+    hunt: () => ({ title: `Hunt ${m.name}`, text: `Last seen at ${at}. Destroy their ship in a battle you are in.` }),
+    raider: () => ({
+      title: 'Hunt the Malevolence',
+      text: `Look for it at ${at}. The Empire and the Rebels hunt it together: fight it once, and you have a part in the reward when it is destroyed.`
+    }),
+    ...cisWords(m, at, planetLabel(g.planets[m.about]), minutes)
   }[m.kind]();
 }
 export const bonusWords = b =>
   ({
     escort: 'a ship for your fleet',
     swift: `${Math.round(MISSIONS.swift.by * 100)}% faster travel for ${minutes(MISSIONS.swift.seconds)}`,
-    refit: `a free fleet refit (up to grade ${MISSIONS.refit})`
+    refit: `a free fleet refit (up to grade ${MISSIONS.refit})`,
+    droids: 'two droid squadrons'
   })[b] || '';
 
 /** A space battle ended with this commander in it (officergalaxy.js battlePays); counted at the side's next think. */
@@ -92,8 +101,9 @@ export function noteCall(g, fleet, p) {
 export function missionView(ai, c) {
   const side = ai?.sides?.get(key(c.faction));
   if (!side) return null;
-  const id = c.state.id ?? 'me';
-  return (side.missions?.list || []).map(({ who, target, ...m }) => ({
+  const id = c.state.id ?? 'me',
+    hunt = sharedHunt(ai, c.faction);
+  return [...(hunt && !hunt.how ? [{ ...hunt.m, who: hunt.who }] : []), ...(side.missions?.list || [])].map(({ who, target, ...m }) => ({
     ...m,
     part: who?.[id] || 0,
     ...(m.until ? { left: Math.max(0, Math.round((m.until - ai.time) / 10) * 10) } : {})
@@ -111,7 +121,8 @@ export function createMissions(ai) {
   const known = p => !!ERA_GOALS[key(p.owner)] || FREE.includes(key(p.owner));
   const isWar = p => !!ERA_GOALS[key(p.owner)],
     found = (side, p) => seen(side, () => !!intelligence(g, p)?.discovered),
-    foe = (side, p) => playable(p) && known(p) && enemy(side.faction, p.owner) && found(side, p);
+    foe = (side, p) => playable(p) && known(p) && enemy(side.faction, p.owner) && found(side, p),
+    foes = (side, p) => isWar(p) && foe(side, p);
   const tell = (side, what, m, more = {}) =>
     ai.game?.warMission?.(what, { ...m, who: undefined, target: undefined, faction: side.faction, ...more });
 
@@ -210,6 +221,20 @@ export function createMissions(ai) {
       add = (id, n = 1) => (m.who[id] = (m.who[id] || 0) + n),
       over = c => !!c.fleet() && !c.fleet().leg && c.fleet().planet === m.p;
     if (m.p !== undefined && !playable(p)) return 'over';
+    if (CIS_KINDS.includes(m.kind))
+      return cisLook(ai, side, m, {
+        there: commanders(side)
+          .filter(over)
+          .map(c => idOf(c.state)),
+        won: here.map(f => f.id),
+        dt,
+        mine,
+        foes,
+        names: ids =>
+          commanders(side)
+            .filter(c => ids.includes(String(idOf(c.state))))
+            .map(c => c.name)
+      });
     switch (m.kind) {
       case 'take':
         for (const f of here) add(f.id);
@@ -292,9 +317,25 @@ export function createMissions(ai) {
       s.missions = (s.missions || 0) + 1;
       names.push(c?.name || s.name || 'A commander');
       if (m.bonus === 'swift') s.swift = g.time + MISSIONS.swift.seconds;
-      else if (m.bonus === 'refit' || (m.bonus === 'escort' && !(c && escort(c)))) s.freeRefits = (s.freeRefits || 0) + 1;
+      else if (m.bonus === 'refit' || (m.bonus === 'escort' && !(c && escort(c))) || (m.bonus === 'droids' && !(c && droids(c))))
+        s.freeRefits = (s.freeRefits || 0) + 1;
     }
     return names;
+  }
+  /** Two droid squadrons for a commander of the CIS; false when their fleet has no room for both. */
+  function droids(c) {
+    const list = c.fleet() && wokenDroids(db, c.player()?.tech || 1, c.popCap() - c.population(), pick),
+      f = c.fleet(),
+      at = f && !f.leg && key(g.planets[f.planet]?.owner) === key(c.faction) ? g.planets[f.planet] : c.spawnPlanet();
+    const made = at ? (list || []).map(t => placeStartingForce(at, c.faction, t, g.fleets)).filter(Boolean) : [];
+    for (const record of made) c.completed(record, { cost: 0 });
+    return made.length > 0;
+  }
+  /** Jumps from the nearest of the side's worlds, over any lane, up to `most`. */
+  function near(side, most) {
+    const out = new Map(g.planets.filter(p => playable(p) && mine(side, p)).map(p => [p.index, 0]));
+    for (const [i, d] of out) if (d < most) for (const p of beside(i)) if (!out.has(p.index)) out.set(p.index, d + 1);
+    return out;
   }
   /** A ship out of the side's yards for a commander; false when their fleet has no room for any. */
   function escort(c) {
@@ -319,6 +360,7 @@ export function createMissions(ai) {
     if (!MAJORS.includes(k)) return;
     const there = commanders(side);
     if (!there.length && !side.missions) return;
+    if (k === 'CIS') tendFoundry(ai, side);
     const s = (side.missions ||= { list: [], count: 0, next: ai.time + MISSIONS.first, at: ai.time }),
       dt = Math.max(0, Math.min(60, ai.time - s.at));
     s.at = ai.time;
@@ -326,6 +368,17 @@ export function createMissions(ai) {
       .filter(x => key(x.faction) === k && x.fights)
       .flatMap(x => x.fights.map(f => ({ ...f, id: idOf(x) })));
     for (const x of commanderStates(g)) if (key(x.faction) === k) delete x.fights;
+    const hunt = sharedHunt(ai, k);
+    if (hunt) {
+      const { told, paid } = ai.malevolence;
+      huntFights(ai, fights);
+      if (!hunt.how && !told[k]) tell(side, 'new', hunt.m);
+      else if (hunt.how === 'late' && told[k]) tell(side, 'late', hunt.m);
+      told[k] = true;
+      if (hunt.how) paid[k] = true;
+      const names = hunt.how === 'done' ? reward(side, { ...hunt.m, who: hunt.who }) : [];
+      if (names.length) tell(side, 'done', hunt.m, { names });
+    }
     s.list = s.list.filter(m => {
       const how = isEraMission(m) && m.era !== ai.era?.level ? 'over' : look(side, m, fights, dt);
       if (how === 'done' && Object.keys(m.who).length) {
@@ -334,14 +387,14 @@ export function createMissions(ai) {
       } else if (!how && m.until && ai.time >= m.until) {
         if (!isEraMission(m)) tell(side, 'late', m);
       } else if (!how) return true;
-      if (!isEraMission(m)) s.next = ai.time + MISSIONS.every[0] + ai.roll() * (MISSIONS.every[1] - MISSIONS.every[0]);
+      if (!isEraMission(m) && m.until) s.next = ai.time + MISSIONS.every[0] + ai.roll() * (MISSIONS.every[1] - MISSIONS.every[0]);
       return false;
     });
     for (const x of commanderStates(g)) if (key(x.faction) === k) delete x.calls;
     if (!there.length) return;
     const busy = new Set(s.list.flatMap(m => [m.p, m.from]).filter(Number.isInteger)),
       add = (kind, more) => {
-        const m = { id: ++s.count, kind, era: ai.era?.level, xp: MISSIONS.xp[kind], who: {}, ...more };
+        const m = { id: ++s.count, kind, era: ai.era?.level, xp: MISSIONS.xp[kind] ?? CIS_MISSIONS.xp[kind], who: {}, ...more };
         s.list.push(m);
         if (Number.isInteger(m.p)) busy.add(m.p);
         // (the computer takes worlds all the time: another one to take is no news every time)
@@ -361,13 +414,16 @@ export function createMissions(ai) {
         if (take) add('take', take);
       }
     }
-    if (ai.time >= s.next && s.list.every(isEraMission)) {
-      const left = [...RANDOM];
+    const tools = { playable, mine, known, found, foes, near, pick, commanders: there };
+    for (const [kind, more] of cisOffers(ai, side, s, tools)) add(kind, more);
+    // (the CIS's own take their turn with the others': one at a time, on the same clock)
+    if (ai.time >= s.next && !s.list.some(m => !isEraMission(m) && m.until)) {
+      const left = [...RANDOM, ...(k === 'CIS' ? CIS_TURNS : [])];
       while (left.length) {
         const kind = pick(left),
-          more = make[kind](side, busy);
+          more = CIS_TURNS.includes(kind) ? cisTurn(ai, side, kind, busy, tools) : make[kind](side, busy);
         if (more) {
-          add(kind, { ...more, until: ai.time + MISSIONS.lasts, bonus: pick(BONUSES) });
+          add(kind, { until: ai.time + MISSIONS.lasts, bonus: pick(BONUSES), ...more });
           break;
         }
         left.splice(left.indexOf(kind), 1);
@@ -377,6 +433,6 @@ export function createMissions(ai) {
 }
 const idOf = s => s.id ?? 'me';
 /** What a side builds that is worth a guard. */
-const SITES = /^(Death_Star(_II)?|Galaxy_Gun|R_Starforge|War_Viscount_Hunter|War_Dark_Reaper)/i;
+const SITES = /^(Death_Star(_II)?|Galaxy_Gun|(R|CIS)_Starforge|War_Viscount_Hunter|War_Dark_Reaper)/i;
 /** The kinds of ship given as a bonus. */
 const SHIP = /(^|,)(?!ANTI)[^,]*(CORVETTE|FRIGATE)/i; // (a Y-Wing is AntiFrigate)

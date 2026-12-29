@@ -22,9 +22,12 @@ import { siegeShells } from './war/siegesalvo.js'; // Galactic War fork
 import { keepPace } from './war/pace.js'; // Galactic War fork
 import { warDrift } from './war/drift.js'; // Galactic War fork
 import { passiveHit } from './war/passives.js'; // Galactic War fork
+import { protocolHit } from './war/droids.js'; // Galactic War fork
+import { studyHit, theatreHit } from './war/separatists.js'; // Galactic War fork
 import { reaperTick } from './war/reaper.js'; // Galactic War fork
 import { warLoops } from './war/warsounds.js'; // Galactic War fork
 import { heldBack } from './war/scout.js'; // Galactic War fork
+import { heroTick } from './war/herobattle.js'; // Galactic War fork
 import { tellAbilityStates } from './war/abilitystate.js'; // Galactic War fork
 import { warCommanderTick, warHitFactor, officerKill, officerSaved } from './war/commanderbattle.js'; // Galactic War fork
 import { drawnGuns, fitGuns, ofGun } from './war/gunturrets.js'; // Galactic War fork
@@ -837,6 +840,7 @@ class Hardpoint {
     this.lookAt = undefined;
     this[EDGES] = undefined; // Galactic War fork: war/posemath.js
     this.repairers = null;
+    this.warOut = 0; // Galactic War fork: until when it is out of action (war/droids.js)
   }
   worldPos(out) {
     const local = this.local;
@@ -3667,7 +3671,7 @@ export class World {
     if (proj && from && from.mods && from.mods.diminish !== false && normalDamage(proj)) amount *= diminishedHit(target, this.time);
     amount *= target.mods.damageTaken * this.defenseOf(target);
     if (from?.type) amount *= heroGuard(target.type, from.type); // Galactic War fork: small-ship heroes and their counters (war/herocraft.js)
-    if (isWarMap(this.map)) amount *= passiveHit(target.type, from?.type, proj); // Galactic War fork (war/passives.js)
+    if (isWarMap(this.map)) amount *= passiveHit(target.type, from?.type, proj) * protocolHit(target, from) * studyHit(this, target, from); // Galactic War fork (war/passives.js, war/droids.js, war/separatists.js)
     if (this.warCommander) amount *= warHitFactor(this, target, from || attacker, proj, amount, hp); // Galactic War fork: the flagship's modules (war/commanderbattle.js)
     if (proj) this.projectileMods.apply(this.time, target, proj, (u, pm, fresh) => {
       if ((u.cmods ||= new CombatMods()).set(pm.type, pm.key, pm, pm.value)) u.applyBonuses();
@@ -3677,6 +3681,7 @@ export class World {
       const by = attacker && (attacker.player || attacker);
       if (by && by.adjust && by !== target.player) amount *= by.adjust.damage;
     }
+    if (target.warUnder && !script) amount = theatreHit(this, target, from, amount); // Galactic War fork: a Theatre Shield over it (war/separatists.js)
     if (amount <= 0) return;
     target.lossRate = this.damageRate(target) + amount / 2;
     target.lossAt = this.time;
@@ -4264,6 +4269,7 @@ export class World {
     at = performance.now();
     if (this.bonusHolders.length) this.tickBonuses();
     if (this.warCommander) warCommanderTick(this); // Galactic War fork: the commander's aura (war/commanderbattle.js)
+    if (isWarMap(this.map)) heroTick(this, dt); // Galactic War fork: what heroes do for the ships near them (war/herobattle.js)
     if (isWarMap(this.map)) tellAbilityStates(this); // Galactic War fork: what abilities do to other ships, for the pages that draw it (war/abilitystate.js)
     this.projectileMods.tick(this.time, (u, pm) => {
       if (u.cmods && u.cmods.drop(pm)) u.applyBonuses();
@@ -5649,7 +5655,7 @@ export class World {
         }
         // Galactic War fork: in a war battle a ship in firing distance keeps moving (war/drift.js)
         if (faceOnly && !ord.reach && !helm && isWarMap(this.map)) {
-          const drift = warDrift(this, u, t, u.engageRange + ext);
+          const drift = warDrift(this, u, t, u.engageRange + ext, u.engageRange);
           if (drift) {
             goal = drift;
             stopAt = 30;
@@ -6096,6 +6102,7 @@ export class World {
     if (u.cloaked || u.holdFire) return;
     for (const hp of u.hardpoints) {
       if (!hp.isWeapon || !hp.alive || !modeAllows(hp.modes, u.abilities)) continue;
+      if (hp.warOut > this.time) continue; // Galactic War fork: silenced (war/droids.js)
       if (hp.pulsesLeft > 0) {
         if (hp.pulseTimer > 0 && (hp.pulseTimer -= dt) > 0) continue;
       } else {
@@ -6116,7 +6123,7 @@ export class World {
         // Aim again when the target changed, or when the shot had no chosen hardpoint: the one the player ordered
         // may have come into reach since the last aim.
         const o = this.hardpointTarget(u, hp);
-        if (o && (o !== hp.target || !hp.targetHp)) {
+        if (o && (o !== hp.target || !hp.targetHp || this.warHardpoints)) { // Galactic War fork: (|| warHardpoints) or it has turned out of the arc
           this.aimHardpoint(u, hp, o);
           fired = this.fireHardpoint(u, hp, true);
         }
@@ -6163,6 +6170,9 @@ export class World {
       hp.targetHp.worldPos(_p2);
       const reach = hp.range + (t.hitRadius || 0);
       if ((_p2.x - _p.x) ** 2 + (_p2.y - _p.y) ** 2 > reach * reach) hp.targetHp = null;
+      // Galactic War fork: a gun that can't be turned on the ship's chosen part takes the nearest it can (hardpointInArc). It kept silent,
+      // and on a long hull that was most guns for most of a fight
+      else if (this.warHardpoints && !this.hpInCone(u, hp, _p2.x, _p2.y, _p2.z)) hp.targetHp = null;
     }
   }
 
@@ -6226,6 +6236,7 @@ export class World {
   }
 
   canShoot(u, w) {
+    if (u.warMuted > this.time) return false; // Galactic War fork: silenced (war/droids.js)
     return !(w.energy > 0) || (u.energy !== null && u.energy.value >= w.energy);
   }
 
@@ -6515,6 +6526,7 @@ export class World {
   }
 
   fireHardpoint(unit, hardpoint, cone = false) {
+    if (hardpoint.warOut > this.time) return false; // Galactic War fork: silenced (war/droids.js)
     const { x, y, z } = this.firePoint(unit, hardpoint, _firePoint);
     const target = hardpoint.target;
     if (this.ground && !unit.isFighter && isBehindGround(this.ground, target, rangedTargetHeight(target) || 0, x, y, z)) return false;
@@ -8866,6 +8878,7 @@ export class World {
     const abilities = (fighter.squad || fighter).abilities;
     for (const hardpoint of fighter.hardpoints) {
       if (!hardpoint.isWeapon || !hardpoint.alive || !modeAllows(hardpoint.modes, abilities)) continue;
+      if (hardpoint.warOut > this.time) continue; // Galactic War fork: silenced (war/droids.js)
       if (hardpoint.pulsesLeft > 0) {
         hardpoint.pulseTimer -= elapsed;
         if (hardpoint.pulseTimer > 0) continue;

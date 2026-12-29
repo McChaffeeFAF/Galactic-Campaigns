@@ -4,7 +4,8 @@
 //
 // Run it when a model in public/war-art/ was built again. It writes public/js/game/war/partplaces.js. A gun's hard point is the bone at
 // the end of its barrels, as they rest: that is where its range and arc are measured from, but not where anyone looks for it. Its place
-// is on top of the gun's housing, over the middle it turns on; of several guns, the middle one's. Any other part whose bone hangs off
+// is on top of the gun's housing, over the middle it turns on; of several guns, the middle one's. A lighter gun beside them has one too,
+// by its own name: it can be a hard point of its own. Any other part whose bone hangs off
 // the ship (an engine's behind it, a living gun's over its lump) is put on the nearest of what is drawn there. A bay, a cannon's
 // mouth or a gravity well with walls around it stays in the middle of its opening.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -128,7 +129,8 @@ export function placesOf(ship) {
         ship,
         guns.reduce((a, b) => (far(b) < far(a) ? b : a))
       );
-    } else if (PART.test(n) || (OPENING.test(n) && !/[@~]/.test(n))) {
+    } else if (/~\d+$/.test(n)) out[n] = topOf(ship, { name: n, m: ship.bone(n), at: place(ship.bone(n)) });
+    else if (PART.test(n) || (OPENING.test(n) && !/[@~]/.test(n))) {
       const p = place(ship.bone(n)),
         near = nearest(p, ship.drawn);
       if (near.d > NEAR * ship.long && !(OPENING.test(n) && walled(p, ship.drawn, near.d))) out[n] = near.at;
@@ -145,7 +147,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
     const places = Object.entries(placesOf(shipModel(file)));
     if (!places.length) continue;
     rows.push(
-      `  ${file.replace(/\.ALO$/i, '').toUpperCase()}: {\n` + places.map(([k, p]) => `    ${k}: [${p.join(', ')}]`).join(',\n') + '\n  }'
+      `  ${file.replace(/\.ALO$/i, '').toUpperCase()}: {\n` +
+        places.map(([k, p]) => `    ${/~/.test(k) ? `'${k}'` : k}: [${p.join(', ')}]`).join(',\n') +
+        '\n  }'
     );
     console.log(file, places.length);
   }

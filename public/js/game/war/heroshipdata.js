@@ -7,11 +7,180 @@
 //
 // Imports only what has no imports of its own: gamedata.js loads this.
 import { addCarrier, addCarrierParts } from './carrierdata.js';
+import { addCisFleet, addCisParts } from './cisfleet.js';
 import { addDreadnoughts, addDreadnoughtParts } from './dreadnoughtdata.js';
 import { addVong, addVongParts } from './vongdata.js';
+import { addCisShips } from './cisships.js';
 import { describeAs, describeShip, figure, percent } from './warcards.js';
 
-/** Made types: the hull each is a variant of, and the mod's hero ship it takes name, portrait and bonuses from. */
+/** Decision 438: what the Darksaber adds to the damage of the Consortium's Mandalorian ships in a battle Maul is in. PROVISIONAL. */
+export const DARKSABER = {
+  damage: 0.15,
+  ships: ['War_Maul_Kandosii', 'War_Maul_Keldabe', 'Kedalbe_Battleship_CU', 'Kandosii_U', 'Kyramud_U', 'Jehavey_U', 'Crusader_Gunship_CU']
+};
+function maul() {
+  return {
+    icon: 'WAR_CARD_MAUL.PNG',
+    text: 'Darth Maul',
+    about: `Once a Sith apprentice, then lord of the crime syndicates. He won the Darksaber in single combat, and with it a claim to rule Mandalore. While he is in a battle, the Consortium's Mandalorian ships deal ${percent(DARKSABER.damage)} more damage. The clans want the saber back.`,
+    gives: { Damage_Bonus_Percentage: DARKSABER.damage, Applicable_Unit_Types: DARKSABER.ships.join(', ') }
+  };
+}
+
+/**
+ * Decision 439: Asajj Ventress's cloak (the engine's own STEALTH, on a hull that has none) and what follows it (ambush.js): for `volley`
+ * seconds after it drops her guns do `damage` times their damage, and all of them are loaded. PROVISIONAL.
+ */
+export const AMBUSH = { type: 'War_Ventress_Sabaoth', seconds: 45, recharge: 90, volley: 5, damage: 3 };
+/** Decision 439: how many jumps from Ahsoka Tano the Rebels see enemy fleets (fulcrum.js). PROVISIONAL. */
+export const FULCRUM = { jumps: 1 };
+/** Decision 440: how much faster his side's retreat countdown runs with Gilad Pellaeon in the battle (herobattle.js). PROVISIONAL. */
+export const ORDERLY = { pace: 2 };
+/** Decision 440: what Natasi Daala's side's ships within `reach` of her deal more while the enemy's fleet is `odds` times theirs. PROVISIONAL. */
+export const RECKLESS = { damage: 0.25, reach: 3000, odds: 1.2 };
+/** Decision 440: General Kalani: `step` more damage for his side's ships within `reach` for each `every` seconds the battle has lasted. PROVISIONAL. */
+export const ANALYSIS = { step: 0.02, every: 30, most: 0.2, reach: 3000 };
+/** Whose guns do more to whose ship (passives.js), by the names of HERO_SHIPS; `types`: ships of a hero it doesn't have. PROVISIONAL. */
+export const FEUDS = {
+  bokatan: { hero: 'maul', damage: 2, chase: true }, // decision 440
+  lumiya: { hero: 'luke', types: ['Luke_Skywalker_X_Wing', 'Luke_XWing'], damage: 3 } // decision 441
+};
+/** Decision 440: Gallandro's contract (contract.js), in galactic seconds. PROVISIONAL. */
+export const CONTRACT = {
+  every: 10, // between looks
+  lasts: 900,
+  rest: 600, // before the next one
+  spared: 2400, // before the same target again
+  fades: 600, // what a target has done to the CSA counts half after so long
+  least: 5000 // what it must have cost them as it counts now, in the AI's measure of ships: a Star Destroyer is 2,000
+};
+/** Decision 441: Lando Calrissian's fleet passes one enemy world on its way to an attack, once in so many galactic seconds (ai/heroplans.js). PROVISIONAL. */
+export const BOLD = { every: 480 };
+/** Decision 441: how much more Lumiya's fleet wants a world that Luke is at (ai/heroplans.js). PROVISIONAL. */
+export const HUNTS_LUKE = 3;
+/**
+ * Decision 441: Teneniel Djo's Spell of Storm (storm.js), at a place: `charge` seconds in which everyone can see where, then `hold`
+ * seconds of storm. It takes no sides. PROVISIONAL.
+ */
+export const STORM = {
+  kind: 'SPELL_OF_STORM',
+  range: 4000,
+  radius: 1100,
+  charge: 6,
+  hold: 20,
+  recharge: 120,
+  slow: 0.4, // ships' speed inside
+  craft: 0.5, // and the damage of the fighters still in it
+  wind: 260, // units a second that fighters are blown outward, and
+  swirl: 160, // round the middle
+  about:
+    'Calls a storm at a place you choose, marked for all to see for 6 seconds. For 20 seconds ships in it crawl at 40% of their speed, and fighters are blown out of it and do half their damage. It hurts nobody, but it takes no sides. It ends if her ship is destroyed.'
+};
+/**
+ * Decision 441: Kyp Durron's Force Strike (forcestrike.js), on one enemy ship. The `most`th within `window` seconds is one too many:
+ * it hits every ship within `radius` of the target, and he can't do it again for `spent` seconds. PROVISIONAL.
+ */
+export const STRIKE = {
+  kind: 'FORCE_STRIKE',
+  range: 1800,
+  charge: 1.5,
+  damage: 8000,
+  share: 0.4, // of its hull, the most a hero, a player's ship or a mega ship loses, and never the last of it
+  recharge: 25,
+  most: 3,
+  window: 120,
+  radius: 900,
+  spent: 120,
+  about:
+    'Hits one enemy ship for 8,000 damage. Each strike draws him toward the dark side: the third within two minutes hits every ship around the target, friend or foe, and he can’t strike again for two minutes. Waiting calms him.'
+};
+const minutes = s => `${s / 60} minutes`;
+const times = n => ({ 2: 'double', 3: 'triple' })[n] || n + ' times the';
+/** From one use of an ability to the next: it recharges once it is over. */
+const cycle = w => w.lasts + w.recharge;
+/** A weapon of the war's with its words, made of its own numbers. */
+const told = (w, about) => ({ ...w, about: about(w) });
+/**
+ * Decision 317: how long a lost hero is gone, by the ship they fly, the same for every faction (seconds): fighters and ships
+ * up to a frigate, destroyers and capital ships, the heaviest. The three leaders who keep out of the fighting (Palpatine, Mon Mothma, Kalani) have their own, and Durge, whom nothing kills for long.
+ * Heroes the mod's story brings back go by the same (heroships.js heroWait). PROVISIONAL.
+ */
+export const HERO_BACK = { light: 600, warship: 900, heavy: 1200, leader: 300, durge: 180 };
+/** Decision 464: HK-47's Assassination Protocol (droids.js): his own guns' `damage` to the one ship he has marked, for `lasts` seconds. PROVISIONAL. */
+export const PROTOCOL = told(
+  { kind: 'ASSASSINATION_PROTOCOL', range: 5000, lasts: 40, recharge: 80, damage: 3 },
+  P =>
+    `Marks one enemy hero’s or commander’s ship within ${figure(P.range)}, for all to see. For ${P.lasts} seconds this ship’s own guns deal ${times(P.damage)} damage to it. Nobody else can be marked.`
+);
+/** Decision 464: N-K Necrosis's Boarding Party (droids.js): how many hard points it takes out for `lasts` seconds, and of a mega ship. PROVISIONAL. */
+export const BOARDING = told(
+  { kind: 'BOARDING_PARTY', range: 1500, lasts: 30, recharge: 60, parts: 1, mega: 3 },
+  B =>
+    `Droids board one enemy ship within ${figure(B.range)} and knock out a working hard point for ${B.lasts} seconds: the one this ship was ordered to attack, or else a shield generator, an engine or its strongest gun, in that order. A gun falls silent; a shield generator or engine works as badly as a crippled one. A mega ship loses ${B.mega}. Nothing is destroyed, and a ship always keeps its last gun.`
+);
+/** Decision 464: IG-88's Override (droids.js): one ship's guns are silent for `lasts` seconds; `mega`: of a mega ship, a superweapon or a station, one gun in so many. PROVISIONAL. */
+export const OVERRIDE = told(
+  { kind: 'OVERRIDE', range: 1500, lasts: 8, recharge: 52, mega: 3 },
+  O =>
+    `The guns of one enemy ship within ${figure(O.range)} fall silent for ${O.lasts} seconds. Mega ships, superweapons and stations resist: only one gun in ${O.mega} falls silent.`
+);
+
+function kalani() {
+  const A = ANALYSIS;
+  return {
+    icon: 'WAR_CARD_KALANI.PNG',
+    text: 'General Kalani',
+    about: `A super tactical droid that never accepted the end of the Clone Wars. Analysis: the longer a battle lasts, the better it reads the enemy. Its side's ships near it deal ${percent(A.step)} more damage for every ${A.every} seconds of battle, up to ${percent(A.most)}.`
+  };
+}
+
+/** The voices of a fighter, for one on another's hull. */
+const VOICES = ['Select', 'Move', 'Fleet_Move', 'Attack', 'Guard', 'Assist_Move', 'Assist_Attack', 'Health_Low_Warning']
+  .concat([
+    'Health_Critical_Warning',
+    'Unit_Lost',
+    'Ambient_Moving',
+    'Engine_Idle_Loop',
+    'Engine_Moving_Loop',
+    'Engine_Cinematic_Focus_Loop'
+  ])
+  .map(k => 'SFXEvent_' + k);
+
+/** Decision 465: Mar Tuuk (study.js, separatists.js): `step` more damage for each battle he has fought against a side, up to `most`; `least`: the population that side has to lose in one that counts. PROVISIONAL. */
+export const STUDY = { step: 0.03, most: 0.15, least: 25 };
+export const studied = n => Math.min(STUDY.most, n * STUDY.step);
+export const tuukAbout = (known = '') =>
+  `The Neimoidian captain who got away from Ryloth, and learned from it. Study the Enemy: for every battle he has fought against a side and come out of, CIS ships in a battle with him deal ${percent(STUDY.step)} more damage to that side, up to ${percent(STUDY.most)}. A battle counts if he was in it and that side lost ships worth ${STUDY.least} population. What he has learned stays, even if his ship is lost.${known ? ` So far: ${known}.` : ''}`;
+/** Decision 465: Whorm Loathsom's Theatre Shield (separatists.js); `auto`: what it adds to his power in a battle nobody fights, `when`: when the computer raises it. PROVISIONAL. */
+export const THEATRE = told(
+  { kind: 'THEATRE_SHIELD', radius: 1800, lasts: 45, recharge: 90, strength: 50000, auto: 0.5, when: { hit: 2, pop: 30 } },
+  T =>
+    `For ${T.lasts} seconds a field that reaches ${figure(T.radius)} from this ship takes the damage that shots from outside would do to it and to friendly ships inside, until it has taken ${figure(T.strength)}. Enemies inside the field shoot freely.`
+);
+/** Decision 465: Durge (separatists.js): the share of hull and of each hard point mended a second, a fraction `slowed` of it while he loses more than `heavy` of hull and shields a second; `every` so many seconds without such fire one lost hard point is back, with `grown` of its health. `auto` as above. PROVISIONAL. */
+export const REGEN = { hull: 0.01, every: 15, grown: 0.3, heavy: 0.03, slowed: 0.5, auto: 0.25 };
+/** Decision 465: Avi Singh (envoy.js), in galactic seconds: how many jumps his voice reaches, what the worlds earn more, how long winning one takes, the wait after it, and after talks that failed. `early`: the computer sends him that long before. PROVISIONAL. */
+export const RAXUS = { reach: 2, income: 0.2, stay: 300, rest: 2400, again: 600, early: 120 };
+
+/** No voice, for a droid on a pilot's hull. */
+const MUTE = Object.fromEntries(VOICES.filter(k => !k.includes('Engine')).map(k => [k, '']));
+
+/** An ability of ours for a hull (`uses`). */
+const weapon = w => ({ Type: w.kind, Recharge_Seconds: w.recharge, Expiration_Seconds: w.lasts, Effective_Radius: w.range });
+
+/** The same on any hull he is given. */
+function necrosis() {
+  const B = BOARDING;
+  return {
+    uses: weapon(B),
+    icon: 'i_button_CIS_Grievous2.tga',
+    text: 'N-K Necrosis',
+    about: `Built on Mustafar in General Grievous's image, with his four arms and his hatred. It carries out his last orders still. Boarding party: every ${cycle(B)} seconds its droids can board a nearby enemy ship and knock out one hard point for ${B.lasts} seconds, or ${B.mega} of a mega ship's. Then it works again.`
+  };
+}
+
+/** Made types: the hull each is a variant of, and the mod's hero ship it takes name, portrait and bonuses from.
+ * `icon`: its portrait, one of ours (warcards.js) or of the mod's own. `like`: what it takes from `from` besides (its looks); `set`: values of our own; `uses`: an ability of the engine's that the hull lacks (`alone`: in place of the hull's own). */
 export const HERO_HULLS = {
   War_Palpatine_Star_Destroyer: { hull: 'Star_Destroyer', from: 'Palpatine' },
   War_Palpatine_Assertor: { hull: 'Assertor_Super_Star_Destroyer', from: 'Palpatine' },
@@ -37,6 +206,161 @@ export const HERO_HULLS = {
   // (his in a war saved before decision 320)
   War_Tyber_Zann_Subjugator: { hull: 'Subjugator_Zann_CU', from: 'Tyber_Zann_The_Merciless', textFrom: 'Tyber_Zann_Javelin' },
   War_Tyber_Zann_Eclipse: { hull: 'Eclipse_Star_Dreadnought', from: 'Tyber_Zann_The_Merciless', textFrom: 'Tyber_Zann_Javelin' },
+  // decision 438: no hero of the mod's; `gives` is his own
+  War_Maul_Kandosii: { hull: 'Kandosii_U', from: 'Tyber_Zann_The_Merciless', ...maul() },
+  War_Maul_Keldabe: { hull: 'Kedalbe_Battleship_CU', from: 'Tyber_Zann_The_Merciless', ...maul() },
+  // decision 439: no hero ships of the mod's
+  War_Ventress_Sabaoth: {
+    hull: 'Sabaoth_Destroyer_CIS',
+    from: 'Sabaoth_Destroyer_CIS',
+    icon: 'WAR_CARD_VENTRESS.PNG',
+    text: 'Asajj Ventress',
+    about: `Once Count Dooku's assassin, now back among those who follow the dark side. Her ship can cloak for ${AMBUSH.seconds} seconds. It can't fire while it is cloaked, but for ${AMBUSH.volley} seconds after the cloak drops its guns deal ${times(AMBUSH.damage)} damage.`,
+    uses: {
+      Type: 'STEALTH',
+      Expiration_Seconds: AMBUSH.seconds,
+      Recharge_Seconds: AMBUSH.recharge,
+      Alternate_Icon_Name: 'i_sa_stealth.tga',
+      SFXEvent_GUI_Unit_Ability_Activated: 'Unit_Cloaking' // (a sound, not a voice)
+    },
+    usesName: 'Ambush',
+    usesText: `The ship cloaks for up to ${AMBUSH.seconds} seconds and can't fire. Use it again to drop the cloak: for ${AMBUSH.volley} seconds the guns deal ${times(AMBUSH.damage)} damage.`
+  },
+  // (the hull is Yoda's fighter, which no war has: a fighter that flies alone. All that shows is the plain Eta-2's)
+  War_Ahsoka_Eta_2: {
+    hull: 'Yoda_Eta_2_Actis_Interceptor',
+    from: 'ETA_2',
+    like: ['Space_Model_Name', 'Scale_Factor', 'HardPoints'],
+    set: { Population_Value: 5 },
+    icon: 'WAR_CARD_AHSOKA.PNG',
+    text: 'Ahsoka Tano (Fulcrum)',
+    about: `Anakin Skywalker's apprentice, who walked away from the Jedi. As Fulcrum she is the Rebellion's eyes. The Rebels see enemy fleets within ${FULCRUM.jumps === 1 ? 'one jump' : FULCRUM.jumps + ' jumps'} of her on the galaxy map.`
+  },
+  // decision 440. The Chimaera, the Gorgon and the Widow's Wail are the mod's own, which no war had
+  War_Pellaeon_Chimaera: {
+    hull: 'Chimaera',
+    from: 'Chimaera',
+    text: 'Gilad Pellaeon (Chimaera)',
+    about: `Thrawn's flag captain, and the officer who kept the fleet together after him. Orderly withdrawal: while he is in a battle, his side's retreat countdown takes ${ORDERLY.pace === 2 ? 'half the time' : `1/${ORDERLY.pace} of the time`}.`
+  },
+  War_Daala_Gorgon: {
+    hull: 'Gorgon_Star_Destroyer_II',
+    from: 'Gorgon_Star_Destroyer_II',
+    icon: 'i_button_Daala.tga',
+    set: { AI_Combat_Power: 15000 }, // (the mod says 2,250, for a ship of the Imperial-II's class)
+    text: 'Natasi Daala (Gorgon)',
+    about: `Tarkin's admiral, hidden for years at the Maw. She has never backed away from bad odds. Reckless: while the enemy has the larger fleet in a battle, her side's ships near her deal ${percent(RECKLESS.damage)} more damage.`
+  },
+  War_Gallandro_Widow: {
+    hull: 'Widow',
+    from: 'Widow',
+    icon: 'WAR_CARD_GALLANDRO.PNG',
+    text: 'Gallandro (Widow’s Wail)',
+    about: `The fastest gun in the Corporate Sector, on the Authority's payroll. Contract: he takes a public contract on the enemy hero or commander whose fleets have cost the CSA the most ships lately, and hunts that target with his fleet. A contract lasts until the target's ship is destroyed, or ${minutes(CONTRACT.lasts)}.`
+  },
+  War_Bokatan_Kandosii: {
+    hull: 'Kandosii_M',
+    from: 'Kandosii_M',
+    icon: 'WAR_CARD_BOKATAN.PNG',
+    text: 'Bo-Katan Kryze',
+    about: `Heir to House Kryze, and a leader of the Nite Owls. She wants the Darksaber back from Darth Maul. In battle her guns deal ${times(FEUDS.bokatan.damage)} damage to his ship. If the clans call a crusade against him, she leads one of its fleets.`
+  },
+  War_Kalani_Recusant: { hull: 'Recusant_Destroyer_CIS', from: 'Recusant_Destroyer_CIS', ...kalani() },
+  War_Kalani_Providence: { hull: 'Providence_Destroyer_CIS', from: 'Providence_Destroyer_CIS', ...kalani() },
+  // decision 441
+  War_Lando_Assault_Frigate: {
+    hull: 'Assault_Frigate_Mark_II_RA',
+    from: 'Assault_Frigate_Mark_II_RA',
+    icon: 'WAR_CARD_LANDO.PNG',
+    text: 'Lando Calrissian',
+    about: `Gambler, baron of Cloud City, general of the Alliance. Bold manoeuvre: when the computer leads his fleet, every ${minutes(BOLD.every)} it can slip past one enemy world to attack a world behind it.`
+  },
+  War_Teneniel_Battledragon: {
+    hull: 'Battledragon_H',
+    from: 'Battledragon_H',
+    uses: {
+      Type: STORM.kind,
+      Recharge_Seconds: STORM.recharge,
+      Expiration_Seconds: STORM.charge + STORM.hold,
+      Effective_Radius: STORM.range
+    },
+    icon: 'WAR_CARD_TENENIEL.PNG',
+    text: 'Teneniel Djo',
+    about: `A witch of Dathomir who became queen of the Hapans. Spell of Storm: in battle she calls a storm at a place everyone can see. For ${STORM.hold} seconds ships in it are slowed to ${percent(STORM.slow)} of their speed, and fighters are scattered. It takes no sides.`
+  },
+  War_Lumiya_Centurion: {
+    hull: 'Centurion_Battlecruiser_TOR',
+    from: 'Centurion_Battlecruiser_TOR',
+    icon: 'WAR_CARD_LUMIYA.PNG',
+    text: 'Lumiya',
+    about: `Once Shira Brie, Vader's agent and Luke Skywalker's comrade. Now the Dark Lady of the Sith. Her fleet goes where Luke is when it can, and in battle her guns deal ${times(FEUDS.lumiya.damage)} damage to his ship.`
+  },
+  // (the hull is the one Ahsoka's has: a fighter that flies alone. What shows and what is heard is the X-wing's)
+  War_Kyp_X_Wing: {
+    hull: 'Yoda_Eta_2_Actis_Interceptor',
+    from: 'X_Wing',
+    like: ['Space_Model_Name', 'Scale_Factor', 'HardPoints', ...VOICES],
+    set: { Population_Value: 5 },
+    uses: { Type: STRIKE.kind, Recharge_Seconds: STRIKE.recharge, Expiration_Seconds: STRIKE.charge + 1, Effective_Radius: STRIKE.range },
+    icon: 'WAR_CARD_KYP.PNG',
+    text: 'Kyp Durron',
+    about: `The strongest and most reckless of Luke's students. Force strike: every ${STRIKE.recharge} seconds he can hit one ship for ${figure(STRIKE.damage)} damage. Each strike draws him toward the dark side. The third within ${minutes(STRIKE.window)} hits every ship around the target, friend or foe, and he can't strike again for ${minutes(STRIKE.spent)}.`
+  },
+  // decision 464. (the hull is the one Ahsoka's has; what shows is the Aurek's, a fighter of the Old Republic)
+  War_HK47_Aurek: {
+    hull: 'Yoda_Eta_2_Actis_Interceptor',
+    from: 'Aurek',
+    like: ['Space_Model_Name', 'Scale_Factor', ...VOICES],
+    // (the Aurek's own guns miss whatever is as small and quick as a hero's fighter)
+    set: { Population_Value: 5, Is_Super_Weapon_Killer: 'No', HardPoints: 'HP_IG2000_R_HL, HP_IG2000_IC', ...MUTE },
+    uses: weapon(PROTOCOL),
+    icon: 'WAR_CARD_HK47.PNG',
+    text: 'HK-47',
+    about: `An assassin droid of the Old Republic, found on Mustafar and still proud of his work. Assassination Protocol: every ${minutes(cycle(PROTOCOL))} he can mark one enemy hero's or commander's ship, for all to see. For ${PROTOCOL.lasts} seconds his own guns deal ${times(PROTOCOL.damage)} damage to it. “Statement: it is nothing personal, meatbag.”`
+  },
+  War_Necrosis_Providence: { hull: 'Providence_Destroyer_CIS', from: 'Providence_Destroyer_CIS', ...necrosis() },
+  War_Necrosis_Intransigent: { hull: 'War_Intransigent_CIS', from: 'War_Intransigent_CIS', ...necrosis() },
+  // (the mod's own ship, which it files under the Underworld and no war has)
+  War_IG88_IG_2000: {
+    hull: 'IG_88_IG_2000',
+    from: 'IG_88_IG_2000',
+    set: { Lua_Script: '' },
+    uses: weapon(OVERRIDE),
+    alone: true,
+    text: 'IG-88 (IG-2000)',
+    about: `An assassin droid that killed its makers within a minute of waking, and has hunted the living since. It serves the Separatists for as long as that brings its droid revolution nearer. Override: every ${cycle(OVERRIDE)} seconds it can silence the guns of one enemy ship for ${OVERRIDE.lasts} seconds. Mega ships, superweapons and stations resist: only one gun in ${OVERRIDE.mega} falls silent. It can also destroy Death Stars.`
+  },
+  // decision 465
+  War_Tuuk_Providence: {
+    hull: 'Providence_Destroyer_CIS',
+    from: 'Providence_Destroyer_CIS',
+    icon: 'WAR_CARD_TUUK.PNG',
+    text: 'Captain Mar Tuuk',
+    about: tuukAbout()
+  },
+  War_Loathsom_Munificent: {
+    hull: 'Munificent_Frigate_CIS',
+    from: 'Munificent_Frigate_CIS',
+    set: { Population_Value: 14, Tactical_Health: 40000, Shield_Points: 32000 },
+    uses: weapon(THEATRE),
+    icon: 'WAR_CARD_LOATHSOM.PNG',
+    text: 'General Whorm Loathsom',
+    about: `The Kerkoiden general who laid siege to Christophsis, broken out of an Imperial prison. Theatre Shield: he can raise a field round his ship for ${THEATRE.lasts} seconds, and again ${THEATRE.recharge} seconds after it is gone. It takes the damage that shots from outside would do to friendly ships inside, until it has taken ${figure(THEATRE.strength)}. Enemies who fly inside shoot freely.`
+  },
+  War_Durge_Munificent: {
+    hull: 'Munificent_Frigate_CIS', // (a Geonosian Cruiser has no hard points that can be lost)
+    from: 'Munificent_Frigate_CIS',
+    icon: 'WAR_CARD_DURGE.PNG',
+    text: 'Durge',
+    about: `A Gen'Dai bounty hunter, two thousand years old and very hard to kill. Regeneration: his ship mends ${percent(REGEN.hull)} of its hull and hard points a second, even in battle, and every ${REGEN.every} seconds a lost hard point grows back. Under heavy fire it mends at ${percent(REGEN.slowed)} of that rate, and no hard point comes back. If he is destroyed, he is back in ${minutes(HERO_BACK.durge)}, not the usual ${HERO_BACK.light / 60}.`
+  },
+  War_Singh_Tariff: {
+    hull: 'War_TF_Carrier_CIS',
+    from: 'War_TF_Carrier_CIS',
+    icon: 'WAR_CARD_SINGH.PNG',
+    text: 'Senator Avi Singh',
+    about: `The Senator of Raxus, who refused to bow to the Empire. Voice of Raxus: CIS worlds within ${RAXUS.reach} jumps of him earn ${percent(RAXUS.income)} more. If he stays ${minutes(RAXUS.stay)} at a CIS world next to an Independent one, that world joins the CIS with its station and ships. Everyone is told when he begins, and a battle at either world stops him. Then he rests for ${minutes(RAXUS.rest)}. He never wins over a capital.`
+  },
   War_Wedge_Lusankya: {
     hull: 'Executor_Star_Dreadnought_Lusankya',
     from: 'Rogue_1',
@@ -48,26 +372,23 @@ export const HERO_HULLS = {
     tag: 'Squadron',
     hull: 'Black_Squadron',
     from: 'Black_Squadron',
+    icon: 'WAR_CARD_ANAKIN.PNG',
     text: 'Anakin Skywalker',
     about:
       'Luke would not leave the second Death Star without his father. Darth Vader is gone; the man who flew from the wreck fights beside his son.'
   }
 };
 
-/**
- * Decision 317: how long a lost hero is gone, by the ship they fly, the same for every faction (seconds): fighters and ships
- * up to a frigate, destroyers and capital ships, the heaviest. The two leaders who keep out of the fighting have their own.
- * Heroes the mod's story brings back go by the same (heroships.js heroWait). PROVISIONAL.
- */
-export const HERO_BACK = { light: 600, warship: 900, heavy: 1200, leader: 300 };
+/** A ship from era `n` on. */
+const late = (n, ship) => [1, 2, 3, 4, 5].map(era => (era < n ? null : ship));
 /** The combat rating from which a ship counts as one of the heaviest, besides the mega ships. */
 export const HEAVY_POWER = 18000;
 
 /**
  * Each hero: the ship per era (null: not here yet), every other type the mod or an older war may have them in, and how
  * long they are gone once lost (HERO_BACK). `prize`: a ship for good once the faction holds a world in an era,
- * or once something has happened in the war (`when`, a key of `ai.ending`). `reborn`: they die then, and come back in it at
- * that world at once. `ends`: gone for good once that has happened (a key of `ai.ending`).
+ * or once something has happened in the war (`when`, a key of `ai.ending`; not if `unless`, another, has too). `reborn`: they die then, and come back in it at
+ * that world at once. `ends`: gone for good once that has happened (a key of `ai.ending`). `only`: nobody else may have one of its ships.
  */
 export const HERO_SHIPS = [
   {
@@ -160,6 +481,84 @@ export const HERO_SHIPS = [
     prize: { from: 5, world: 'Kuat_GC', ship: 'War_Tyber_Zann_Eclipse' } // decision 92
   },
   {
+    // decision 438. Lost to the Mandalorians in their Crusade (crusade.js), he is gone for good
+    hero: 'maul',
+    faction: 'CriminalUnderworld',
+    ships: [null, 'War_Maul_Kandosii', 'War_Maul_Keldabe', 'War_Maul_Keldabe', 'War_Maul_Keldabe'],
+    was: [],
+    back: HERO_BACK.heavy,
+    ends: 'maul'
+  },
+  // decision 439; with the Sith since 463
+  {
+    hero: 'ventress',
+    faction: 'Sith',
+    ships: [null, ...Array(4).fill('War_Ventress_Sabaoth')],
+    was: [],
+    back: HERO_BACK.warship
+  },
+  {
+    hero: 'ahsoka',
+    faction: 'RebelAlliance',
+    ships: [null, ...Array(4).fill('War_Ahsoka_Eta_2')],
+    was: [],
+    back: HERO_BACK.light
+  },
+  // decision 440
+  {
+    hero: 'pellaeon',
+    faction: 'Empire',
+    ships: Array(5).fill(null),
+    was: ['Chimaera'],
+    back: HERO_BACK.warship,
+    prize: { when: 'dark', ship: 'War_Pellaeon_Chimaera' }
+  },
+  { hero: 'daala', faction: 'Empire', ships: [null, null, null, ...Array(2).fill('War_Daala_Gorgon')], was: [], back: HERO_BACK.warship },
+  { hero: 'gallandro', faction: 'CSA', ships: [null, ...Array(4).fill('War_Gallandro_Widow')], was: ['Widow'], back: HERO_BACK.light },
+  {
+    hero: 'bokatan',
+    faction: 'Mandalorians',
+    ships: [null, null, ...Array(3).fill('War_Bokatan_Kandosii')],
+    was: [],
+    back: HERO_BACK.warship
+  },
+  {
+    hero: 'kalani',
+    faction: 'CIS',
+    ships: [...Array(2).fill('War_Kalani_Recusant'), ...Array(3).fill('War_Kalani_Providence')],
+    was: [],
+    back: HERO_BACK.leader
+  },
+  // decision 441
+  { hero: 'lando', faction: 'RebelAlliance', ships: late(4, 'War_Lando_Assault_Frigate'), was: [], back: HERO_BACK.light },
+  { hero: 'teneniel', faction: 'Hapan', ships: late(4, 'War_Teneniel_Battledragon'), was: [], back: HERO_BACK.warship },
+  {
+    // (Vader is dead, and was not brought back from the dark side)
+    hero: 'lumiya',
+    faction: 'Sith',
+    ships: Array(5).fill(null),
+    was: [],
+    back: HERO_BACK.warship,
+    prize: { when: 'vader', unless: 'redeemed', ship: 'War_Lumiya_Centurion' }
+  },
+  { hero: 'kyp', faction: 'RebelAlliance', ships: late(5, 'War_Kyp_X_Wing'), was: [], back: HERO_BACK.light },
+  // decision 464
+  { hero: 'hk47', faction: 'CIS', ships: late(2, 'War_HK47_Aurek'), was: [], back: HERO_BACK.light },
+  {
+    // decision 466: the Separatists' own Star Destroyer once they have it
+    hero: 'necrosis',
+    faction: 'CIS',
+    ships: [null, null, 'War_Necrosis_Providence', 'War_Necrosis_Intransigent', 'War_Necrosis_Intransigent'],
+    was: [],
+    back: HERO_BACK.warship
+  },
+  { hero: 'ig88', faction: 'CIS', ships: late(4, 'War_IG88_IG_2000'), was: ['IG_88_IG_2000'], back: HERO_BACK.light, only: true },
+  // decision 465
+  { hero: 'avi', faction: 'CIS', ships: late(2, 'War_Singh_Tariff'), was: [], back: HERO_BACK.light },
+  { hero: 'tuuk', faction: 'CIS', ships: late(3, 'War_Tuuk_Providence'), was: [], back: HERO_BACK.warship },
+  { hero: 'loathsom', faction: 'CIS', ships: late(3, 'War_Loathsom_Munificent'), was: [], back: HERO_BACK.warship },
+  { hero: 'durge', faction: 'CIS', ships: late(4, 'War_Durge_Munificent'), was: [], back: HERO_BACK.durge },
+  {
     // with Rogue Squadron (eraheroes.js) until then, which Tycho Celchu takes over (warend.js; decisions 40 and 194)
     hero: 'wedge',
     faction: 'RebelAlliance',
@@ -189,7 +588,7 @@ for (const h of HERO_SHIPS) for (const n of [...h.ships, ...h.was, h.prize?.ship
 export const heroOf = name => byType.get(key(name)) || null;
 /** Whether a ship type is this hero's, in any era. */
 export const isHeroShip = (name, hero) => heroOf(name)?.hero === hero;
-const LEADERS = new Set(['palpatine', 'mothma', 'zann']);
+const LEADERS = new Set(['palpatine', 'mothma', 'zann', 'kalani']);
 /** Whether a ship type is a faction leader's own (decision 60: superlasers leave them alone). */
 export const isLeaderShip = name => LEADERS.has(heroOf(name)?.hero);
 
@@ -504,6 +903,7 @@ export function addWarHardpoints(db, ObjType) {
   addReaperParts(db, ObjType);
   addVongParts(db, ObjType);
   addCarrierParts(db, ObjType);
+  addCisParts(db, ObjType);
   addDreadnoughtParts(db, ObjType);
   const shadowed = db.type(SHADOW.hull)?.list('HardPoints') || [],
     arced = shadowed.map(n => db.hardpoint(n)).find(h => h?.num('Fire_Cone_Width', 0) && shadowGun(h.str('Fire_Bone_A')));
@@ -551,7 +951,9 @@ export const DEVOUR = {
 };
 
 /** The war's own weapons, by ability: each says its own words, runs its own clock and can't be aimed anew under way. */
-export const WAR_SHOTS = new Map([DEVOUR, MASS_SHADOW, SIEGE_SALVO].map(w => [w.kind, w]));
+export const WAR_SHOTS = new Map(
+  [DEVOUR, MASS_SHADOW, SIEGE_SALVO, STORM, STRIKE, PROTOCOL, BOARDING, OVERRIDE, THEATRE].map(w => [w.kind, w])
+);
 
 /** Decision 311: the Siege Salvo on the ship that carries its cannons. As the mass shadow, it is named in no ability block. */
 function addSalvo(db) {
@@ -668,13 +1070,25 @@ function addStation(db, ObjType) {
   db.addType(t);
 }
 
+/** An ability of the engine's for a hull without it, beside any it has. Left to battleabilities.js: with no spec the engine's own AI passes it over. */
+function giveAbility(db, t, { uses, usesName, usesText, alone }) {
+  const own = t.sub('Unit_Abilities_Data')[0],
+    data = own || db.type(SHADOW.hull)?.sub('Unit_Abilities_Data')[0],
+    like = data?.children.find(c => key(c.tag) === 'UNIT_ABILITY' && c.children.length);
+  if (!like) return;
+  const ability = nodeLike(like, like.tag, uses, { Own_Name: usesName, Own_Text: usesText });
+  t.subs.set('unit_abilities_data', [clone(data, { children: [...((!alone && own?.children) || []), ability] })]);
+}
+
 export function addHeroHulls(db, ObjType) {
   addHunter(db, ObjType);
   addDarkHulls(db, ObjType);
   addShadow(db, ObjType);
   addReaper(db, ObjType);
   addVong(db, ObjType);
+  addCisShips(db, ObjType);
   addCarrier(db, ObjType);
+  addCisFleet(db, ObjType);
   addDreadnoughts(db, ObjType);
   addSalvo(db);
   addDevour(db);
@@ -700,10 +1114,26 @@ export function addHeroHulls(db, ObjType) {
     set('Tech_Level', 99);
     set('Required_Special_Structures', '');
     set('Build_Limit_Current_Per_Player', 1);
-    const own = passives(from, name),
-      base = hull.sub('Abilities')[0];
+    if (spec.icon) set('Icon_Name', spec.icon);
+    for (const k of spec.like || []) if (from.str(k)) set(k, from.str(k));
+    for (const [k, v] of Object.entries(spec.set || {})) set(k, v);
+    if (spec.uses) giveAbility(db, t, spec);
+    const base = hull.sub('Abilities')[0],
+      block = base || from.sub('Abilities')[0],
+      like = block?.children.find(c => c.children.length) || from.sub('Abilities')[0]?.children.find(c => c.children.length),
+      own = !spec.gives
+        ? passives(from, name)
+        : like
+          ? [
+              nodeLike(
+                like,
+                'Combat_Bonus_Ability',
+                { Activation_Style: 'Space_Automatic', Stacking_Category: 438, ...spec.gives },
+                { Name: 'War_Hero_Gift', WarSelf: 'yes' }
+              )
+            ]
+          : [];
     if (own.length) {
-      const block = base || from.sub('Abilities')[0];
       t.subs.set('abilities', [clone(block, { children: [...(base?.children || []), ...own] })]);
     }
     db.addType(t);

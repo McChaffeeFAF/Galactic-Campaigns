@@ -25,7 +25,8 @@ const PAUSE = 900;
 const HOUSE = {
   EMPIRE: { name: 'Lieutenant Varr', line: 'Off duty since the last inspection. Allegedly.' },
   REBELALLIANCE: { name: 'Chief Tolla Renn', line: 'Runs the hangar, and everything won in it.' },
-  CRIMINALUNDERWORLD: { name: 'Ossik the Dealer', line: 'The deck is clean. He insists on saying so.' }
+  CRIMINALUNDERWORLD: { name: 'Ossik the Dealer', line: 'The deck is clean. He insists on saying so.' },
+  CIS: { name: 'Tactical droid TJ-55', line: 'Has calculated your odds, and will share them if asked. Or if not asked.' }
 };
 const LINES = {
   start: ['Deal.', 'Republic Senate rules? No. Mine.', 'Your credits, your funeral.'],

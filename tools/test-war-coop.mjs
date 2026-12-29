@@ -158,7 +158,7 @@ for (const f of ['Empire', 'Vong', 'Independents', 'Pirates', 'Hostile']) assert
   // a few more main fleets, by how crowded it is; with ships in them
   const mains = f => ai.fleetsOf(side(f), 'main').length,
     { shares: full } = ai.coop;
-  assert.deepEqual(['RebelAlliance', 'CriminalUnderworld', 'CIS', 'Empire'].map(mains), [7, 7, 5, 4]);
+  assert.deepEqual(['RebelAlliance', 'CriminalUnderworld', 'CIS', 'Empire'].map(mains), [7, 7, 7, 4]);
   assert.deepEqual(
     [0, 0.1, 0.3, 0.5, 0.7, 0.9, 1].map(n => {
       ai.coop.shares = { REBELALLIANCE: n, CIS: n };
@@ -193,10 +193,11 @@ for (const f of ['Empire', 'Vong', 'Independents', 'Pirates', 'Hostile']) assert
         !p.background &&
         !p.warPlaceholder &&
         p.type.str('Space_Tactical_Map').trim() &&
-        !g.fleets.some(f => f.planet === p.index) &&
+        !/^(EMPIRE|REBELALLIANCE)$/i.test(p.owner) &&
         !war.zones.at(p.index)
     ),
     p = planet.index;
+  g.fleets = g.fleets.filter(f => f.planet !== p); // (every world has ships since decision 471)
   Object.assign(planet, { owner: 'Empire', station: null, stationOwner: null, spaceLevel: 0, orbitalStructures: [] });
   for (const c of [...game.seats.values()].slice(0, 3)) Object.assign(c.fleet(), { planet: p, leg: null, path: [], dest: -1 });
   g.fleets.push({ owner: 'RebelAlliance', planet: p, units: Array.from({ length: 60 }, () => ({ type: war.engine.db.type('Nebulon_B_Frigate'), owner: 'RebelAlliance' })), path: [], dest: -1, leg: null, pos: null, slot: 0 }); // prettier-ignore

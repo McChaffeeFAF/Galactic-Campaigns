@@ -15,6 +15,8 @@ import { STATUS } from '../airoute.js';
 import { enemy } from '../galacticrelation.js';
 import { placeStartingForce, stampIds } from '../galaxy.js';
 import { laneSealed } from './centerpoint.js';
+import { crusadeHoldsVong } from './crusade.js';
+import { eventsHold } from './warevents.js';
 import { shroudShuns } from './shroud.js';
 import { VONG_SHIPS, WORLDSHIP } from './vongdata.js';
 
@@ -268,7 +270,7 @@ function command(ai, swarm, at, taken, homeless) {
     (enemy(VONG_FACTION, g.planets[pos].owner) || key(g.planets[pos].owner) === 'NEUTRAL') &&
     !shroudShuns(ai, pos)
   ) {
-    if (ai.time - swarm.since < 300) return; // the world is theirs in a moment (capture.js)
+    if (ai.time - swarm.since < 300 || (g.planets[pos].warClaim && ai.time - swarm.since < 600)) return; // the world is theirs in a moment (capture.js)
   }
   const mine = t.fleetPower(swarm, at),
     // with no world left there is nothing to wait for
@@ -385,6 +387,7 @@ export function vongStep(ai) {
   }
   if (ai.time < s.next) return;
   s.next = ai.time + V.every;
+  if (crusadeHoldsVong(ai) || eventsHold(ai)) return; // not both at once (decisions 438, 450 and 451)
   const chance = vongChance(ai);
   s.rolled = (s.rolled || 0) + (era > V.era ? V.lastStep : V.step);
   if (ai.roll() < chance) callVong(ai);

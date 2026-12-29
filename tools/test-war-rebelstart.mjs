@@ -54,5 +54,20 @@ assert.equal(setRebelHome(g), 0);
 assert.equal(g.players[0].home, 0);
 planets[0].owner = 'Empire';
 assert.equal(setRebelHome(g), -1);
-assert.equal(g.players[0].home, 0);
+assert.equal(g.players[0].home, 1, 'their richest world with neither');
+planets[0].owner = 'RebelAlliance';
+assert.equal(setRebelHome(g, 'RebelAlliance', ['Bespin_GC']), 1, "the New Republic's capital comes first");
+assert.equal(setRebelHome(g), 0, 'and back');
+// the homeworld rate goes with it, and the old capital's taker has that world's own (followCapitals)
+{
+  const { WAR_HOLDINGS, followCapitals } = await import('../public/js/game/war/economy.js');
+  for (const p of planets) p.warHoldings = p.warClassHoldings = WAR_HOLDINGS.sector;
+  followCapitals(g);
+  assert.deepEqual([planets[0].warHoldings, planets[1].warHoldings], [WAR_HOLDINGS.homeworld, WAR_HOLDINGS.sector]);
+  planets[0].owner = 'Empire';
+  setRebelHome(g);
+  followCapitals(g);
+  assert.deepEqual([planets[0].warHoldings, planets[1].warHoldings], [WAR_HOLDINGS.sector, WAR_HOLDINGS.homeworld]);
+  assert.equal(g.warRates[0], WAR_HOLDINGS.sector, 'told to the pages of a hosted war');
+}
 console.log('PASS: war rebel start: worlds taken and given up, ships moved, the capital set');

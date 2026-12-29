@@ -14,7 +14,18 @@ import { GalacticMovies } from '../galacticmovies.js';
 import { keyNames, keysOf, pressed } from '../keybinds.js';
 import { isWarBattle } from './battlemap.js';
 import { announceEra, leaderSays } from './eras.js';
-import { endMission, keepMissions, logMission, missionText, shroudText, sideOf, speakOmen, vongText, warMissions } from './omens.js';
+import {
+  crusadeText,
+  endMission,
+  keepMissions,
+  logMission,
+  missionText,
+  shroudText,
+  sideOf,
+  speakOmen,
+  vongText,
+  warMissions
+} from './omens.js';
 import { clearOfHeroes } from './topleft.js';
 import { warStyle } from './warstyle.js';
 
@@ -67,6 +78,11 @@ export function installBattleNews(game) {
     if (what === 'came') game.warMission('vong');
     if (what === 'beaten') game.warMissionDone('vong');
     tell('WAR_VONG', vongText(game, what, worlds));
+  };
+  game.warCrusade = (what, at) => {
+    if (what === 'came') game.warMission('crusade');
+    else if (what !== 'called') game.warMissionDone('crusade');
+    tell('WAR_CRUSADE', crusadeText(game, what, at));
   };
 
   let panel = null;

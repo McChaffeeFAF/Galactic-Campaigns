@@ -135,6 +135,57 @@ const SD = 'Star_Destroyer',
   console.log('ok   fleets are committed, the galaxy goes on, and latecomers are untouched by the result');
 }
 
+// ---- 1b. what a beaten side still has waiting goes home, and its fleet's base with it (decision 437) ----
+for (const [waiting, stays] of [
+  [[NEB], false],
+  [[SD, SD, SD, SD], true]
+]) {
+  const { p, a, b } = clash([SD, SD], [NEB]),
+    { id, setup } = running.start(p),
+    units = [setup.campaign.attacker, setup.campaign.defender].flatMap(s => s.units),
+    gids = nids => units.filter(u => nids.includes(u.nid)).map(u => u.gid),
+    wait = add('RebelAlliance', p, waiting).units;
+  engine.stampIds(g);
+  const side = [...game.ai.sides.values()].find(s => up(s.faction) === 'REBELALLIANCE'),
+    fleet = game.ai.newFleet(side, 'main', p);
+  for (const u of wait) fleet.members.add(u.nid);
+  assert.equal(
+    running.finish(id, {
+      planet: p,
+      alive: gids(a.units.map(u => u.nid)),
+      station: false,
+      orbitalFought: [],
+      unitIds: units.map(u => [u.gid, u.nid]),
+      winner: 'defender',
+      sides: ['RebelAlliance', 'Empire'],
+      warFactions: ['RebelAlliance', 'Empire'],
+      warTeams: [
+        { team: setup.campaign.attacker.team, factions: ['RebelAlliance'] },
+        { team: setup.campaign.defender.team, factions: ['Empire'] }
+      ],
+      warWinner: 'Empire',
+      victoryType: 11
+    }),
+    true
+  );
+  assert(!where(b.units[0]) && a.units.every(u => where(u)?.planet === p), 'the winners stay');
+  if (stays)
+    assert(
+      wait.every(u => where(u)?.planet === p && !where(u).leg) && fleet.home === p,
+      'a force as strong as the winner’s stays to fight'
+    );
+  else {
+    const f = where(wait[0]);
+    assert(f && f.leg && f.dest !== p && up(g.planets[f.dest].owner) === 'REBELALLIANCE', 'the rest jumps to a world of its own');
+    assert(fleet.home === f.dest && fleet.task?.kind === 'refit', 'and is based there');
+    game.battles.update();
+    assert(!zones.at(p), 'so nobody has to fight the same battle again');
+  }
+  side.fleets.delete(fleet.id);
+  zones.zones.clear();
+}
+console.log('ok   a beaten side’s waiting ships go home');
+
 // ---- 2. a real battle in its own process -------------------------------------------------------------------------
 {
   const pool = new BattlePool(running, { mod, realtime: false, limit: 1800, log: s => console.log('     ' + s) });

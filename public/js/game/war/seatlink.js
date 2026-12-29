@@ -26,6 +26,7 @@ import { unpackArgs, unpackFleets } from './seatwire.js';
 import { SeatBattle } from './seatbattle.js';
 import { WarChat } from './warchat.js';
 import { WAR_NOTICES } from './notices.js';
+import { studyCard } from './study.js';
 import { matchMissions } from './omens.js';
 
 const key = x => String(x || '').toUpperCase();
@@ -101,6 +102,15 @@ export class SeatCommander extends Commander {
   }
   cancel(p, item) {
     return this.both(super.cancel(p, item), { c: 'cancel', p: p.index, id: item.orderId });
+  }
+  rush(p, item) {
+    return this.both(super.rush(p, item), { c: 'rush', p: p.index, id: item.orderId });
+  }
+  setOverflow(n) {
+    return this.both(super.setOverflow(n), { c: 'overflow', n });
+  }
+  hiredFleets() {
+    return this.link.state?.personal.hired || 0;
   }
   swap(type) {
     const o = this.swapOptions().find(x => x.type === type);
@@ -195,7 +205,7 @@ class NeedsPassword extends Error {
   }
 }
 
-const FACTION_LABELS = { EMPIRE: 'Empire', REBELALLIANCE: 'Rebels', CRIMINALUNDERWORLD: 'Consortium' };
+const FACTION_LABELS = { EMPIRE: 'Empire', REBELALLIANCE: 'Rebels', CRIMINALUNDERWORLD: 'Consortium', CIS: 'CIS' };
 
 export class SeatLink {
   constructor(game, room) {
@@ -467,12 +477,17 @@ export class SeatLink {
     const { game } = this,
       g = game.galaxy,
       { war } = this.state.common,
-      { seat, canCall } = this.state.personal,
+      { seat, canCall, chain } = this.state.personal,
       set = (field, v) => (v === null || v === undefined ? delete g[field] : (g[field] = v));
     set('warEra', war.era);
     set('warSealed', war.sealed);
     set('warVeiled', war.veiled);
     for (const [k, v] of Object.entries(war.ai)) v === null ? delete game.ai[k] : (game.ai[k] = structuredClone(v));
+    // (our own side's goals in full; of the others only how far they are)
+    if (chain && game.ai.chains) game.ai.chains[key(this.commander.faction)] = structuredClone(chain);
+    for (const [p, n] of Object.entries(war.rates || {})) if (g.planets[p]) g.planets[p].warHoldings = n;
+    for (const p of g.players || []) p.home = war.homes?.[p.faction] ?? p.home; // (not in the galaxy's own snapshot)
+    studyCard(game.ai.study);
     game.warZones.zones = new Map(war.zones.map(z => [z.id, { ...z }]));
     this.canCall = canCall;
     const had = this.commander.state.flagship;
@@ -544,7 +559,11 @@ export class SeatLink {
       const type = db.type(args[0]);
       if (!type) return;
       game.eventSound(type.str('SFXEvent_Build_Complete'), { lane: this.commander.lane });
-      game.message?.(`${typeLabel(type)} produced`);
+      const [, p, comes] = args,
+        at = p === undefined ? '' : db.t(g.planets[p]?.type.str('Text_ID')) || '';
+      game.message?.(
+        `${typeLabel(type)} produced${!at ? '' : comes === 'alone' ? ` at ${at}` : comes === 'later' ? `. It waits at ${at} until your fleet has arrived` : comes ? `. It joins your fleet from ${at}` : `. It waits at ${at}: no free way to your fleet`}`
+      );
     } else if (kind === 'broken') {
       const at = db.t(g.planets[args[0]]?.type.str('Text_ID')) || '';
       this.say('WAR_BATTLE', `The battle at ${at} broke off. It waits on the map again.`);

@@ -109,21 +109,23 @@ import { prepareWarGalaxy, finishWarStory } from './war/warsetup.js';
 import { shipRulesOf, stepRepairs } from './war/repairs.js'; // Galactic War fork
 import { installWarNotices } from './war/notices.js'; // Galactic War fork
 import { stepCapture } from './war/capture.js';
+import { drawEventMarks } from './war/wareventmap.js'; // Galactic War fork
 import { WarAI } from './war/ai/warai.js';
 import { Commander } from './war/commander.js';
-import { commanderStates } from './war/commanders.js'; // Galactic War fork
+import { commanderStates, sideJoined } from './war/commanders.js'; // Galactic War fork
 import { openWarSeat } from './war/seatlink.js'; // Galactic War fork
 import { takeBattleXP } from './war/commanderkit.js'; // Galactic War fork
 import { raidDrops, useOfficerPower } from './war/officergalaxy.js'; // Galactic War fork
 import { drawCommanderBadge } from './war/commanderui.js'; // Galactic War fork
 import { playersAmong } from './war/commanderhover.js'; // Galactic War fork
 import { heroesBottom } from './war/topleft.js'; // Galactic War fork
-import { installSandboxZones, drawZoneMark, storyTextBottom, zoneCountdowns } from './war/sandboxzones.js'; // Galactic War fork
+import { installSandboxZones, drawClaimMark, drawZoneMark, storyTextBottom, zoneCountdowns } from './war/sandboxzones.js'; // Galactic War fork
 import { warBattleControl } from './war/battlecontrol.js'; // Galactic War fork
 import { tipForRecord, tipKey } from './war/commanderhover.js'; // Galactic War fork: decision 168
 import { warSoundAllowed } from './war/sounds.js'; // Galactic War fork
 import { foughtBetween, warMultiSides, warRetreatLosers } from './war/multiside.js'; // Galactic War fork
 import { reapSetup } from './war/reaper.js'; // Galactic War fork
+import { studySetup } from './war/study.js'; // Galactic War fork
 import { centerpointBattle } from './war/centerpoint.js'; // Galactic War fork
 import { drawStationMark, stationSetup } from './war/centerpointmap.js'; // Galactic War fork
 import { missionSetup } from './war/omens.js'; // Galactic War fork
@@ -387,7 +389,8 @@ export class GalacticGame {
     // never another campaign in its place: the first one in a mod's files can be an empty menu page
     if (!camp && this.setup.campaign) throw new MissingCampaignError(this.setup.campaign);
     const side = db.faction(this.setup.faction);
-    if (camp && side && !this.setup.net) {
+    // Galactic War fork: a saved war goes on in the campaign it was begun in, whatever side its commander joined
+    if (camp && side && !this.setup.net && !this.setup.restore?.warSandbox) {
       const set = camp.str('Campaign_Set').toUpperCase();
       camp =
         [...data.campaigns.values()].find(
@@ -425,6 +428,8 @@ export class GalacticGame {
     g.onDepart = f => {
       if (visibleTransit(g, f, this.me)) this.audio?.play?.('Galactic_Fleet_Hyperspace');
     };
+    // Galactic War fork: back from a battle, or from a save, the page is its commander's side again (the galaxy's snapshot has no active side)
+    if (!this.warLink && !this.setup.net) g.active = sideJoined(g) || g.active;
     this.victory = new GalacticVictory(this);
     // Galactic War fork: the war ends by its own rule (war/warend.js); heroes sent away for a time still come back
     if (g.warSandbox) this.victory.update = () => stepHeroRespawns(this);
@@ -3355,7 +3360,8 @@ export class GalacticGame {
     if (to === from || !list[to]) return false;
     const faction = db.faction(list[to].faction)?.name || list[to].faction;
     g.active = faction;
-    if (g.humans) g.humans = [String(faction).toUpperCase()];
+    // Galactic War fork: in a war played alone nobody owns a side (`humans` is empty), and it stays so: else no computer ran the new one
+    if (g.humans?.length) g.humans = [String(faction).toUpperCase()];
     this.me = faction;
     if (this.localFaction) this.localFaction = faction;
     this.ai?.reconcile().catch(() => {});
@@ -3722,7 +3728,7 @@ export class GalacticGame {
     snap.view = this.viewSnap(pl.pos[0], pl.pos[1]);
     // Galactic War fork: the player controls only their own fleet's ships (war/battlecontrol.js, decision 122), and
     // every faction at the planet fights (war/multiside.js, decision 128)
-    return missionSetup(this, shroudSetup(this, stationSetup(this, reapSetup(this, warBattleControl(this, warMultiSides(this, {
+    return missionSetup(this, shroudSetup(this, stationSetup(this, reapSetup(this, studySetup(this, warBattleControl(this, warMultiSides(this, {
       mode: 'space',
       spaceShooter: !!(g.battleModes?.space || g.battleModes?.orbital) && !g.battleModes?.rts,
       mapFile: storyMap || pl.type.str('Space_Tactical_Map').trim(),
@@ -3766,7 +3772,7 @@ export class GalacticGame {
         },
         ...lateFleets(this, b, (f, fi) => f.units.flatMap((u, ui) => (shipOwner(u, f) === f.owner ? this.battleUnit(u, fi + ':' + ui, false) : [])))
       }
-    }, units))))));
+    }, units)))))));
   }
 
   // The space result removes ships and changes fleet indices. Keep company
@@ -3819,7 +3825,7 @@ export class GalacticGame {
     this.victory.tacticalDeaths(r, gids);
     takeLateFleets(this, r, gids);
     const story = this.story,
-      context = story && this.galaxy.planets[r.planet] ? story.battleContext(this.galaxy.planets[r.planet], r.sides) : null,
+      context = story && this.galaxy.planets[r.planet] ? story.battleContext(this.galaxy.planets[r.planet], r.sides, gids || r.warFactions) : null, // Galactic War fork: who was in it (war/study.js)
       tally = this.battleTally(r, gids);
     const told = (planet, dead, winnerIndex, space, ships) => {
       if (r.sides && planet) this.ai?.plans?.conflict?.(planet, r.sides, space, false);
@@ -5563,6 +5569,8 @@ export class GalacticGame {
       if (v?.discovered && this.filters & 4) this.drawPlanetStatus(x, p, point, scale, r);
       if (this.ai?.reap && this.commander) drawReapMark(this, x, i, point, ui, r); // Galactic War fork: a Dark Reaper's aura
       if (this.commander) drawStationMark(this, x, i, point, ui, r); // Galactic War fork: Centerpoint Station, and the world it has closed
+      if (p.warClaim && this.commander) drawClaimMark(this, x, i, point, ui, r); // Galactic War fork: a world being claimed (decision 443)
+      if (this.commander) drawEventMarks(this, x, i, point, ui, r); // Galactic War fork: the war's events (war/wareventmap.js)
       if (this.warZones && this.commander) drawZoneMark(this, x, i, point, ui, r); // Galactic War fork: a conflict zone's marker and time left
     });
     if (this.commander) drawShroudEyes(this, x, ui, r); // Galactic War fork (war/shroudmap.js)

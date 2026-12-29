@@ -2,7 +2,7 @@
 //
 // Remake gives its Independents worlds and a roster of their own (the `_ID` hulls) but no starting ships, and folding
 // factions or changing their starts (factions.js, starts.js) hands over more empty worlds. On a new war every real
-// planet left without a ship or a station gets a garrison from that roster, about the size of the Pirates' (most of
+// planet left without a ship gets a garrison from that roster, about the size of the Pirates' (most of
 // theirs hold 30 to 60 population). Neutral worlds join the Independents. Like the Maw's base (mawbase.js) it runs on
 // the Global AI's first think, after Remake's script has placed the campaign's own forces; saves have them already.
 import { db } from '../../gamedata.js';
@@ -50,7 +50,7 @@ export function garrisonIndependents(
   for (const p of g.planets) {
     if (p.warPlaceholder || p.destroyed || p.background || p.restricted || !g.links?.[p.index]?.length) continue;
     if (key(p.owner) !== key(faction) && held.has(key(p.owner))) continue;
-    if (defended.has(p.index) || p.station) continue;
+    if (defended.has(p.index)) continue;
     const roll = dice(p.index * 7919 + 17),
       goal = sizes.least + roll() * sizes.spread,
       placed = [];

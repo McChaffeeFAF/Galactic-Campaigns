@@ -51,11 +51,14 @@ import {
 import { skillBlock, takeSkill, pointsSpent, skillEffects, RESPEC_FEE } from './skills.js';
 import { orderSeconds, gather } from './officergalaxy.js';
 import { HOST_NAME } from './seatwire.js';
-import { give, giftView } from './ai/gifts.js';
+import { give, giftView, GIFTS } from './ai/gifts.js';
 import { MISSIONS, missionView } from './ai/missions.js';
 import { within } from './officersight.js';
+import { hiredCount } from './hired.js';
 
 export const COMMANDER_POP = 150;
+/** Decision 459: a rushed order is ready after this long, and costs up to its price once more (PROVISIONAL). */
+export const RUSH_SECONDS = 3;
 /** The sandbox commander's lane id in each planet's space list (decision 119). */
 export const COMMANDER_LANE = 'commander';
 /** The first allowance, paid when the commander joins: 5 minutes' worth (§4.3). Later ones come with the galaxy's
@@ -102,6 +105,11 @@ export const FLAGSHIPS = {
     ],
     [3, ['Privateer_Battlecruiser_CU', 'Karabos_Destroyer_CU']],
     [4, ['Aggressor_Destroyer_CU', 'Sabaoth_Destroyer_CU', 'Batil_Cruiser_CU']]
+  ],
+  // decision 469: its own navy's ships; the Intransigent and the Dissident are the war's own (cisfleet.js)
+  CIS: [
+    [2, ['Recusant_Destroyer_CIS', 'Recusant_Destroyer_Ion_CIS', 'Providence_Destroyer_CIS']],
+    [4, ['War_Intransigent_CIS', 'War_Dissident_CIS']]
   ]
 };
 
@@ -122,7 +130,11 @@ export function cleanDescription(text) {
     .slice(0, DESCRIPTION_MAX);
 }
 
-export const typeLabel = t => db.t(t.str('Text_ID')) || t.name;
+export function typeLabel(t) {
+  const name = db.t(t.str('Text_ID')) || t.name;
+  // (the mod gives the Recusant with ion guns the same name as the other)
+  return /_Ion(_|$)/i.test(t.name) && !/\bion\b/i.test(name) ? `${name} (ion)` : name;
+}
 
 /** The tech level that marks a ship a side can't have (its real levels end at 5). */
 const NEVER = 90;
@@ -619,6 +631,22 @@ export class Commander {
     if (done.took) this.game.ui?.refresh?.();
     return done;
   }
+  /** Decision 460: whatever they have over `n` credits goes to their side's war chest each payday; null for nothing. */
+  setOverflow(n) {
+    if (n !== null && !(Number.isSafeInteger(n) && n >= 0)) return false;
+    if (n === null) delete this.state.overflow;
+    else this.state.overflow = n;
+    return true;
+  }
+  giveOverflow() {
+    const { overflow, credits } = this.state,
+      n = Math.floor(credits - overflow);
+    if (Number.isFinite(overflow) && n >= GIFTS.least) give(this.game.ai, this, 'chest', n, null, true);
+  }
+  /** The mercenary fleets their side has (hired.js); a page of a hosted war has the host's count. */
+  hiredFleets() {
+    return hiredCount(this);
+  }
   /** Takes a module out at a yard (nothing is refunded). */
   removeModule(slot) {
     if (this.yardReason() || !this.state.modules[slot]) return false;
@@ -724,7 +752,7 @@ export class Commander {
     if (this.block(p, type)) return null;
     const q = queueAIProduction(this.g, p.index, this.faction, type);
     if (!q) return null;
-    q.total = q.left = orderSeconds(this, q.total);
+    q.total = q.left = orderSeconds(this, q.total, type);
     q.cost = this.price(p, type);
     const st = this.state;
     st.nextOrder = (st.nextOrder || 0) + 1;
@@ -739,11 +767,36 @@ export class Commander {
       const at = list.indexOf(item);
       if (at < 0) continue;
       list.splice(at, 1);
-      this.state.credits += item.cost;
+      this.state.credits += item.cost + (item.rushed || 0);
       this.settle(item.orderId);
       return true;
     }
     return false;
+  }
+  /** Decision 459: what it costs to have an order at once: its price again, less the share of it that is built. */
+  rushCost(item) {
+    return Math.ceil(item.cost * Math.min(1, Math.max(0, item.left / (item.total || 1))));
+  }
+  /** Why an order can't be rushed now, or null. */
+  rushBlock(p, item) {
+    if (!p || !this.ordered(item) || !p.production?.space?.includes(item)) return 'No such order.';
+    if (item.rushed) return 'Rushed already.';
+    if (isMegaHull(item.type)) return 'A mega ship can’t be rushed.';
+    if (item.left <= RUSH_SECONDS) return 'It is almost ready.';
+    if (this.game.warZones?.at(p.index)) return 'There is a battle at this world.';
+    return this.state.credits < this.rushCost(item) ? 'Not enough credits.' : null;
+  }
+  /** Pays for an order to be finished at once. A refund of the order gives this back too. */
+  rush(p, item) {
+    if (this.rushBlock(p, item)) return false;
+    const s = this.state,
+      n = this.rushCost(item);
+    s.credits -= n;
+    s.pending = (s.pending || []).map(o => (o.id === item.orderId ? { ...o, cost: o.cost + n } : o));
+    item.rushed = n;
+    item.left = RUSH_SECONDS;
+    this.game.ui?.refresh?.();
+    return true;
   }
   /**
    * Decision 129: orders only stand while the fleet is parked over the planet they are at. Every unfinished order in the
@@ -858,6 +911,7 @@ export class Commander {
       s.lastCycle++;
       s.credits += this.nextPay();
       s.firstOwed = false;
+      this.giveOverflow();
     }
     if (!s.nids.length) {
       s.lost ??= 0;
@@ -920,6 +974,9 @@ export class Commander {
         (this.state.paidOnce ? pickFlagship : openStartScreen)(this, type => {
           this.pickerOpen = false;
           this.place(type);
+          // the map opens on the Empire's capital: go to where the fleet is (a hosted war's page does so itself, seatlink.js)
+          const at = this.fleet()?.planet;
+          if (at >= 0) this.game.focusPlanet?.(at);
         })
       )
       .catch(error => {

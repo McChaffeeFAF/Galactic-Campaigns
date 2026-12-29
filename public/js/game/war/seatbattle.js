@@ -169,7 +169,7 @@ export class SeatBattle extends MpBattles {
     if (v.id === null) {
       if (!v.ready)
         return [
-          `Your fleet is at a battle: ${at}.${v.starts === null ? '' : ` Others are going in, in ${v.starts} s.`}`,
+          `${v.apart ? `${v.apart === 1 ? 'A ship of yours is' : `${v.apart} ships of yours are`} at a battle, away from your fleet` : 'Your fleet is at a battle'}: ${at}.${v.starts === null ? '' : ` Others are going in, in ${v.starts} s.`}`,
           ['Fight', 'fight']
         ];
       if (v.full) return [`The battle at ${at} waits: the host has no room for another one yet.`, ['Stay out', 'leave']];
@@ -177,7 +177,10 @@ export class SeatBattle extends MpBattles {
     }
     if (!v.on) return [`The battle at ${at} is being made ready...`];
     if (v.inside) return [`Your fleet is fighting at ${at}.`, ['Take command', 'fight'], ['Withdraw', 'leave']];
-    return [`A battle is being fought at ${at}, where your fleet is.`, ['Watch or join', 'fight']];
+    return [
+      `A battle is being fought at ${at}, where ${v.apart ? 'ships of yours are, away from your fleet' : 'your fleet is'}.`,
+      ['Watch or join', 'fight']
+    ];
   }
   /** The same for somebody who only watches. */
   watching() {

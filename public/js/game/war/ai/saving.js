@@ -6,12 +6,12 @@
 // builders have always done this and count their own (massshadow.js, darkreaper.js, both created after this).
 import { fiscalCycleSeconds, playerIncome } from '../../galacticeconomy.js';
 import { unrestShare } from '../unrest.js';
+import { MAINS as MAIN } from '../mains.js';
 
 /** PROVISIONAL. The share of the income put aside (0.6 at first: the Consortium still built four ships to their three). */
 export const SAVED_SHARE = 0.35;
 /** PROVISIONAL. The share a main side puts aside while another holds this many times its worlds (decision 282). */
 export const BEHIND = { share: 0.2, by: 1.15 };
-const MAIN = ['EMPIRE', 'REBELALLIANCE', 'CRIMINALUNDERWORLD'];
 const key = x => String(x || '').toUpperCase();
 
 /** What share of its income a side puts aside now: little while it is losing ground to another main side, which needs fleets first. */

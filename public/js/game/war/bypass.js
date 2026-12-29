@@ -1,7 +1,7 @@
-// Galactic War fork (GPL-3.0-or-later): past enemy worlds (DESIGN.md §4.1, decisions 32, 108 and 235).
+// Galactic War fork (GPL-3.0-or-later): past enemy worlds (DESIGN.md §4.1, decisions 32, 108, 235 and 471).
 //
-// The Rebels and the Underworld are scattered over the galaxy, so their fleets can fly past enemy worlds to one of their own
-// when no free route leads there. They never stop on the way, and never attack this way. The Rebels pass for nothing; the
+// The Rebels, the CIS and the Underworld are scattered over the galaxy, so their fleets can fly past enemy worlds to one of their own
+// when no free route leads there. They never stop on the way, and never attack this way. The Rebels and the CIS pass for nothing; the
 // Underworld pays a share of what its ships cost to build for every guarded world it passes. The Empire has to break through.
 //
 // fleets.js orderMove asks for the route when there is no other, for players and the Global AI alike. The fleet carries the
@@ -14,7 +14,7 @@ import { adjustCredits } from '../galacticeconomy.js';
 import { isWarGalaxy } from './wargalaxy.js';
 
 /** Who may pass, and the share of its build cost a ship pays for each guarded world. The Underworld's is PROVISIONAL. */
-export const BYPASS = { REBELALLIANCE: 0, CRIMINALUNDERWORLD: 0.05 };
+export const BYPASS = { REBELALLIANCE: 0, CIS: 0, CRIMINALUNDERWORLD: 0.05 };
 /** A guarded world weighs more than any detour, so a route passes as few as it can. */
 const GUARDED = 1e7;
 

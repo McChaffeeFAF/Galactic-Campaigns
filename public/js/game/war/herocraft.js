@@ -59,11 +59,15 @@ export const HERO_CRAFT = {
   Mara_Jade_Z95_Headhunter: { tier: 'light' },
   Kyle_Katarn_Moldy_Crow: { tier: 'hero', damage: 9 },
   Outrider: { tier: 'light' },
+  War_Ahsoka_Eta_2: { tier: 'ace', health: 7, damage: 14 }, // (her hull has a third of Luke's)
+  War_Kyp_X_Wing: { tier: 'ace', health: 7, damage: 10 },
+  War_HK47_Aurek: { tier: 'ace', health: 7, damage: 6 },
   Defender_Y_Squadron: { tier: 'squad', damage: 1 }, // bombers: big ships are their job
   Defender_K_Squadron: { tier: 'squad', damage: 0.5 }, // and so are these
   Xizor_Virago: { tier: 'hero' },
   Bossk_Houndstooth: { tier: 'hero' },
   IG_88_IG_2000: { tier: 'hero' },
+  War_IG88_IG_2000: { tier: 'hero', health: 4 }, // the CIS's (decision 464)
   Kraytfang: { tier: 'light' },
   Peggat_Squadron: { tier: 'squad' },
   Sundered_Heart: { tier: 'corvette', damage: 0.8 },

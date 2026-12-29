@@ -19,6 +19,9 @@
 //   jumps if that lifts the defenders' odds to 50%; a raiding sector fleet breaks off for it just
 //   the same (once it is parked: a fleet in flight can't be recalled). Main fleets break off only
 //   for the capital or a planet within one jump of them.
+// - The capital (decision 436): as many main and sector fleets as it takes come to it, from RALLY_JUMPS away, and
+//   those that hold, refit, raid, claim or are on their way to attack come too. They stay as long as it is attacked.
+//   None go where all of them together would have less than RALLY_ODDS.
 // - Live battles: every held battle (a conflict zone) this side is in is checked; if it's losing,
 //   one free fleet within two jumps moves in, with a cool-down per battle. This answers battles
 //   players start as well, and in a hosted war ones players are fighting in (decision 409).
@@ -37,6 +40,7 @@
 //   another side are there). One that hasn't taken it in CLAIM_SECONDS gives up and the planet is
 //   skipped for CLAIM_SKIP_SECONDS. A claimer breaks off to defend as a raider does. Claims don't
 //   reset the stalemate breaker.
+import { boldWays, heroPull, wentBold } from './heroplans.js';
 import { allEyes } from '../officersight.js';
 import { db } from '../../../gamedata.js';
 import { autoCombatant } from '../../galacticautoresolve.js';
@@ -50,6 +54,7 @@ import { needsRepairs } from '../repairs.js';
 import { hullOf } from '../../shiprecords.js';
 import { coopPartners } from '../coop.js';
 import { shroudCaution, shroudRests, shroudShuns } from '../shroud.js';
+import { crusadeOdds, crusadePartners } from '../crusade.js';
 
 const key = x => String(x || '').toUpperCase();
 
@@ -64,6 +69,11 @@ export const DEFEND_ODDS = 0.5;
 export const DEFEND_JUMPS = 2;
 /** How full a fleet parked at its base must be to go and defend. */
 export const DEFEND_READY = 0.5;
+/** PROVISIONAL (decision 436): how far fleets come to save the capital, and the odds all of them together need for it. */
+export const RALLY_JUMPS = 5;
+export const RALLY_ODDS = 0.35;
+/** What a fleet may be at and still come to the capital, when it isn't in a fight there. */
+const LEAVES_FOR_CAPITAL = ['hold', 'refit', 'raid', 'claim', 'attack', 'salvage', 'stalk'];
 /** A sector fleet guards its side's planets this many jumps from its base (its defence range). */
 export const GUARD_JUMPS = DEFEND_JUMPS;
 /** An attack or raid that hasn't taken its planet by then is given up. */
@@ -290,11 +300,13 @@ export function createFighting(ai) {
     new Set([...ai.fleetsOf(side, 'main'), ...ai.fleetsOf(side, 'sector')].filter(f => f.task?.kind === 'claim').map(f => f.task.target));
 
   function needed(side, p) {
-    const owner = g.planets[p].owner;
+    const owner = g.planets[p].owner,
+      crusade = crusadeOdds(ai, side, p) ?? 0; // decision 438
+    if (crusade === Infinity) return Infinity;
     // slice 5: a minor faction's temper moves the odds it needs (goals.js LEANS: Hapans higher, Mandalorians lower)
     const odds = neededOdds(ai.time - (side.lastAttack ?? 0), ai.temper?.(side, owner) ?? (ai.lean?.(side)?.attackOdds || 0));
     // decision 268: more careful of one another, however long they have waited, while there is something worse about
-    return Math.min(0.95, odds + shroudCaution(ai, p) - (ai.breakoutOdds?.(side, p) || 0)); // (decision 384)
+    return Math.min(0.95, odds + crusade + shroudCaution(ai, p) - (ai.breakoutOdds?.(side, p) || 0)); // (decision 384)
   }
 
   function attack(side, at) {
@@ -313,9 +325,10 @@ export function createFighting(ai) {
       if (fleet.task) continue;
       const from = fleet.home,
         dist = frontier(side, from),
-        mine = fleetPower(fleet, at);
+        mine = fleetPower(fleet, at),
+        bold = boldWays(ai, side, fleet, at); // Lando Calrissian's (decision 441)
       let best = null;
-      for (const [p, d] of dist) {
+      for (const [p, d] of [...dist, ...[...bold].map(([q, way]) => [q, way.length])]) {
         if (d === 0 || d > MAIN_REACH) continue;
         const planet = g.planets[p];
         if (planet.warPlaceholder || planet.destroyed || !takeable(side.faction, planet.owner) || claims.has(p) || sent.has(p)) continue;
@@ -333,17 +346,20 @@ export function createFighting(ai) {
             partners.push(o);
             all += fleetPower(o, at);
             chance = odds(all, def);
-            if (chance >= need || partners.length >= coopPartners(ai, side, planet.owner)) break;
+            if (chance >= need || partners.length >= Math.max(coopPartners(ai, side, planet.owner), crusadePartners(ai, side))) break;
           }
           if (chance < need) continue;
         }
         // raiders (the Mandalorians) also weigh how easily a planet falls
         if (raider) score *= chance;
+        score *= heroPull(ai, fleet, at, p); // Lumiya's (decision 441)
         if (!best || score > best.score) best = { p, score, partners, chance };
       }
       if (!best) continue;
       for (const f of [fleet, ...best.partners]) {
-        if (ai.moveFleet(side, f, best.p, at, STATUS.ENEMY_UNDEFENDED)) {
+        const way = f === fleet ? bold.get(best.p) : null;
+        if (ai.moveFleet(side, f, best.p, at, STATUS.ENEMY_UNDEFENDED, way && ((a, b) => (a === from && b === best.p ? way : null)))) {
+          if (way) wentBold(ai, side, way);
           f.task = { kind: 'attack', target: best.p, since: ai.time, from: f.home };
           side.attacks = (side.attacks || 0) + 1;
         }
@@ -527,6 +543,36 @@ export function createFighting(ai) {
     }
   }
 
+  /** Decision 436: brings as many fleets to the capital as it takes, the nearest first. */
+  function rally(side, at, p) {
+    const enemyPower = attackers(p, side.faction),
+      have = holders(p, side.faction);
+    if (odds(have, enemyPower) >= DEFEND_ODDS) return;
+    const dist = ownReach(g, side.faction, p),
+      coming = [];
+    let all = have;
+    for (const f of [...ai.fleetsOf(side, 'main'), ...ai.fleetsOf(side, 'sector')]) {
+      const pos = position(f, at);
+      if (f.guard || pos < 0 || pos === p || !((dist.get(pos) ?? 99) <= RALLY_JUMPS)) continue;
+      if (f.task && !LEAVES_FOR_CAPITAL.includes(f.task.kind)) continue;
+      if (parkedAt(f, at, pos) < DEFEND_READY * (f.cap || 1) || attackers(pos, side.faction) > 0 || ai.game?.warZones?.at(pos)) continue;
+      coming.push({ f, d: dist.get(pos) });
+    }
+    coming.sort((a, b) => a.d - b.d || a.f.id - b.f.id);
+    const go = [];
+    for (const { f } of coming) {
+      go.push(f);
+      all += fleetPower(f, at);
+      if (odds(all, enemyPower) >= DEFEND_ODDS) break;
+    }
+    if (odds(all, enemyPower) < RALLY_ODDS) return; // (too few: they would only be lost with it)
+    for (const f of go) {
+      if (!ai.moveFleet(side, f, p, at, STATUS.ENEMY_UNDEFENDED)) continue;
+      f.task = { kind: 'defend', target: p, since: ai.time, from: f.home };
+      side.defends = (side.defends || 0) + 1;
+    }
+  }
+
   function defend(side, at) {
     const v = view();
     const capital = ai.player(side.faction)?.home,
@@ -535,7 +581,9 @@ export function createFighting(ai) {
     const threatened = new Set();
     for (const [p, m] of [...v.at, ...v.inbound])
       if (key(g.planets[p].owner) === key(side.faction) && [...m.keys()].some(f => enemy(side.faction, f))) threatened.add(p);
+    if (threatened.has(capital)) rally(side, at, capital);
     for (const p of threatened) {
+      if (p === capital) continue;
       if (send(side, at, p, ['sector'], DEFEND_JUMPS, DEFEND_ODDS, side.faction)) continue;
       // main fleets break off only for the capital, a superweapon's site or a planet next to them
       const near = ai
@@ -578,7 +626,9 @@ export function createFighting(ai) {
       if (t?.kind === 'starhunt') continue;
       if (pos >= 0 && t?.kind !== 'escort') {
         const foe = attackers(pos, side.faction) + (takeable(side.faction, g.planets[pos].owner) ? stationPower(pos) : 0);
-        if (foe > 0 && odds(fleetPower(fleet, at), foe) < RETREAT_ODDS) {
+        // (at the capital they stand together, decision 436)
+        const mine = pos === ai.player(side.faction)?.home ? holders(pos, side.faction) : fleetPower(fleet, at);
+        if (foe > 0 && odds(mine, foe) < RETREAT_ODDS) {
           const back = refitYard(side, pos) ?? fleet.task?.from ?? fleet.home;
           if (back !== pos && ai.moveFleet(side, fleet, back, at)) {
             fleet.home = back;
@@ -652,7 +702,7 @@ export function createFighting(ai) {
       }
       if (t.kind === 'defend') {
         const threat = attackers(pos, side.faction) > 0;
-        if (!threat || ai.time - t.since > 600) {
+        if (!threat || (ai.time - t.since > 600 && pos !== ai.player(side.faction)?.home)) {
           ai.moveFleet(side, fleet, t.from ?? fleet.home, at);
           fleet.task = null;
         }

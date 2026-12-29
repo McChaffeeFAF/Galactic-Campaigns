@@ -339,13 +339,20 @@ export class GalacticBar extends CommandBar {
       q.innerHTML = '<i class="ic"></i><i class="prog"></i><span></span>';
       this.positionCount(q.children[2], name);
       q.children[1].style.backgroundImage = css(this.tex(name, 'Build_Texture_Name'));
-      q.onclick = () => this.cancelItem(q._item);
+      q.onclick = e => (e.shiftKey && this.game.commander ? this.rushItem(q._item) : this.cancelItem(q._item)); // Galactic War fork: Shift rushes it
       q.oncontextmenu = e => {
         e.preventDefault();
         this.cancelItem(q._item);
       };
       this.queueSlots.push(q);
     }
+  }
+
+  // Galactic War fork: a commander pays to have an order at once (decision 459)
+  rushItem(item) {
+    const { game } = this;
+    if (item && game.commander.rush(game.galaxy.planets[game.selected], item)) game.audio.play(item.type.str('SFXEvent_Build_Started'));
+    this.refresh();
   }
 
   // left or right click on a queued item cancels it; cancelProduction refunds what was paid
@@ -702,7 +709,7 @@ export class GalacticBar extends CommandBar {
         progress = item.total > 0 ? Math.max(0, Math.min(1, 1 - item.left / item.total)) : 1;
       q.dataset.type = t.name;
       q.setAttribute('aria-label', label(t));
-      q.title = label(t);
+      q.title = label(t) + (C && i < 5 && !C.rushBlock(p, item) ? `\nShift+click: ready at once for ${C.rushCost(item).toLocaleString('en-US')} credits` : ''); // Galactic War fork: rushing
       q.children[0].style.backgroundImage = css(
         iconUrl(t.str('Icon_Name') || db.type(t.list('Company_Units')[0] || t.list('Squadron_Units')[0])?.str('Icon_Name'))
       );
@@ -710,7 +717,7 @@ export class GalacticBar extends CommandBar {
       setComponentText(
         q.children[2],
         this.comp('queue' + String(i).padStart(2, '0')),
-        i % 5 === 0 ? Math.round(progress * 100) + '%' : '',
+        i % 5 === 0 || (C && i < 5) ? Math.round(progress * 100) + '%' : '', // Galactic War fork: a commander's orders are all under way
         { scale: this.scale, height: this.scale * 768 }
       );
     });

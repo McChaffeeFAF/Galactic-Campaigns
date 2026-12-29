@@ -9,6 +9,8 @@
 // (the Pirates and the Independent Forces) leaves its heroes in the garrisons.
 import { isHeroType } from '../factions.js';
 import { shipClass, ownReach } from './spending.js';
+import { crusadeHost } from '../crusade.js';
+import { isHeroShip } from '../heroshipdata.js';
 import { bypassRoute, purse } from '../bypass.js';
 
 /** How often (galactic seconds) a side looks at where its heroes are. */
@@ -28,14 +30,14 @@ export function createHeroes(ai) {
     const list = [];
     for (const [nid, w] of at) {
       const t = w.record.carries || w.record.type;
-      if (!isHeroType(t) || leader?.members.has(nid) || commands(nid)) continue;
+      if (!isHeroType(t) || leader?.members.has(nid) || commands(nid) || isHeroShip(t.name, 'avi')) continue; // (envoy.js)
       const now = fleetOf(nid);
       if (now && heroes.has(now.id)) heroes.set(now.id, heroes.get(now.id) + 1);
       list.push({ nid, record: w.record, cls: shipClass(t), now, at: w.fleet.leg ? -1 : w.fleet.planet });
     }
     let moved = 0;
     for (const h of list.sort((a, b) => a.nid - b.nid)) {
-      if (h.now?.task) continue;
+      if (h.now?.task || crusadeHost(ai, h.now)) continue;
       // each fleet's other heroes: this one doesn't count against the fleet it's in
       const others = f => heroes.get(f.id) - (f === h.now ? 1 : 0);
       // a fleet away on a task takes no new hero: it would fly out alone

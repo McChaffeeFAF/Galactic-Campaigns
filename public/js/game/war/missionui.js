@@ -22,8 +22,8 @@ export function missionSection(commander, close) {
       name = line(title, '');
     row.style.cssText = 'display:flex;gap:10px;align-items:center;margin-bottom:8px';
     body.style.cssText = 'flex:1;min-width:0';
-    if (!isEraMission(m))
-      name.append(Object.assign(line(` · ${clock(m.left || 0)} left`, 'gw-small'), { style: 'display:inline;color:#f2c744' }));
+    if (!isEraMission(m) && m.left !== undefined)
+      name.append(Object.assign(line(` · ${clock(m.left)} left`, 'gw-small'), { style: 'display:inline;color:#f2c744' }));
     const prize = line(`${m.xp} XP${m.bonus ? ` and ${bonusWords(m.bonus)}` : ''}${m.part ? ' · you have a part in it' : ''}`, 'gw-small');
     prize.style.color = '#8fd98f';
     body.append(name, line(text, 'gw-dim gw-small'), prize);

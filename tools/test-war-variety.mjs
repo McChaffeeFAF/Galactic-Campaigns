@@ -9,7 +9,9 @@ import {
   hullOptions,
   rankHulls,
   counterScore,
-  lesserPick,
+  drawHulls,
+  liking,
+  DRAW,
   ROLE_TARGETS,
   HULL_CAP
 } from '../public/js/game/war/ai/spending.js';
@@ -80,16 +82,16 @@ assert.equal(hullRole(corvette, 'line', null), 'escort');
 
 // ---- filling a fleet: roles toward their targets, no hull over the cap ------------------------
 /** Fills one class of a fleet to `target` population, taking the first hull rankHulls offers. */
-function fill(options, cls, target, { mix = null, random = null, kind = 'main' } = {}) {
+function fill(options, cls, target, { mix = null, random = null, kind = 'main', taste = 0 } = {}) {
   const have = { classPop: 0, roles: {}, hulls: new Map() },
     picks = [];
   while (have.classPop < target) {
-    const { list, first } = rankHulls(
+    const ranked = rankHulls(
       options.filter(s => s.pop <= target - have.classPop),
       { cls, contrast, mix, have, classTarget: target }
     );
-    if (!list.length) break;
-    const s = list[random ? lesserPick(kind, first, random) : 0];
+    if (!ranked.list.length) break;
+    const s = random ? drawHulls(ranked, { kind, taste, hulls: have.hulls, most: target, state: random })[0] : ranked.list[0];
     picks.push(s.type.name);
     const r = hullRole(s.type, cls, contrast);
     have.classPop += s.pop;
@@ -221,10 +223,42 @@ const lines = [
   const run = seed => fill(lines, 'capital', 400, { random: { seed }, kind: 'sector' }).picks.join(',');
   assert.equal(run(12345), run(12345), 'the same seed picks the same hulls');
   const seeds = new Set([1, 2, 3, 4, 5, 6, 7, 8].map(run));
-  assert.ok(seeds.size > 1, 'other seeds sometimes take a lesser hull');
-  const state = { seed: 99 };
-  assert.equal(lesserPick('main', 4, state), 0);
-  assert.equal(state.seed, 99, 'a main fleet draws nothing');
+  assert.ok(seeds.size > 1, 'other seeds pick other hulls');
 }
 
-console.log('PASS: war variety: roles toward targets, the counter pick, the 40% hull cap, mega limits, seeded picks');
+// ---- decision 467: drawn by chance, main fleets too ----------------------------------------------
+{
+  const cap = (n, power) => entry(T('Draw_' + n, { cats: ['CAPITAL', 'ANTICAPITAL'], power, pop: 20 }));
+  const caps = [cap('Best', 10000), cap('Good', 9000), cap('Fair', 7500), cap('Poor', 2600)];
+  const none = { classPop: 0, roles: {}, hulls: new Map() };
+  const ranked = rankHulls(caps, { cls: 'capital', contrast, have: none, classTarget: 400 });
+  assert.equal(ranked.first, 4);
+  const tally = (kind, { hulls = new Map(), taste = 7 } = {}) => {
+    const n = {},
+      state = { seed: 5 };
+    for (let i = 0; i < 4000; i++) {
+      const order = drawHulls(ranked, { kind, taste, hulls, most: 400, state });
+      assert.equal(new Set(order).size, 4, 'every hull stays in the order, once');
+      n[order[0].type.name] = (n[order[0].type.name] || 0) + 1 / 4000;
+    }
+    return n;
+  };
+  // over many fleets the tastes even out: the better hull is the commoner one
+  const all = {};
+  for (let t = 0; t < 40; t++) for (const [k, v] of Object.entries(tally('main', { taste: t * 7919 }))) all[k] = (all[k] || 0) + v / 40;
+  assert.ok(all.Draw_Best > all.Draw_Good && all.Draw_Good > all.Draw_Fair && all.Draw_Fair > 0.12, JSON.stringify(all));
+  assert.ok(all.Draw_Best < 0.6, 'the best is not automatic');
+  assert.ok(!all.Draw_Poor, 'a main fleet draws none far below the best');
+  assert.ok(tally('sector').Draw_Poor > 0, 'a sector fleet takes an old one now and then');
+  // what a fleet has plenty of comes up less
+  assert.ok(tally('main', { hulls: new Map([['Draw_Best', 160]]) }).Draw_Best < 0.6 * tally('main').Draw_Best);
+  // tastes: steady for a fleet, different between fleets, and within bounds
+  assert.equal(liking(3, 'Draw_Best'), liking(3, 'Draw_Best'));
+  assert.ok(new Set([1, 2, 3, 4].map(t => liking(t, 'Draw_Best').toFixed(3))).size === 4);
+  assert.ok(DRAW.taste[0] > 0, 'no fleet refuses a hull altogether');
+  const makeups = [1, 2, 3, 4].map(t => fill(caps, 'capital', 400, { random: { seed: t }, taste: t * 104729 }).have.hulls);
+  assert.ok(new Set(makeups.map(m => JSON.stringify([...m].sort()))).size > 1, 'two main fleets with the same choice are not twins');
+  for (const m of makeups) for (const pop of m.values()) assert.ok(pop <= HULL_CAP * 400 + 1e-9, 'within the cap');
+}
+
+console.log('PASS: war variety: roles toward targets, the counter pick, the 40% hull cap, mega limits, seeded draws and tastes');

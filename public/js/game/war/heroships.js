@@ -48,18 +48,27 @@ export function tendHeroShips(ai, { find = n => db.type(n), place = placeStartin
     fighting = f => !!ai.game?.warZones?.zones?.has('p' + f.planet);
   // every copy of every hero, and those the engine already has waiting to return
   const here = new Map(HERO_SHIPS.map(h => [h, []])),
-    waiting = new Map();
+    waiting = new Map(),
+    strays = []; // of a hero nobody else may have (IG-88, whom the mod gives the Underworld)
   for (const f of g.fleets)
     for (const u of f.units) {
       const h = heroOf(typeOf(u)?.name);
       if (h && !u.dead && key(f.owner) === key(h.faction)) here.get(h).push({ f, u });
+      else if (h?.only && !u.dead) strays.push({ f, u });
     }
   for (const p of g.planets)
     for (const e of p.killedHeroes || []) {
       const h = heroOf(e.type);
       if (h && key(e.owner) === key(h.faction)) waiting.set(h, e);
+      else if (h?.only) p.killedHeroes = p.killedHeroes.filter(o => o !== e);
     }
   let changed = false;
+  for (const { f, u } of strays) {
+    if (fighting(f)) continue;
+    f.units.splice(f.units.indexOf(u), 1);
+    if (!f.units.length) g.fleets.splice(g.fleets.indexOf(f), 1);
+    changed = true;
+  }
   const note = (h, event, target) => ai.goalEvents?.push({ time: Math.round(now), faction: h.faction, event, target });
   for (const h of HERO_SHIPS) {
     // dead for good: any copy goes, and nothing brings them back
@@ -75,7 +84,8 @@ export function tendHeroShips(ai, { find = n => db.type(n), place = placeStartin
       continue;
     }
     if (h.prize?.when) {
-      if (ai.ending?.[h.prize.when] !== undefined && !state.prize.includes(h.hero)) {
+      const kept = ai.ending?.[h.prize.unless] !== undefined;
+      if (ai.ending?.[h.prize.when] !== undefined && !kept && !state.prize.includes(h.hero)) {
         state.prize.push(h.hero);
         if (h.prize.reborn) state.reborn = h.hero;
       }
@@ -90,7 +100,7 @@ export function tendHeroShips(ai, { find = n => db.type(n), place = placeStartin
     if (state.reborn === h.hero) {
       if (copies.some(c => fighting(c.f))) continue;
       const world = g.planets.find(p => key(p.name) === key(h.prize.reborn)),
-        at = world && !world.destroyed && key(world.owner) === key(h.faction) ? world : arrivalPlanet(g, h.faction);
+        at = world && !world.destroyed && key(world.owner) === key(h.faction) ? world : arrivalPlanet(g, h.faction, true);
       if (!at) continue;
       for (const { f, u } of copies) {
         f.units.splice(f.units.indexOf(u), 1);
@@ -132,7 +142,7 @@ export function tendHeroShips(ai, { find = n => db.type(n), place = placeStartin
     }
     const since = (state.gone[h.hero] ??= now);
     if (now - since < (state.seen.includes(h.hero) ? h.back : FIRST_SECONDS)) continue;
-    const at = arrivalPlanet(g, h.faction);
+    const at = arrivalPlanet(g, h.faction, true);
     if (!at || !place(at, h.faction, type, g.fleets)) continue;
     if (!state.seen.includes(h.hero)) state.seen.push(h.hero);
     delete state.gone[h.hero];

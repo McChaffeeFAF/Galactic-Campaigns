@@ -1,14 +1,14 @@
 // Galactic War fork (GPL-3.0-or-later): Popular Discontent, the Rebels' income (decision 95).
 //
 // The Rebels start on poor worlds and grow on the galaxy's unrest: every income payment, they
-// receive a share of what the Empire and the Underworld (Zann's Consortium) were just paid as
+// receive a share of what the Empire, the Underworld (Zann's Consortium) and the CIS were just paid as
 // their regular planet income. The bigger the powers they fight, the more the Rebels earn. Only
 // regular income counts: not the stall curve, bounties or story grants. A winning rebellion has
-// no discontent to feed on: while the Rebels' own regular income matches or passes the larger of
-// the two, nothing is paid.
+// no discontent to feed on: while the Rebels' own regular income matches or passes the largest of
+// theirs, nothing is paid.
 import { adjustCredits } from '../galacticeconomy.js';
 
-export const POPULAR_DISCONTENT = { to: 'RebelAlliance', from: ['Empire', 'CriminalUnderworld'], share: 0.1 };
+export const POPULAR_DISCONTENT = { to: 'RebelAlliance', from: ['Empire', 'CriminalUnderworld', 'CIS'], share: 0.1 };
 
 const key = x => String(x || '').toUpperCase();
 

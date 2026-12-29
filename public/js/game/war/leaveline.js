@@ -69,7 +69,9 @@ export function installLeaveLine(game) {
     box = null,
     next = 0;
   const off = session?.on('message', (from, m) => {
-    if (m?.k === 'war-leave') state = m.state || null;
+    if (m?.k !== 'war-leave') return;
+    state = m.state || null;
+    game.warRetreating = !!state && (state.asked || state.s !== 'held'); // (the retreat button calls it off then: main.js)
   });
   const clear = () => {
     box?.remove();

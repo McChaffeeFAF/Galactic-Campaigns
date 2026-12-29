@@ -9,8 +9,8 @@ see [Getting started](../README.md#getting-started).
 
 In the launcher, open **Play alone** and press **Start**. The galaxy loads, and you take three short steps:
 
-1. **Choose your faction.** The Empire holds the rich Core worlds and has to hold them. The Rebels and the Consortium start small and
-   scattered, and can slip past enemy worlds.
+1. **Choose your faction.** The Empire holds the rich Core worlds and has to hold them. The Rebels, the Consortium and the Separatists
+   start small and scattered, and can slip past enemy worlds.
 2. **Name your commander** and pick a portrait, or upload your own.
 3. **Choose your flagship.** She carries your name. Don't worry over the choice: you can trade her for another later.
 

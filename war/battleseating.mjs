@@ -289,15 +289,34 @@ export class Seating {
   has(id) {
     return sidesOf(this.cb).some(s => s.units.some(u => u.control === id));
   }
-  /** A page asks to leave, or to stay after all. Returns what to tell it, or '' when there is nothing to say. */
-  retreat(peer) {
+  /**
+   * A page asks to leave, or with `stay` to stay after all. Returns what to tell it, or '' when there is nothing to say. Asking twice is
+   * no change of mind (decision 446): with a gravity well in the way players asked again, and had called their retreat off unawares.
+   */
+  retreat(peer, stay = false) {
     const id = this.idOf(peer);
     if (!id) return '';
     if (!this.has(id)) return 'You have no ships in this battle.';
-    if (this.leaving.has(id)) return this.stay(id) ? 'Your fleet stays.' : 'Your fleet is jumping out already.';
-    this.leave(id);
-    const L = this.leaving.get(id);
-    return !L ? '' : L.W ? 'Your fleet is getting ready to jump.' : 'Your fleet jumps out as soon as it can.';
+    if (stay) return this.stay(id) ? 'Your fleet stays.' : this.leaving.has(id) ? 'Too late to stay: your fleet is jumping out.' : '';
+    if (!this.leaving.has(id)) this.leave(id);
+    const L = this.leaving.get(id),
+      player = this.player(id);
+    if (!L) return '';
+    const { w } = this,
+      after = this.db.constants.num('Space_Retreat_Allowed_Countdown_Seconds', 30),
+      { s, left, by } = leaveState({ w, player, L, after, pace: L.W ? retreatPace(w, player, L.W.list) : 1 });
+    if (s === 'held')
+      return `Your fleet jumps out as soon as no gravity well holds it. Now ${by.length === 1 ? 'one does' : `${by.length} do`}.`;
+    if (s === 'go') return `Your fleet jumps in ${left} s. Until then its ships hold fire and can be hit.`;
+    return s === 'out'
+      ? 'Your fleet is jumping out.'
+      : left > 0
+        ? `Your fleet may retreat in ${left} s, and then does.`
+        : 'Your fleet jumps out as soon as it can.';
+  }
+  /** The peers of everyone who plays in the battle, not of who only watches. */
+  playing() {
+    return (this.cb.warControls || []).flatMap(c => Object.keys(c.seats).flatMap(id => this.config(id)?.peers || []));
   }
   idOf(peer) {
     for (const c of this.cb.warControls)

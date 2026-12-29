@@ -59,10 +59,21 @@ const FORCE = new Set(
     'Mara_Jade_Z95_Headhunter',
     'Dying_Sun', // Darth Glovoc
     'Ravager', // Darth Nihilus
-    'Ouroboros' // Silri
+    'Ouroboros', // Silri
+    'War_Maul_Kandosii', // Darth Maul
+    'War_Maul_Keldabe',
+    'War_Ventress_Sabaoth',
+    'War_Ahsoka_Eta_2',
+    'War_Teneniel_Battledragon',
+    'War_Lumiya_Centurion',
+    'War_Kyp_X_Wing'
   ].map(key)
 );
 export const isForceHero = type => FORCE.has(key(type?.name));
+
+/** The sides it cannot feel, so it never reaches for what is theirs: the Vong are outside the Force, and the CIS's crews are droids (decision 463). */
+const UNFELT = new Set(['VONG', 'CIS']);
+export const shroudBlind = side => UNFELT.has(key(side));
 
 /** What keeps it from a world: 'reaper' (in a Dark Reaper's aura, ai.reap), 'hero' (one of the Force is there), or null. */
 export function shroudWard(ai, p) {

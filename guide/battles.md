@@ -19,7 +19,7 @@
    an ally's ships. Others come in as there is room.
 4. **The end.** A side wins when the enemy has nothing left that can fight, or leaves. Shipyards and stations that can be destroyed count.
 
-**Retreat** is on the ship screen (`Enter`), or `Y` in the view from above. It takes your whole fleet out after a short countdown, but not in a battle's first moments. Your allies fight on. A ship with a running **gravity well** holds
+**Retreat** is on the ship screen (`Enter`), or `Y` in the view from above. It takes your whole fleet out after a countdown of about 30 seconds, in which your ships hold their fire, but not in a battle's first moments. Your allies fight on. A ship with a running **gravity well** holds
 you there, and the game tells you which one.
 
 ## Three ways to command

@@ -15,8 +15,10 @@ import { officerIn, officerFought } from './officersight.js';
 import { isShip } from './ai/warai.js';
 import { isMegaHull } from './ai/megaships.js';
 import { ownReach } from './ai/spending.js';
+import { bypassRoute } from './bypass.js';
 import { noteFight } from './ai/missions.js';
 import { RAID, BOUNTY, raidTargets, startRaid, bounties, hunt, sabotage } from './officerraids.js';
+import { HIRE, hire, hireBlock } from './hired.js';
 import { planetIncome, fiscalCycleSeconds } from '../galacticeconomy.js';
 
 const key = x => String(x || '').toUpperCase();
@@ -34,9 +36,25 @@ const minutes = s => (s > 90 ? `${Math.ceil(s / 60)} minutes` : `${Math.ceil(s)}
 const wait = (c, id) => Math.max(0, (c.state.powers?.[id] || 0) - c.g.time);
 const spend = (c, id, every) => (c.state.powers = { ...(c.state.powers || {}), [id]: c.g.time + every });
 
-/** The build time of an officer's order: Recruiter and Priority yards. */
-export function orderSeconds(c, seconds) {
-  return Math.trunc((seconds / (1 + c.skillFx().orders)) * 30) / 30;
+/** The share of a ship's build time that an officer's order takes (PROVISIONAL, decision 435); a mega ship takes all of it. */
+export const ORDER_TIME = 2 / 3;
+
+/** The build time of an officer's order: ORDER_TIME, then Recruiter and Priority yards. */
+export function orderSeconds(c, seconds, type) {
+  const base = isMegaHull(type) ? seconds : seconds * ORDER_TIME;
+  return Math.trunc((base / (1 + c.skillFx().orders)) * 30 + 1e-6) / 30;
+}
+
+/**
+ * How a ship waiting at a yard gets to the fleet: { past: null } through its side's own worlds, { past: route } past enemy ones
+ * (war/bypass.js) when nothing has to be paid for it, or null. A way that costs credits is the player's to order (decision 445).
+ */
+export function joinWay(c, from, units) {
+  const main = c.fleet();
+  if (!main || main.leg || main.planet < 0) return null;
+  if (ownReach(c.g, c.faction, from).has(main.planet)) return { past: null };
+  const way = bypassRoute(c.g, { owner: c.faction, units, planet: from }, main.planet);
+  return way && !way.toll ? { past: way.path } : null;
 }
 
 /**
@@ -62,12 +80,13 @@ export function gather(c) {
       changed = true;
     } else if (due && !c.game.warZones?.at(f.planet)) {
       c.gatherAt = g.time + GATHER_SECONDS;
-      if (!ownReach(g, c.faction, f.planet).has(main.planet)) continue;
+      const way = joinWay(c, f.planet, [u]);
+      if (!way) continue;
       // lifted out of whatever it is parked with, as the Global AI's fleets are (ai/warai.js moveFleet)
       const mover = { owner: f.owner, units: [u], planet: f.planet, pos: null, path: [], dest: -1, leg: null, slot: 0 };
       f.units = f.units.filter(q => q !== u);
       g.fleets.push(mover);
-      if (!orderMove(g, mover, main.planet, null, null, { status: STATUS.ENEMY_UNDEFENDED })) {
+      if (!orderMove(g, mover, main.planet, null, null, { status: STATUS.ENEMY_UNDEFENDED, pass: way.past })) {
         f.units.push(u);
         g.fleets.splice(g.fleets.indexOf(mover), 1);
       } else changed = true;
@@ -180,15 +199,20 @@ const POWERS = {
     text: c => (rushed(c) ? `${hullName(rushed(c).q.type)} is ready at once` : 'Your longest ship order is ready at once'),
     block: c => (rushed(c) ? null : 'You have no ship on order.'),
     use(c) {
-      const { p, q } = rushed(c),
-        list = p.production.space,
-        first = list.indexOf(laneOrders(p, c.lane)[0]);
-      q.left = 0;
-      // (only the first order of a lane goes on)
-      list.splice(list.indexOf(q), 1);
-      list.splice(first, 0, q);
+      rushed(c).q.left = 0;
       return RUSH_EVERY;
     }
+  },
+  // decision 461: anyone with a fleet may (hired.js)
+  hire: {
+    has: (fx, c) => !!c.state.flagship,
+    name: 'Hire mercenaries',
+    text: c =>
+      c.state.hired > c.g.time
+        ? `They fight beside you for ${minutes(c.state.hired - c.g.time)} more`
+        : `${HIRE.cost.toLocaleString('en-US')} credits: a fleet fights beside you for ${HIRE.stays / 60} minutes, on top of your own population`,
+    block: c => hireBlock(c),
+    use: c => (hire(c) ? HIRE.every : 0)
   }
 };
 /** Master of Logistics: the order with the longest wait, or null; never a mega ship. */
@@ -204,7 +228,7 @@ function rushed(c) {
 export function officerPowers(c) {
   const fx = c.skillFx();
   return Object.entries(POWERS)
-    .filter(([, p]) => p.has(fx))
+    .filter(([, p]) => p.has(fx, c))
     .map(([id, p]) => {
       const left = wait(c, id);
       const block = left > 0 ? `Ready in ${minutes(left)}` : p.block(c);
@@ -287,7 +311,13 @@ function battlePays(g, s, planet, owners, winner, settled) {
   if (settled && !fought) s.xp = (s.xp || 0) + settledXP(s, settled, winner); // (any ship of theirs, wherever the officer is)
   if (!t?.there && !fought && !officerIn(g, s, planet.index)) return;
   officerFought(s, owners);
-  noteFight(g, s, planet.index, !!owners[winner] && !enemy(s.faction, owners[winner]), owners.filter(o => o && enemy(s.faction, o)));
+  noteFight(
+    g,
+    s,
+    planet.index,
+    !!owners[winner] && !enemy(s.faction, owners[winner]),
+    owners.filter(o => o && enemy(s.faction, o))
+  );
   const fx = skillEffects(s);
   // a win at an enemy world: Plunder and Saboteurs
   const holder = planet.stationOwner || planet.owner;

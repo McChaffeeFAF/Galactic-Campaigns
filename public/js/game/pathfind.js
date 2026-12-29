@@ -670,7 +670,20 @@ export class Pathfinder extends PathCore {
     return true;
   }
 
+  // Galactic War fork: a course to a mega ship was planned as if she weren't there, so she is no reason to plan it again. She was, every
+  // second, and each new course began at rest: whoever attacked one crept towards her
   stillGood(u, r, goal) {
+    const megas = this.megasAt(u, goal.x, goal.y);
+    if (!megas.length) return this.courseClear(u, r, goal);
+    this.sentTo = megas;
+    try {
+      return this.courseClear(u, r, goal);
+    } finally {
+      this.sentTo = null;
+    }
+  }
+
+  courseClear(u, r, goal) {
     const q = this.ext(u),
       v = Math.max(1, u.cruise || u.maxSpeed || 40);
     this.fieldsAvoidedOn(u, goal.x, goal.y);

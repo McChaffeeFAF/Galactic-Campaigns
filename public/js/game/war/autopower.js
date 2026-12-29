@@ -15,7 +15,8 @@ export const ENDLESS = 2;
 
 /**
  * PROVISIONAL. What a space station itself counts for, by level, without its ships. The mod gives every side's the same, and
- * in real battles a level 3 station holds off three Star Destroyers; the main factions' have nine times the guns of the rest.
+ * in real battles a level 3 station holds off three Star Destroyers; the main factions' have nine times the guns of the rest. The CIS
+ * is a main faction (mains.js), but its stations are the mod's lesser ones, so they count as what they are.
  */
 export const STATION_POWER = { main: { 2: 6000, 3: 18000 }, other: { 2: 4000, 3: 10000 } };
 const MAIN = ['EMPIRE', 'REBELALLIANCE', 'CRIMINALUNDERWORLD'];

@@ -10,9 +10,15 @@ import { heroGuard } from './war/herocraft.js'; // Galactic War fork
 import { abilityText } from './abilitytext.js';
 import { fireMissileCluster } from './missilecluster.js';
 import { getALA, animName } from '../ala.js';
-import { isLeaderShip, DEVOUR, MASS_SHADOW, SIEGE_SALVO, WAR_SHOTS } from './war/heroshipdata.js'; // Galactic War fork
+import { isLeaderShip, DEVOUR, MASS_SHADOW, SIEGE_SALVO, STORM, STRIKE, WAR_SHOTS } from './war/heroshipdata.js'; // Galactic War fork
+import { outOfCloak } from './war/ambush.js'; // Galactic War fork
+import { ionWave } from './war/ionwave.js'; // Galactic War fork
 import { devourable, devourStep } from './war/devour.js'; // Galactic War fork
 import { shadowBlocked, shadowStep } from './war/shadowwell.js'; // Galactic War fork
+import { stormStep } from './war/storm.js'; // Galactic War fork
+import { strikeStep } from './war/forcestrike.js'; // Galactic War fork
+import { theatreStep } from './war/separatists.js'; // Galactic War fork
+import { droidRefusal, droidStep, isDroidWork } from './war/droids.js'; // Galactic War fork
 import { siegeBlocked, siegeStep } from './war/siegesalvo.js'; // Galactic War fork
 
 // A squadron starts or stops an ability on every fighter in the same step; the activation sound is one per command, not one
@@ -51,6 +57,12 @@ const LABELS = {
   DEVOUR: 'Devour', // Galactic War fork
   MASS_SHADOW: 'Mass Shadow', // Galactic War fork
   SIEGE_SALVO: 'Siege Salvo', // Galactic War fork
+  SPELL_OF_STORM: 'Spell of Storm', // Galactic War fork
+  FORCE_STRIKE: 'Force Strike', // Galactic War fork
+  ASSASSINATION_PROTOCOL: 'Assassination Protocol', // Galactic War fork
+  BOARDING_PARTY: 'Boarding Party', // Galactic War fork
+  OVERRIDE: 'Override', // Galactic War fork
+  THEATRE_SHIELD: 'Theatre Shield', // Galactic War fork
   DEPLOY_SQUAD: 'Deploy squadron'
 };
 
@@ -69,7 +81,12 @@ const TARGET = {
   SUPER_LASER: 'unit',
   DEVOUR: 'unit', // Galactic War fork
   MASS_SHADOW: 'point', // Galactic War fork
-  SIEGE_SALVO: 'point' // Galactic War fork
+  SIEGE_SALVO: 'point', // Galactic War fork
+  SPELL_OF_STORM: 'point', // Galactic War fork
+  FORCE_STRIKE: 'unit', // Galactic War fork
+  ASSASSINATION_PROTOCOL: 'unit', // Galactic War fork
+  BOARDING_PARTY: 'unit', // Galactic War fork
+  OVERRIDE: 'unit' // Galactic War fork
 };
 const SELF = new Set([
   'CLUSTER_BOMB',
@@ -83,6 +100,7 @@ const SELF = new Set([
   'MISSILE_SHIELD',
   'SELF_DESTRUCT',
   'SENSOR_JAMMING',
+  'THEATRE_SHIELD', // Galactic War fork
   'STEALTH',
   'FULL_SALVO',
   'DEPLOY_SQUAD',
@@ -454,6 +472,8 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
       if (!hostile(lead, t)) return 'Select an enemy target';
       if (!validTarget(def, t)) return 'Cannot be used on that target';
       if (kind === DEVOUR.kind && !devourable(world, t)) return 'Cannot be used on that target'; // Galactic War fork
+      const no = isDroidWork(kind) && droidRefusal(world, lead, kind, t); // Galactic War fork
+      if (no) return no;
       if (def.range && !inRange(e.isSquad ? lead : e, t, def.range)) {
         if (!approach || !(e.isSquad || lead.isMobile)) return 'Out of range';
         e.setOrder({ kind: 'attack', target: target.squad || target, reach: def.range * 0.85 + (lead.hitRadius || 0) });
@@ -672,6 +692,7 @@ function start(world, u, st, target) {
         !proj.bool('Projectile_Instant_Heal_On_Detonation')
       ) {
         world.launchPoint(proj, u, x, y, z, x, y, z, { fuse: secs });
+        ionWave(world, u, secs); // Galactic War fork: the Malevolence's takes all of the shields
         break;
       }
       if (secs > 0) world.delayed(secs, x, y, z, go);
@@ -707,6 +728,7 @@ function stop(world, u, st) {
   if (def.kind === 'SPOILER_LOCK') u.playAnim('UNDEPLOY', { reverses: 'DEPLOY' });
   if (def.kind === 'SUPER_LASER') u.playAnim?.('IDLE', { loop: true });
   sound(world, u, def.sfxOff);
+  if (def.kind === 'STEALTH') outOfCloak(world, u); // Galactic War fork: Ventress strikes (war/ambush.js)
 }
 
 export const inRange = (u, t, r) => (t.x - u.x) ** 2 + (t.y - u.y) ** 2 <= (r + (u.hitRadius || 0) + (t.hitRadius || 0)) ** 2;
@@ -758,6 +780,16 @@ export function tickAbilities(world, u, dt) {
     if (def.shieldRefill) fillShields(u, def.shieldRefill * dt);
     if (def.skill) world.pilotAbilities.tick(u, st);
     if (!st.active) continue;
+    // Galactic War fork: Whorm Loathsom (war/separatists.js, decision 465)
+    if (def.kind === 'THEATRE_SHIELD') {
+      if (theatreStep(world, u, st, dt)) ended(world, u, st);
+      continue;
+    }
+    // Galactic War fork: HK-47, N-K Necrosis and IG-88 (war/droids.js, decision 464)
+    if (isDroidWork(def.kind)) {
+      if (droidStep(world, u, st, tgt)) ended(world, u, st);
+      continue;
+    }
     switch (def.skill ? '' : def.kind) {
       case 'BARRAGE': {
         const proj = db.type(def.node.val('Projectile_Types_Override'));
@@ -847,6 +879,22 @@ export function tickAbilities(world, u, dt) {
           continue;
         }
         break;
+      // Galactic War fork: Teneniel Djo and Kyp Durron (war/storm.js and war/forcestrike.js, decision 441)
+      case STORM.kind:
+        if (stormStep(world, u, st, dt)) {
+          ended(world, u, st);
+          continue;
+        }
+        break;
+      case STRIKE.kind: {
+        const over = strikeStep(world, u, st, tgt);
+        if (over) {
+          ended(world, u, st);
+          if (over.spent) recharge(u, st, over.spent);
+          continue;
+        }
+        break;
+      }
       case 'LEECH_SHIELDS': {
         if (!tgt || tgt.dead || !inRange(u, tgt, def.range * 1.1)) {
           ended(world, u, st);

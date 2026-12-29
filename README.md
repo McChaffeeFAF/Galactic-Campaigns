@@ -17,12 +17,13 @@
 
 ---
 
-You are an officer in the Galactic Civil War, not the hand that moves every ship. Choose the Galactic Empire, the Rebel Alliance or
-the Zann Consortium, name your commander, pick a flagship, and lead one fleet while computer commanders fight the rest of the war
+You are an officer in the Galactic Civil War, not the hand that moves every ship. Choose the Galactic Empire, the Rebel Alliance,
+the Zann Consortium or the Separatist Holdouts, name your commander, pick a flagship, and lead one fleet while computer commanders fight the rest of the war
 around you. Alone, or with friends on your side and against you.
 
 > [!NOTE]
-> **This is Alpha 1.** Expect rough edges and factions that aren't balanced yet, and please report what you find.
+> **This is Alpha 2.** New: play as the Separatists, with two capital ships of their own, 18 more heroes, war events, and fixes for wars played
+> alone. Expect rough edges and factions that aren't balanced yet, and please report what you find.
 
 ## What you get
 
@@ -58,6 +59,7 @@ Modelled and textured for this fork, beside everything Remake brings:
 |:-:|:-:|
 | <img src="guide/images/vengeance.jpg" alt="Vengeance dreadnought"><br>**Vengeance** | <img src="guide/images/expanse.jpg" alt="Expanse dreadnought"><br>**Expanse** (Rebel Alliance) |
 | <img src="guide/images/consortium.jpg" alt="Consortium dreadnought"><br>**Consortium** (Zann Consortium) | <img src="guide/images/carrier.jpg" alt="Trade Federation carrier"><br>**Trade Federation carrier** |
+| <img src="guide/images/intransigent.jpg" alt="Intransigent, a Separatist Star Destroyer"><br>**Intransigent** (Separatist Holdouts) | <img src="guide/images/dissident.jpg" alt="Dissident, a Separatist carrier and flak ship"><br>**Dissident** (Separatist Holdouts) |
 
 ## Getting started
 
@@ -108,7 +110,7 @@ $env:SWR_GAME = "C:\Program Files (x86)\Steam\steamapps\common\Star Wars Empire 
 npm start -- --mod "C:\Program Files (x86)\Steam\steamapps\workshop\content\32470\3372762649"
 ```
 
-Then open this address (or use `faction=RebelAlliance` or `faction=CriminalUnderworld`):
+Then open this address (or use `faction=RebelAlliance`, `faction=CriminalUnderworld` or `faction=CIS`):
 
 ```
 http://localhost:8377/play.html?mode=galactic&campaign=GalacticConquest_Grand_Empire&faction=Empire&war&autostart
@@ -129,13 +131,13 @@ Everything runs on your own computer.
 | [**Skill trees**](guide/skills.md) | All six trees, every tier |
 | [**Playing together**](guide/multiplayer.md) | Hosting, joining, chat, and what is different with others |
 
-The numbers are those of Alpha 1 and may change with every version.
+The numbers are those of Alpha 2 and may change with every version.
 
 ## Known issues
 
 - **Best with a small group for now.** Wars with up to twelve commanders ran well on one PC; over the internet only small ones have been played.
 - The largest ships are very hard to destroy, and factions are not balanced yet.
-- Late in a long war, shipyards are slow and there is little to spend credits on.
+- The Separatists are new to play and their numbers are a first try. They speak in text only: there are no films of their leader.
 - A retreat takes your whole fleet out of a battle; single ships can’t leave it.
 - The "Ship Repair Droids" and "Project Gravitational Instability" abilities do less than their descriptions say.
 - A battle takes a while to load, and the first moments of a large one may stutter.
@@ -182,4 +184,5 @@ Bundled libraries keep their own licenses: three.js and Fengari are MIT (`public
 This is a non-commercial fan project. It is not affiliated with or endorsed by Lucasfilm, Disney, Petroglyph, Electronic Arts,
 the Remake team or Browser Edition. *Star Wars*, *Star Wars: Empire at War* and its game data are © and ™ Lucasfilm Ltd. /
 Petroglyph. The license above covers only this project's own code and art. It grants no rights to the game, the mod, their
-data, or the Star Wars names and trademarks.
+data, or the Star Wars names and trademarks. Some hero portraits (`public/war-art/WAR_CARD_*.PNG`) show characters from the films,
+series, games and comics. They belong to their respective owners and are not covered by the license.

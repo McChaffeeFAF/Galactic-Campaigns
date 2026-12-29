@@ -6,6 +6,7 @@ import { warAutoToggle } from './war/autocommand.js'; // Galactic War fork
 import { skillSlot, useSkill } from './war/skillbar.js'; // Galactic War fork
 import { warHeroFace } from './war/commanderbattle.js'; // Galactic War fork
 import { shadowAim } from './war/shadowwell.js'; // Galactic War fork
+import { stormAim } from './war/storm.js'; // Galactic War fork
 import { siegeAim } from './war/siegesalvo.js'; // Galactic War fork
 import * as THREE from 'three';
 import { db, selectionBoxColors } from '../gamedata.js';
@@ -1567,7 +1568,7 @@ export class UI {
         return false;
       }
     } else {
-      const hit = kind !== 'MASS_SHADOW' && kind !== 'SIEGE_SALVO' && this.pick(x, y); // Galactic War fork: those go where their circle is drawn, not to a ship's middle
+      const hit = kind !== 'MASS_SHADOW' && kind !== 'SIEGE_SALVO' && kind !== 'SPELL_OF_STORM' && this.pick(x, y); // Galactic War fork: those go where their circle is drawn, not to a ship's middle
       target = hit && !hit.isPad ? { x: hit.x, y: hit.y, z: hit.z } : this.r.pickGround(x, y);
       if (!target) return false;
     }
@@ -1843,7 +1844,7 @@ export class UI {
       k = this.keys;
     this.updateWaypointBeacons();
     if (this.r.aimMassShadow) this.r.aimMassShadow(shadowAim(this)); // Galactic War fork: the circle it would take in, under the mouse (war/shadowwell.js)
-    this.r.aimSiege?.(siegeAim(this)); // Galactic War fork (war/siegesalvo.js)
+    this.r.aimSiege?.(siegeAim(this) || stormAim(this)); // Galactic War fork (war/siegesalvo.js)
     const w = this.world;
     if (w.beacons) {
       this.beaconView ||= new BeaconView(this.r.scene, 'Space_Model_Name', {

@@ -16,7 +16,7 @@ for (const [name, ship] of ships) {
   assert.deepEqual(PART_PLACES[name] || {}, now, `${name}: partplaces.js is up to date (node tools/war-art/part_places.mjs)`);
   for (const [bone, at] of Object.entries(now)) {
     const p = new THREE.Vector3(...at),
-      turrets = gunsOf(ship, bone);
+      turrets = bone.includes('~') ? [{ name: bone }] : gunsOf(ship, bone);
     if (!turrets.length) {
       assert(nearest(p, ship.drawn).d < 0.5, `${name} ${bone}: on the ship`);
       continue;
@@ -66,7 +66,8 @@ for (const type of db.types.values()) {
       bone = hp.def.str('Attachment_Bone'),
       p = back(hp.worldPos({ x: 0, y: 0, z: 0 }));
     if (!turret && !ship.bone(bone)) continue; // (a part of another ship's that this model has no bone for)
-    const d = turret ? Math.min(...gunsOf(ship, turret).map(x => nearest(p, ship.housing(x.name)).d)) : nearest(p, ship.drawn).d;
+    const guns = /~/.test(turret) ? hp.def.list('War_Turret_Guns').map(n => ({ name: n })) : turret && gunsOf(ship, turret);
+    const d = turret ? Math.min(...guns.map(x => nearest(p, ship.housing(x.name)).d)) : nearest(p, ship.drawn).d;
     if (!turret && OPENING.test(bone) && walled(p, ship.drawn, d)) continue; // in the middle of its opening
     worst = Math.max(worst, d / ship.long);
     assert(

@@ -249,7 +249,14 @@ export class PathCore {
     });
   }
 
+  // Galactic War fork: the mega ships whose hull a place is in. Whoever is sent there has them out of its way (findOnce, stillGood)
+  megasAt(u, x, y) {
+    const r = this.ext(u).r;
+    return this.still.filter(e => e.ext?.row && e.o !== u && inHull(e, x, y, r)).map(e => e.o);
+  }
+
   sees(u, o) {
+    if (this.sentTo?.includes(o)) return false; // Galactic War fork
     let layer = o.pathExt?.stationaryLayer || o.layer;
     // Galactic War fork: for a ship that found no way around a mega ship, she is only in the way of her own layer again
     if (o.pathExt?.row && u.throughMegas > this.world.time) layer = o.pathExt.ownLayer || o.layer;

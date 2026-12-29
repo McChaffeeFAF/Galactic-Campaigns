@@ -86,20 +86,24 @@ const hull = (Tactical_Health, Shield_Points, Shield_Refresh_Rate, Build_Cost_Cr
   Object.fromEntries(
     Object.entries({ Tactical_Health, Shield_Points, Shield_Refresh_Rate, Build_Cost_Credits }).filter(([, v]) => v !== undefined)
   );
+// The owner: no mega ship above the Assertor's and the Viscount's armour class (decision 452). The mod's was 170, the Executor's 180.
+const MEGA_ARMOR = 'Armor_Starship_140';
 export const HULL_CURVE = [
   [/^(Assertor_Super_Star_Destroyer|War_Palpatine_Assertor)/i, hull(190000, 130000)],
-  [/^Mandator_II_/i, hull(300000, 90000, 900)],
-  [/^Praetor_Battlecruiser_/i, hull(335000, 75000, 750)],
-  [/^(Subjugator_(E|CIS|Zann)|War_Tyber_Zann_Subjugator)/i, hull(340000, 190000, 1300)],
-  [/^(Executor_Star_Dreadnought|Piett_Executor|War_\w+_(Executor|Lusankya)$)/i, hull(450000, 300000, 2000)],
+  [/^Mandator_II_/i, { ...hull(300000, 90000, 900), Armor_Type: MEGA_ARMOR }],
+  [/^Praetor_Battlecruiser_/i, { ...hull(335000, 75000, 750), Armor_Type: MEGA_ARMOR }],
+  [/^(Subjugator_(E|CIS|Zann)|War_Tyber_Zann_Subjugator)/i, { ...hull(340000, 190000, 1300), Armor_Type: MEGA_ARMOR }],
+  [/^(Executor_Star_Dreadnought|Piett_Executor|War_\w+_(Executor|Lusankya)$)/i, { ...hull(450000, 300000, 2000), Armor_Type: MEGA_ARMOR }],
   // decision 378: an Assertor's armour, not an Executor's; 379: rated below an Executor, as she now fights. The hunter's rating is its own
   ...[
     [/^(Viscount_Star_Defender|War_Mon_Mothma_Viscount)/i, { AI_Combat_Power: 55000 }],
     [/^War_Viscount_Hunter/i, { AI_Combat_Power: HUNTER.power }]
-  ].map(([which, rated]) => [which, { ...hull(450000, 300000, 2000, 1250000), Armor_Type: 'Armor_Starship_140', ...rated }]),
+  ].map(([which, rated]) => [which, { ...hull(450000, 300000, 2000, 1250000), Armor_Type: MEGA_ARMOR, ...rated }]),
   [/^(Eclipse_Star_Dreadnought|War_\w+_Eclipse)/i, hull(640000, 300000, 2000)],
   [/^MC80A_Star_Cruiser_/i, hull(120000, 90000, undefined, 22000)],
-  [/^(Karabos_Destroyer|Invincible)_/i, hull(100000, 50000)]
+  [/^(Karabos_Destroyer|Invincible)_/i, hull(100000, 50000)],
+  // decision 454: armour alone. The mod's was 150, the Lucrehulk's 160, the other Subjugators' 170: more than an Executor has now
+  [/^((EU_|GP_)?Titan_Star_Destroyer|(GP_)?Secutor|Lucrehulk_Battleship|Subjugator_)/i, { Armor_Type: MEGA_ARMOR }]
 ];
 /** What they take together, by type name: only ships that take room at all (the mod's story copies take 1). */
 export function megaPops(db, table = MEGA_POPS) {
@@ -189,6 +193,8 @@ export const WAR_TYPES = {
   Star_Jewel: { AI_Combat_Power: 2300 },
   Wild_Karrde_Unit: { AI_Combat_Power: 1350 }, // and herocraft.js's share on top
   ...WAR_HULLS,
+  Sabaoth_Destroyer_CIS: { Tech_Level: 99 }, // decision 473: the CIS builds the Dissident instead; those it has or has on order stay
+  Gorgon_Star_Destroyer_II: { Tech_Level: 99 }, // decision 440: Admiral Daala's; she comes with it, and nobody buys one
   // decision 187: the era gives these heroes their ships (heroships.js)
   ...Object.fromEntries(HERO_UPGRADES.map(n => [n, { Tech_Level: 99 }]))
 };

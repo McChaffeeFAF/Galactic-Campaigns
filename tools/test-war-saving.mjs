@@ -28,7 +28,7 @@ assert.ok(
 );
 // one that is losing ground to another main side needs its fleets first (decision 282)
 const worlds = (e, u, minor = 0) => ({
-  planets: [...Array(e).fill('Empire'), ...Array(u).fill('CriminalUnderworld'), ...Array(minor).fill('CIS')].map(owner => ({ owner }))
+  planets: [...Array(e).fill('Empire'), ...Array(u).fill('CriminalUnderworld'), ...Array(minor).fill('CSA')].map(owner => ({ owner }))
 });
 assert.equal(savedShare(worlds(20, 22), 'Empire'), SAVED_SHARE);
 assert.equal(savedShare(worlds(20, 23), 'Empire'), BEHIND.share);

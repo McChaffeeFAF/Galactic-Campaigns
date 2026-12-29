@@ -25,11 +25,19 @@ assert.equal(ai.goalBonus(hapan, 17), 1, 'another side’s world');
 assert.equal(ai.goalBonus(under, 5), 1, 'its own');
 assert.equal(ai.temper(hapan, 'CriminalUnderworld'), RUNAWAY.odds);
 assert.ok(Math.abs(ai.temper(hapan, 'Empire') - 0.2 - RUNAWAY.others) < 1e-9, 'slower against the rest while it borders the leader');
-assert.equal(ai.temper(rebels, 'Empire'), 0.2, 'a side that doesn’t border it');
+assert.ok(
+  Math.abs(ai.temper(rebels, 'Empire') - 0.2 - RUNAWAY.spare) < 1e-9,
+  'a side that doesn’t border it leaves alone one that does (436)'
+);
+assert.equal(ai.temper(hapan, 'CriminalUnderworld'), RUNAWAY.odds, 'the leader is fair game');
+assert.equal(ai.temper(rebels, 'Neutral'), 0.2, 'and so are worlds of nobody');
 assert.equal(ai.temper(under, 'Empire'), 0.2, 'the leader itself');
 for (const p of g.planets.slice(6, 14)) p.owner = 'Empire';
 ai.time = 20;
-assert.equal(ai.temper(hapan, 'CriminalUnderworld'), 0.2, 'no longer ahead');
+assert.ok(
+  Math.abs(ai.temper(hapan, 'CriminalUnderworld') - 0.2 - RUNAWAY.spare) < 1e-9,
+  'no longer ahead, and now between them and the leader'
+);
 ai.time = 30;
 ai.era.level = 1;
 for (const p of g.planets) p.owner = 'Empire';

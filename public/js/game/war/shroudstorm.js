@@ -13,8 +13,8 @@ import { db } from '../../gamedata.js';
 import { stampIds } from '../galaxy.js';
 import { laneSealed } from './centerpoint.js';
 import { independentShips } from './independents.js';
-import { REBEL_BASES } from './rebelcapitals.js';
-import { shroudStrength, shroudWard } from './shroud.js';
+import { CAPITALS } from './rebelcapitals.js';
+import { shroudBlind, shroudStrength, shroudWard } from './shroud.js';
 
 const key = x => String(x || '').toUpperCase();
 const typeOf = u => u.carries || u.type;
@@ -33,13 +33,13 @@ export const STORM = {
 };
 const M = STORM;
 
-/** The worlds that never go dark: every capital, both of the Rebels' while they hold them, and a side's last world. */
+/** The worlds that never go dark: every capital, both of the Rebels' and the CIS's while they hold them, and a side's last world. */
 export function seats(g) {
   const out = new Set((g.players || []).map(p => p.home)),
     held = new Map();
   for (const p of g.planets) {
     if (p.destroyed || p.warPlaceholder || p.background) continue;
-    if (REBEL_BASES.includes(p.name) && key(p.owner) === 'REBELALLIANCE') out.add(p.index);
+    if (CAPITALS[key(p.owner)]?.includes(p.name)) out.add(p.index);
     held.set(key(p.owner), [...(held.get(key(p.owner)) || []), p.index]);
   }
   for (const p of g.players || []) if (held.get(key(p.faction))?.length === 1) out.add(held.get(key(p.faction))[0]);
@@ -70,7 +70,7 @@ const shipsAt = (ai, p, lost) =>
 const open = (ai, from, to, lost) => {
   const p = ai.g.planets[to];
   if (!p || p.destroyed || p.warPlaceholder || p.restricted || p.background || ai.g.planets[from].destroyed) return false;
-  if ([key(lost), 'VONG'].includes(key(p.owner))) return false;
+  if (key(p.owner) === key(lost) || shroudBlind(p.owner)) return false;
   return !laneSealed(ai.g, from, to) && !shroudWard(ai, to);
 };
 

@@ -90,7 +90,7 @@ export async function prepareAvatar(file) {
 
 // ---- the default portrait -------------------------------------------------------------------------------------------
 
-const FACTION_INK = { EMPIRE: '#9aa7b4', REBELALLIANCE: '#e0483c', CRIMINALUNDERWORLD: '#f2c81e' };
+const FACTION_INK = { EMPIRE: '#9aa7b4', REBELALLIANCE: '#e0483c', CRIMINALUNDERWORLD: '#f2c81e', CIS: '#2dd4aa' };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 /** Our own default portrait (an SVG, no game art): a helmeted silhouette in the faction's colour with an initial. */

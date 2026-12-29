@@ -39,6 +39,8 @@ import { shipPicker } from './shippicker.js';
 import { warStyle } from './warstyle.js';
 import { WAIT } from './scout.js';
 import { holdTime, eraRelief, goalHeld, mayMiss } from './ai/goals.js';
+import { forgeLine } from './ai/cismissions.js';
+import { planetLabel } from './ai/missions.js';
 import { clock } from './wayfinding.js';
 import {
   AVATAR_LIMITS,
@@ -54,8 +56,18 @@ import { WAR_TITLE } from './wargalaxy.js';
 
 const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const credits = n => '$' + Math.round(n || 0).toLocaleString('en-US');
-const planetName = p => p?.name.replace(/_GC$/, '').replace(/_/g, ' ') || 'your capital';
-const FACTION_LABELS = { EMPIRE: 'Galactic Empire', REBELALLIANCE: 'Rebel Alliance', CRIMINALUNDERWORLD: 'Zann Consortium' };
+// as the map calls it ("Aeten 2", not "AetenII"), but "Corellia" for "The Corellia System"
+const planetName = p => {
+  if (!p) return 'your capital';
+  const shown = db.t(p.type?.str('Text_ID'));
+  return shown ? shown.replace(/^The (.+) System$/i, '$1') : p.name.replace(/_GC$/, '').replace(/_/g, ' ');
+};
+const FACTION_LABELS = {
+  EMPIRE: 'Galactic Empire',
+  REBELALLIANCE: 'Rebel Alliance',
+  CRIMINALUNDERWORLD: 'Zann Consortium',
+  CIS: 'Separatist Holdouts'
+};
 const factionLabel = f => FACTION_LABELS[String(f).toUpperCase()] || f;
 const playerFactionName = (g, k) => (g.players || []).find(p => String(p.faction).toUpperCase() === k)?.faction || null;
 
@@ -383,6 +395,7 @@ export function eraSection(commander) {
   const d = section(`Era ${era.level}: ${name}`, years);
   d.classList.add('gw-era');
   const rows = checks(mine)
+    .filter(c => c.label)
     .map(
       c =>
         `<div style="display:flex;gap:8px;margin-bottom:3px"><span aria-hidden="true" style="width:14px;color:${c.done ? '#8fd98f' : '#75839a'}">${c.done ? '✓' : '○'}</span><span style="flex:1${
@@ -396,14 +409,19 @@ export function eraSection(commander) {
       k =>
         `${escapeHtml(FACTION_LABELS[k])}: ${era.ready?.[k] !== undefined ? 'ready' : `${checks(k).filter(c => c.done).length} of ${checks(k).length}`}`
     );
+  // the CIS's own: the Star Forge it found (ai/cismissions.js). No goal of the era's
+  const forge = forgeLine(ai, commander.g, commander.faction, planetLabel);
   const last = era.level >= ERAS.length - 1;
   d.insertAdjacentHTML(
     'beforeend',
     rows +
+      (forge
+        ? `<div style="display:flex;gap:8px;margin-top:6px"><span style="flex:1;color:#f2c744">${escapeHtml(forge.label)}</span><span class="gw-dim">${forge.held ? 'held' : 'not yet'}</span></div>`
+        : '') +
       `<div style="color:#a3b6d2;font-size:12px;margin-top:6px">${
         last
           ? 'This is the last era: no goals are left, only the war.'
-          : `${era.ready?.[mine] !== undefined ? 'Your faction is ready for the next era. ' : ''}The next era begins when two of the three main factions are ready. Worlds count once held for ${holdTime(era.level) / 60} minutes.${missed(ai, mine)}${
+          : `${era.ready?.[mine] !== undefined ? 'Your faction is ready for the next era. ' : ''}The next era begins when two of the main factions are ready. Worlds count once held for ${holdTime(era.level) / 60} minutes.${missed(ai, mine)}${
               others.length ? '<br>' + others.join(' · ') : ''
             }`
       }</div>`
@@ -441,6 +459,33 @@ export function skillSection(commander, onChange) {
   b.innerHTML = `<span>${escapeHtml(used.join(' · ') || `Pick up to ${MAX_TREES} of ${Object.keys(TREES).length} trees`)}</span><span>Open</span>`;
   b.onclick = () => openSkillTrees(commander, onChange);
   d.append(b);
+  return d;
+}
+
+/** The ships on order (decision 459), each with what it costs to have it now; null with none. */
+export function ordersSection(commander, onChange) {
+  const list = commander.g.planets.flatMap(p => (p.production?.space || []).filter(q => commander.ordered(q)).map(q => ({ p, q })));
+  if (!list.length) return null;
+  const d = section('On order', 'pay again to have a ship at once');
+  for (const { p, q } of list) {
+    const row = document.createElement('div'),
+      why = commander.rushBlock(p, q);
+    row.style.cssText = 'display:flex;gap:8px;align-items:center;margin-bottom:6px';
+    row.innerHTML = `<span style="flex:1">${escapeHtml(typeLabel(q.type))}<br><span class="gw-dim gw-small">${escapeHtml(planetName(p))} · ${clock(q.left)}</span></span>`;
+    const button = (text, act, block = null) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = SMALL;
+      b.textContent = text;
+      b.setAttribute('aria-label', `${typeLabel(q.type)}: ${text}`);
+      if (block) greyed(b, block);
+      b.onclick = () => (act(), onChange());
+      row.append(b);
+    };
+    button(q.rushed ? 'Rushed' : `Rush · ${credits(commander.rushCost(q))}`, () => commander.rush(p, q), why);
+    button('Cancel', () => commander.cancel(p, q));
+    d.append(row);
+  }
   return d;
 }
 
@@ -724,6 +769,8 @@ export function openCommanderPanel(commander) {
       pages.modules.push(d);
     }
     pages.skills.push(skillSection(commander, () => render()));
+    const orders = ordersSection(commander, () => render());
+    if (orders) pages.command.push(orders);
     const powers = powersSection(commander, () => render());
     if (powers) pages.command.push(powers);
     const report = reportSection(commander);

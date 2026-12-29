@@ -106,9 +106,10 @@ const tell = (ai, side, what, more = {}) => ai.game?.warGift?.(what, { faction: 
 
 /**
  * A commander gives `n` credits. `target`: the hull's name for a flagship that isn't picked yet, the world's index for a world.
+ * `auto`: by itself on a payday (decision 460): no news of it, and one line in the log for as long as it goes on.
  * Returns { took } or { why }.
  */
-export function give(ai, commander, kind, n, target = null) {
+export function give(ai, commander, kind, n, target = null, auto = false) {
   const side = ai?.sides?.get(key(commander.faction)),
     s = commander.state,
     { g } = ai || {};
@@ -154,7 +155,14 @@ export function give(ai, commander, kind, n, target = null) {
   const mine = (gifts.by[s.id || 'me'] ||= { n: 0 });
   mine.n += took;
   mine.name = who;
-  gifts.log = [{ who, kind, n: took, t: Math.round(ai.time), ...about }, ...gifts.log].slice(0, GIFTS.log);
+  const by = s.id || 'me',
+    line = auto && gifts.log.find(e => e.auto === by);
+  if (line) {
+    line.n += took;
+    return { took };
+  }
+  gifts.log = [{ who, kind, n: took, t: Math.round(ai.time), ...about, ...(auto ? { auto: by } : {}) }, ...gifts.log].slice(0, GIFTS.log);
+  if (auto) return { took };
   tell(ai, side, 'gave', { who, kind, n: took, ...about });
   return { took };
 }

@@ -2,16 +2,29 @@
 // decisions 253, 254 and 311). The engine saves only that an ability was on, and drops it with nothing left to recharge: a battle
 // saved in the middle of a shot would come back with the weapon ready to fire again.
 import { recharge } from '../abilities.js';
-import { DEVOUR, WAR_SHOTS } from './heroshipdata.js';
+import { THEATRE, WAR_SHOTS } from './heroshipdata.js';
 
+/** Aimed at a ship, not at a place. */
+const onShip = st => st.def.target === 'unit';
 const ours = kind => WAR_SHOTS.has(kind);
 
 /** What to save of an ability under way, beside the engine's own; `ref` names a unit. */
 export function saveShot(st, ref) {
-  const d = st.data;
-  if (!st.active || !ours(st.def.kind) || !d?.target) return null;
-  const at = st.def.kind === DEVOUR.kind ? { on: ref(d.target) } : { x: d.target.x, y: d.target.y };
-  return { shot: { t: d.t, ...(d.fired ? { fired: d.fired } : {}), ...(d.opened ? { opened: 1 } : {}), ...at } };
+  const d = st.data,
+    held = st.warUses?.length ? { uses: st.warUses } : null; // Kyp Durron's strikes of late (forcestrike.js)
+  const field = st.def.kind === THEATRE.kind ? (d?.left ?? THEATRE.strength) : 0; // (it has no `left` before its first step)
+  if (!st.active || !ours(st.def.kind) || !(d?.target || field > 0)) return held;
+  const at = !d?.target ? { left: field } : onShip(st) ? { on: ref(d.target) } : { x: d.target.x, y: d.target.y };
+  return {
+    ...held,
+    shot: {
+      t: d?.t || 0,
+      ...(d?.fired ? { fired: d.fired } : {}),
+      ...(d?.opened ? { opened: 1 } : {}),
+      ...(d?.parts ? { parts: d.parts } : {}),
+      ...at
+    }
+  };
 }
 
 /** The Siege Salvo's shells on their way (siegesalvo.js). Their ship may be gone. */
@@ -37,14 +50,23 @@ export function loadShells(world, saved, get) {
 
 /** Takes it up where it was. False if the ability isn't one of these; one that can't go on recharges in full. */
 export function loadShot(u, st, saved, get) {
+  if (saved.uses) st.warUses = [...saved.uses];
   if (!saved.active || !ours(st.def.kind)) return false;
   const s = saved.shot,
-    target = s && (st.def.kind === DEVOUR.kind ? get(s.on) : { x: s.x, y: s.y });
-  if (!target || target.dead) recharge(u, st);
+    target = s && !(s.left > 0) && (onShip(st) ? get(s.on) : { x: s.x, y: s.y });
+  if (s?.left > 0)
+    Object.assign(st, { active: true, cooldown: 0, data: { target: null, t: s.t, left: s.left } }); // a Theatre Shield (separatists.js)
+  else if (!target || target.dead) recharge(u, st);
   else {
     st.active = true;
     st.cooldown = 0;
-    st.data = { target, t: s.t, ...(s.fired ? { fired: s.fired } : {}), ...(s.opened ? { opened: true } : {}) };
+    st.data = {
+      target,
+      t: s.t,
+      ...(s.fired ? { fired: s.fired } : {}),
+      ...(s.opened ? { opened: true } : {}),
+      ...(s.parts ? { parts: [...s.parts] } : {})
+    };
   }
   return true;
 }

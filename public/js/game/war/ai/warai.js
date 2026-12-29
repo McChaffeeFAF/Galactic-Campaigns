@@ -38,6 +38,9 @@ import { centerpointStep, restoreCenterpoint } from '../centerpoint.js';
 import { shroudStep } from '../shroud.js';
 import { shroudWarStep } from '../shroudwar.js';
 import { drawVeil } from '../shroudtaint.js';
+import { crusadeHeroLost, crusadeStep } from '../crusade.js';
+import { katanaStep } from '../katana.js';
+import { malevolenceLost, malevolenceStep } from '../malevolence.js';
 import { vongStep } from '../vong.js';
 import { simRandomState } from '../../simrandom.js';
 import { createStarHunt } from './starhunt.js';
@@ -49,13 +52,19 @@ import { createMissions } from './missions.js';
 import { popularDiscontent } from '../rebels.js';
 import { unrest } from '../unrest.js';
 import { applyMawStarBase, raiseKaas, trimLehon } from '../mawbase.js';
+import { raiseCisBases, splitCis } from '../cisstart.js';
 import { garrisonIndependents } from '../independents.js';
 import { heroesToCome, tendEraHeroes } from '../eraheroes.js';
 import { tendHeroShips } from '../heroships.js';
 import { tendAlarms } from '../alarm.js';
+import { followCapitals } from '../economy.js';
 import { leadRogues, nameRebels, tendWarEnd } from '../warend.js';
 import { nameEmpire, tendDarkEmpire } from '../darkempire.js';
 import { fillContrast } from '../autopower.js';
+import { hiredStep } from '../hired.js';
+import { contractLoss, contractStep } from '../contract.js';
+import { createEnvoy, raxusStep } from '../envoy.js';
+import { studyCard } from '../study.js';
 import { coopIncome, coopStep, coopYards, createCoop } from '../coop.js';
 
 /**
@@ -110,7 +119,7 @@ export class WarAI {
     }
     if (options.goals !== false) ai.behaviours.push(createMissions(ai)); // decision 381
     if (options.leaders !== false) ai.behaviours.push(createLeaders(ai, options));
-    if (options.heroes !== false) ai.behaviours.push(createHeroes(ai, options));
+    if (options.heroes !== false) ai.behaviours.push(createHeroes(ai, options), createEnvoy(ai));
     return ai;
   }
 
@@ -210,6 +219,12 @@ export class WarAI {
     this.dirty = true;
     this.worldTaken?.(former, taker); // the era's checklist (goals.js)
   }
+  /** A ship is lost, a hero's or any other (galacticvictory.js heroKilled); `at`: { record, planet, owner }. */
+  heroLost(name, killer, at = null) {
+    crusadeHeroLost(this, name, killer);
+    if (at) contractLoss(this, at, killer);
+    if (at) malevolenceLost(this, at, killer);
+  }
   dispose() {}
   setDifficulty() {}
   evaluate() {
@@ -252,6 +267,13 @@ export class WarAI {
     shroudStep(this);
     shroudWarStep(this);
     vongStep(this);
+    crusadeStep(this);
+    katanaStep(this);
+    malevolenceStep(this);
+    contractStep(this);
+    raxusStep(this);
+    studyCard(this.study);
+    hiredStep(this);
     const sides = [...this.sides.values()];
     if (!sides.length) return;
     // each side thinks once per THINK_SECONDS, spread evenly over that window
@@ -374,6 +396,8 @@ export class WarAI {
       this.g.warMawBase = applyMawStarBase(this.g);
       trimLehon(this.g); // decision 245
       raiseKaas(this.g); // decision 251
+      raiseCisBases(this.g); // decision 471
+      splitCis(this.g);
       this.g.warGarrisons = garrisonIndependents(this.g).length; // decision 176, for the same reason
       this.eraHeroes = heroesToCome(); // decision 183
     }
@@ -410,6 +434,7 @@ export class WarAI {
       if (key(this.g.planets[fleet.home]?.owner) !== key(side.faction) && !fleet.members.size) side.fleets.delete(fleet.id);
     const ctx = { side, at, ai: this, garrisonBucket: side.counter % GARRISON_BUCKETS, buckets: GARRISON_BUCKETS };
     for (const b of this.behaviours) b(ctx);
+    followCapitals(this.g); // (goals.js may have moved one)
   }
 
   // ---- saving --------------------------------------------------------------------------------
@@ -429,6 +454,13 @@ export class WarAI {
       centerpoint: this.centerpoint && structuredClone(this.centerpoint),
       shroud: this.shroud && structuredClone(this.shroud),
       vong: this.vong && structuredClone(this.vong),
+      crusade: this.crusade && structuredClone(this.crusade),
+      katana: this.katana && structuredClone(this.katana),
+      malevolence: this.malevolence && structuredClone(this.malevolence),
+      bold: this.bold,
+      contract: this.contract && structuredClone(this.contract),
+      raxus: this.raxus && structuredClone(this.raxus),
+      study: this.study && structuredClone(this.study),
       coop: this.coop && structuredClone(this.coop),
       nextId: this.nextId,
       sides: [...this.sides.values()].map(s => ({
@@ -473,6 +505,13 @@ export class WarAI {
     this.shroud = snap.shroud && structuredClone(snap.shroud);
     drawVeil(this);
     this.vong = snap.vong && structuredClone(snap.vong);
+    this.crusade = snap.crusade && structuredClone(snap.crusade);
+    this.katana = snap.katana && structuredClone(snap.katana);
+    this.malevolence = snap.malevolence && structuredClone(snap.malevolence);
+    this.bold = snap.bold;
+    this.contract = snap.contract && structuredClone(snap.contract);
+    this.raxus = snap.raxus && structuredClone(snap.raxus);
+    this.study = snap.study && structuredClone(snap.study);
     this.coop = snap.coop && structuredClone(snap.coop); // (none in an older save: it begins at nothing)
     coopYards(this);
     this.nextId = snap.nextId || 1;

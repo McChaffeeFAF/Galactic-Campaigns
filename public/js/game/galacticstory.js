@@ -1,5 +1,7 @@
 // Modified for the Galactic War fork (GPL-3.0-or-later): see the "Galactic War fork" comments.
 import { officerDeath, officerBattle } from './war/officergalaxy.js'; // Galactic War fork
+import { studyEnds, studyLoss, studyMeets } from './war/study.js'; // Galactic War fork
+import { raxusBattle } from './war/raxusvoice.js'; // Galactic War fork
 import { warSoundAllowed } from './war/sounds.js'; // Galactic War fork
 import { scriptControls } from './campaignview.js';
 import { GalacticRandom } from './galacticrandom.js';
@@ -2472,6 +2474,7 @@ export class GalacticStoryHost extends StoryPlots {
     if (paid) galacticBounty(this.game, record, planet, owner, killer);
     // Galactic War fork: the war's own kill rewards (war/bounty.js)
     if (paid) this.game.galaxy?.onCombatDeath?.(record, planet, owner, killer);
+    studyLoss(this.game.ai, record, planet, owner); // Galactic War fork (war/study.js)
     officerDeath(this.game.galaxy, record, planet, owner); // and what the officer's skills pay (war/officergalaxy.js)
     const wrapper = this.object(record, planet, owner),
       object = wrapper.__object;
@@ -2498,13 +2501,16 @@ export class GalacticStoryHost extends StoryPlots {
       for (const after of round) after();
     }
   }
-  battleContext(planet, owners) {
+  battleContext(planet, owners, fought = null) {
     battleClassSummary(this, planet, owners);
+    studyMeets(this.game.ai, planet, owners, fought); // Galactic War fork: Mar Tuuk (war/study.js)
     return null;
   }
   battleFinished(planet, owners, sides, winner, space, context, ships) {
     battleStory(this, planet, owners, sides, winner, space);
     if (space) officerBattle(this.game.galaxy, planet, owners, winner, sides?.length ? sides : null); // Galactic War fork (war/officergalaxy.js): a fought battle names no rosters
+    if (space) studyEnds(this.game.ai, planet); // Galactic War fork (war/study.js)
+    if (space) raxusBattle(this.game.ai, planet); // Galactic War fork (war/raxusvoice.js)
     if (space) this.game.ai?.battleFought?.(owners, winner); // Galactic War fork: battles won count toward an era (war/ai/goals.js)
     if (planet && owners[winner]) this.mods?.battleDecided(planet, owners[winner], owners[1 - winner], space, ships);
   }

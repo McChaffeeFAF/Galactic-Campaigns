@@ -20,7 +20,8 @@ const ABOUT = {
   REBELALLIANCE:
     'An officer of the Alliance Fleet, who left a safer life for a cause that needed ships and people to lead them. They strike where the Empire is not looking, and bring home as many crews as they can.',
   CRIMINALUNDERWORLD:
-    "One of the Consortium's own captains, with a private fleet, a long memory and a share of every prize. They hold their rank for as long as they keep winning, and they know it."
+    "One of the Consortium's own captains, with a private fleet, a long memory and a share of every prize. They hold their rank for as long as they keep winning, and they know it.",
+  CIS: 'A commander of the Separatist Holdouts, given a battle fleet by a droid general who found the numbers acceptable. Most of the crew is metal and none of it was told the war had ended.'
 };
 const about = faction => ABOUT[String(faction || '').toUpperCase()] || '';
 

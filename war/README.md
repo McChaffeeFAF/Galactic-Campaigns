@@ -52,7 +52,7 @@ npm start -- --mod "<Steam>/steamapps/workshop/content/32470/3372762649"
 
 then open
 `http://localhost:8377/play.html?mode=galactic&campaign=GalacticConquest_Grand_Empire&faction=Empire&war&autostart`.
-Use `faction=RebelAlliance` or `faction=CriminalUnderworld` for the other two sides, and `war=standard`
+Use `faction=RebelAlliance`, `faction=CriminalUnderworld` or `faction=CIS` for the other three sides, and `war=standard`
 or `war=campaign` for a slower pace (Evening by default).
 
 The sandbox applies the same war rules as the server (`public/js/game/war/warsetup.js`): folded

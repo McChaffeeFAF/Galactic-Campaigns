@@ -99,6 +99,35 @@ export function giftSection(commander, view, again) {
   said.style.cssText = 'color:#f2c744;margin-top:6px;min-height:1.2em';
   top.append(said);
 
+  // by itself on every payday (decision 460)
+  const on = Number.isFinite(s.overflow),
+    auto = part(
+      'Automatic donation',
+      on ? `over ${money(s.overflow)}` : 'off',
+      'Each payday, whatever you have over this amount goes to the war chest.'
+    ),
+    keep = make('input', { type: 'number', min: 0, step: 10000, value: (view.keep ??= on ? s.overflow : 200000) }),
+    turn = (label, n) => {
+      const b = make('button', { type: 'button', className: 'gw-btn', textContent: label });
+      b.onclick = () => {
+        commander.setOverflow(n());
+        again();
+      };
+      return b;
+    },
+    r0 = make(
+      'div',
+      { className: 'row' },
+      keep,
+      turn(on ? 'Change' : 'Turn on', () => view.keep)
+    );
+  keep.style.width = '9em';
+  keep.setAttribute('aria-label', 'Credits to keep');
+  keep.oninput = () => (view.keep = Math.max(0, Math.floor(+keep.value) || 0));
+  if (on) r0.append(turn('Turn off', () => null));
+  r0.style.marginTop = '8px';
+  auto.append(r0);
+
   // the superweapon
   const p = now.project;
   const project = part(
@@ -195,12 +224,17 @@ export function giftSection(commander, view, again) {
   for (const w of now.worlds)
     world.append(make('div', { className: 'gw-small', textContent: `${place(w.p)}: ${money(w.left)} not spent yet` }));
 
-  const parts = [top, project, flag, chest, world];
+  const parts = [top, auto, project, flag, chest, world];
   if (now.log.length) {
     const log = part('Latest gifts', `${money(now.total)} in all`);
     const to = { project: e => e.name, flagship: e => e.name, chest: () => 'war chest', world: e => place(e.p) };
     for (const e of now.log)
-      log.append(make('div', { className: 'gw-small', textContent: `${e.who}: ${money(e.n)}, ${to[e.kind]?.(e) || ''}` }));
+      log.append(
+        make('div', {
+          className: 'gw-small',
+          textContent: `${e.who}: ${money(e.n)}, ${to[e.kind]?.(e) || ''}${e.auto ? ', over time' : ''}`
+        })
+      );
     if (now.by.length > 1)
       log.append(
         make('div', { className: 'gw-dim gw-small', textContent: 'Most given: ' + now.by.map(b => `${b.name} ${money(b.n)}`).join(' · ') })

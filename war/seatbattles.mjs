@@ -65,9 +65,11 @@ export class SeatBattles {
 
   // ---- where a commander stands ------------------------------------------------------------------------------------------
 
-  /** The zone a commander's fleet is at, if the battle there is theirs too. */
+  /** The zone a commander's fleet is at, if the battle there is theirs too; else one that ships of theirs apart from it are at. */
   zoneOf(c) {
-    for (const f of c.fleets()) {
+    const main = c.fleet();
+    for (const f of [main, ...c.fleets().filter(f => f !== main)]) {
+      if (!f) break;
       const z = !f.leg && f.planet >= 0 && this.zones.at(f.planet);
       if (z && z.sides.some(t => t.some(s => key(s) === key(c.faction)))) return z;
     }
@@ -102,8 +104,18 @@ export class SeatBattles {
     for (const B of this.on.values()) if (B.inside.has(id) && (B.going.has(id) || B.leaving.has(id))) return B.p;
     return null;
   }
+  /** How many ships of theirs are at p when their fleet isn't there itself, else 0: it is not their fleet's battle (decision 445). */
+  apartAt(c, p) {
+    const main = c.fleet();
+    return main && !main.leg && main.planet === p ? 0 : this.seats.shipsAt(c, p).size;
+  }
   /** What the commander's page shows of it. */
   view(c, now = performance.now()) {
+    const v = this.viewOf(c, now),
+      apart = v && this.apartAt(c, v.p);
+    return apart ? { ...v, apart } : v;
+  }
+  viewOf(c, now) {
     const id = c.state.id,
       z = this.zoneOf(c),
       B = this.battleOf(id) || (z && this.battleAt(z.p));

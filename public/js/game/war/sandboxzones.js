@@ -12,8 +12,11 @@
 import { db } from '../../gamedata.js';
 import { conflictAt } from '../galacticrelation.js';
 import { fontFamily } from '../../fonts.js';
+import { CLAIM_HOLD, claimLeft } from './capture.js';
 import { ConflictZones } from './conflictzones.js';
+import { clock, drawRing, sideRgb } from './mapring.js';
 import { hostile } from './multiside.js';
+import { eventCountdowns } from './wareventmap.js';
 
 const key = x => String(x || '').toUpperCase();
 
@@ -100,10 +103,6 @@ export function joinZones(game, zones, canOpen = true) {
 
 const JOINABLE = '255,74,58',
   OTHER = '255,176,64';
-const clock = s => {
-  const t = Math.max(0, Math.ceil(s));
-  return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
-};
 
 /** Draws a zone's marker at planet i on the names overlay: a pulsing ring and the time left (galactic.js drawNames). */
 export function drawZoneMark(game, ctx, i, point, ui, ratio) {
@@ -152,6 +151,19 @@ export function drawZoneMark(game, ctx, i, point, ui, ratio) {
   ctx.restore();
 }
 
+/** Decision 443: a world being claimed, for everyone to see: a ring that closes in the claiming side's colour, and the time left. */
+export function drawClaimMark(game, ctx, i, point, ui, ratio) {
+  const g = game.galaxy,
+    planet = g.planets[i],
+    left = claimLeft(g, planet);
+  if (left === null || game.warZones?.at(i)) return;
+  drawRing(ctx, point, ui, ratio, {
+    color: sideRgb(game, planet.warClaim.by),
+    done: 1 - left / CLAIM_HOLD,
+    text: 'Claim ' + clock(left)
+  });
+}
+
 /**
  * How far down the page the story's text reaches (subtitles, superweapon warnings: galacticscreentext.js), 0 without any. The
  * countdown list and the box about battles have the same corner, and make room for it (decision 341).
@@ -174,11 +186,30 @@ export function fleetPanesBottom({ overview }) {
   return Math.max(0, ...overview.fleets.map(f => f.label?.getBoundingClientRect().bottom || 0)) + 6;
 }
 
-/** The corner countdown list's rows (galactic.js drawCountdowns): the zones the commander can join, soonest first. */
+/** Worlds the commander's side is losing to a claim, and the one their own fleet is claiming (decision 443). */
+function claimCountdowns(game) {
+  const g = game.galaxy,
+    c = game.commander,
+    me = key(c.faction),
+    at = c.fleet?.()?.planet;
+  return g.planets
+    .filter(p => p.warClaim && !game.warZones?.at(p.index) && (key(p.owner) === me || (key(p.warClaim.by) === me && p.index === at)))
+    .sort((a, b) => a.warClaim.since - b.warClaim.since)
+    .map(p => ({
+      text: `${key(p.owner) === me ? 'Losing' : 'Claiming'} ${db.t(p.type?.str('Text_ID')) || p.name || '?'} ${clock(claimLeft(g, p))}`,
+      color: key(p.owner) === me ? `rgb(${JOINABLE})` : '#9fe8a0'
+    }));
+}
+
+/** The corner countdown list's rows (galactic.js drawCountdowns): the zones the commander can join, soonest first, then claims, then the war's events. */
 export function zoneCountdowns(game, max = 5) {
-  const zones = game.warZones;
-  if (!zones?.zones.size || !game.commander) return [];
-  const g = game.galaxy;
+  if (!game.commander) return [];
+  const zones = game.warZones,
+    g = game.galaxy;
+  return [...battleCountdowns(game, zones, g, max), ...claimCountdowns(game).slice(0, max), ...eventCountdowns(game)];
+}
+function battleCountdowns(game, zones, g, max) {
+  if (!zones?.zones.size) return [];
   return [...zones.zones.values()]
     .filter(z => commanderSide(game.commander, z))
     .sort((a, b) => a.until - b.until)

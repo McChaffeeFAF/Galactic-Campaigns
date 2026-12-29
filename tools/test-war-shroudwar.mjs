@@ -61,7 +61,8 @@ assert.ok(!g.planets.some(p => p.owner === LOST));
 
 // ---- its home goes dark: ordinary ships turn, heroes and mega ships get away -------------------------------------------
 const line = ship(maw, 'Empire', 'Nebulon_B_Frigate_RA'),
-  vader = ship(maw, 'Empire', 'Black_Squadron');
+  vader = ship(maw, 'Empire', 'Black_Squadron'),
+  droids = ship(maw, 'CIS', 'Munificent_Frigate_CIS');
 assert.ok(getsAway(ai, vader) && !getsAway(ai, line));
 wakeShroud(ai);
 pass(SHROUD_WAR.home - 10);
@@ -70,6 +71,8 @@ pass(15);
 assert.equal(maw.owner, LOST);
 assert.ok(parked(maw, LOST).includes(line) && !parked(maw, LOST).includes(vader));
 assert.ok(!parked(maw, 'Empire').includes(vader), 'he left');
+// (decision 463: it cannot feel droids)
+assert.ok(!parked(maw, LOST).includes(droids) && g.fleets.some(f => f.owner === 'CIS' && f.units.includes(droids)), 'the droids too');
 assert.equal(maw.station ? maw.stationOwner : LOST, LOST);
 assert.deepEqual(news.pop(), ['fell', maw.name, undefined]);
 
@@ -80,6 +83,10 @@ assert.ok(pop(parked(maw, LOST)) > SHROUD_WAR.guard[0] - 10, 'the first of them 
 g.fleets = g.fleets.filter(f => !g.links[maw.index].some(l => l.to === f.planet) || !f.units.some(u => getsAway(ai, u)));
 const aim = nextWorld(ai);
 assert.ok(g.links[maw.index].some(l => l.to === aim) && !g.players.some(p => p.home === aim));
+const aimOwner = g.planets[aim].owner;
+g.planets[aim].owner = 'CIS';
+assert.notEqual(nextWorld(ai), aim, 'never a world of the CIS');
+g.planets[aim].owner = aimOwner;
 pass(SHROUD_WAR.rest + SHROUD_WAR.reach[0] + 60);
 assert.ok(parked(maw, LOST).length > before && pop(parked(maw, LOST)) <= SHROUD_WAR.guard[1]);
 assert.equal(g.planets[aim].owner, LOST);
@@ -115,7 +122,8 @@ assert.equal(warBattleTeams(g, maw.index, 'RebelAlliance', LOST)[1].lead, LOST);
 clear(world);
 ship(world, 'RebelAlliance', 'Nebulon_B_Frigate_RA');
 assert.equal(captor(g, world.index), 'RebelAlliance');
-const look = () => ((g.warNextCapture = 0), stepCapture(game), world.owner);
+// (each time as after a won battle: a world nobody fought for is claimed first, test-war-claim.mjs)
+const look = () => ((g.warNextCapture = 0), (world.warFought = g.time), stepCapture(game), world.owner);
 assert.equal(look(), LOST, 'its orbit is won, and it cannot be taken');
 const hero = ship(world, 'RebelAlliance', 'Luke_Skywalker_X_Wing');
 pass(TAINT.lifted / 2);
@@ -177,6 +185,14 @@ assert.ok(nextSeat(ai, LOST)?.to !== hoth.index, 'a hero there keeps her ships a
 guard.dead = true;
 g.fleets = g.fleets.filter(f => !f.units.includes(guard));
 assert.deepEqual(nextSeat(ai, LOST), { from: near.index, to: hoth.index });
+const hothOwner = hoth.owner,
+  cis = g.players.find(p => key(p.faction) === 'CIS'),
+  cisHome = cis.home;
+Object.assign(hoth, { owner: 'CIS' });
+cis.home = hoth.index;
+assert.ok(seats(g).has(hoth.index) && nextSeat(ai, LOST)?.to !== hoth.index, 'nor the capital of the CIS');
+Object.assign(hoth, { owner: hothOwner });
+cis.home = cisHome;
 hoth.station = null;
 hoth.spaceLevel = 0;
 for (let i = 0; i < 3; i++) ship(hoth, 'RebelAlliance', 'MC80_Star_Cruiser_RA'); // too much for the first of them
@@ -204,6 +220,7 @@ assert.deepEqual(news.at(-1), ['stormed', hoth.name, undefined]);
 assert.ok(!shroudBinds(ai, hoth.index) && !shroudShuns(ai, hoth.index) && shroudShuns(ai, near.index), 'any fleet can win it back');
 clear(hoth);
 ship(hoth, 'CIS', 'Munificent_Frigate_CIS');
+hoth.warFought = g.time;
 g.warNextCapture = 0;
 stepCapture(game);
 assert.equal(hoth.owner, 'CIS');

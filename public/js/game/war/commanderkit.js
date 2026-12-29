@@ -132,7 +132,7 @@ export const RANKS = [0, 170, 420, 760, 1200, 1700, 2400, 3400];
 /** Skill points in total at each rank (PLAN.md §4). */
 export const SKILL_POINTS = [1, 3, 4, 6, 7, 9, 10, 12];
 export const RANK_TITLES = ['Commander', 'Captain', 'Commodore', 'Rear Admiral', 'Vice Admiral', 'Admiral', 'Fleet Admiral', 'Warlord'];
-const TOP_TITLES = { EMPIRE: 'Moff', REBELALLIANCE: 'Alliance High Command' };
+const TOP_TITLES = { EMPIRE: 'Moff', REBELALLIANCE: 'Alliance High Command', CIS: 'Supreme Commander' };
 /** A rank's title; the top one is the faction's own. */
 export function rankTitle(rank, faction) {
   const r = Math.max(0, Math.min(RANK_TITLES.length - 1, rank | 0));

@@ -7,6 +7,9 @@
 // Bones: `<hard point>@0`, `@1`, ... are the guns that fire, `<hard point>~0`, ... lighter ones close by that only turn along;
 // each has its barrels on `<the same>B`. A gun looks along its bone's -Y with +Z up; its barrels lift about their bone's X.
 //
+// A lighter one can also be a hard point of its own (dreadnoughtdata.js): that names its guns (War_Turret_Guns), and the one they stand
+// beside, whose they would be by their name, leaves them alone (War_Turret_Apart). Without a bone of its own it is where its gun is.
+//
 // A hard point is held by its first gun: the battle turns that (Unit.turnTurretHardpoints) from where it stands, not from the ship's
 // middle, and sends its angles to the pages as it does those of the mod's turrets. The others go by it. How far each may turn, and
 // how high its barrels must be there to clear what stands round it, is in turretclear.js. The turrets don't decide who is fired at.
@@ -167,6 +170,15 @@ class GunPivot {
   }
 }
 
+/** A hard point looks along its bone's X, a gun along its -Y: one that has only its gun's bone looks where that does. */
+function lookAlong(hp) {
+  const f = hp.frame;
+  if (!f) return;
+  hp.frame = { ...f, xx: -f.yx, xy: -f.yy, xz: -f.yz, yx: f.xx, yy: f.xy, yz: f.xz };
+  hp.facing = hp.fireYaw = Math.atan2(hp.frame.xy, hp.frame.xx);
+  hp.fireLocal = hp.fireLocal.map(p => ({ ...p, ax: hp.frame.xx, ay: hp.frame.xy, az: hp.frame.xz }));
+}
+
 /** Finds the guns of a hard point as it is fitted to its ship (Unit.attachHardpoint). */
 export function fitGuns(unit, hp) {
   const { def } = hp,
@@ -174,18 +186,21 @@ export function fitGuns(unit, hp) {
   if (!model || !def.str('War_Turret_Muzzles')) return;
   const base = def.str('War_Turret_Bone') || def.str('Fire_Bone_A'), // (named where the hard point's own bones go by another ship's names)
     file = unit.type.str('Space_Model_Name'),
+    named = def.list('War_Turret_Guns'),
+    apart = def.list('War_Turret_Apart'),
+    gunAt = name => {
+      const bone = model.bone(name),
+        barrels = bone && model.bone(name + 'B');
+      return barrels ? new Gun(unit, bone, barrels, clearOf(file, name), def) : null;
+    },
     find = mark => {
       const found = [];
-      for (let i = 0; ; i++) {
-        const name = base + mark + i,
-          bone = model.bone(name),
-          barrels = bone && model.bone(name + 'B');
-        if (!barrels) return found;
-        found.push(new Gun(unit, bone, barrels, clearOf(file, name), def));
-      }
+      for (let i = 0; model.bone(base + mark + i + 'B'); i++) if (!apart.includes(base + mark + i)) found.push(gunAt(base + mark + i));
+      return found.filter(Boolean);
     };
-  const guns = find('@');
+  const guns = named.length ? named.map(gunAt).filter(Boolean) : find('@');
   if (!guns.length) return;
+  if (/[@~]\d+$/.test(def.str('Fire_Bone_A'))) lookAlong(hp);
   hp.turretPivot = new GunPivot(unit, hp, guns, find('~'));
   unit.hasTurretHardpoints = true;
 }

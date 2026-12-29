@@ -110,6 +110,13 @@ const ABILITY_ICONS = {
   CONCENTRATE_FIRE: 'i_sa_all_ships_concentrate_fire',
   DEVOUR: 'i_sa_drain_life', // Galactic War fork: Darth Nihilus (war/devour.js)
   MASS_SHADOW: 'i_sa_weaken_enemy', // Galactic War fork (war/shadowwell.js)
+  SPELL_OF_STORM: 'i_sa_weaken_enemy', // Galactic War fork (war/storm.js)
+  FORCE_STRIKE: 'i_sa_fire_energy_weapon', // Galactic War fork (war/forcestrike.js)
+  THEATRE_SHIELD: 'i_sa_power_to_shields', // Galactic War fork (war/separatists.js)
+  // Galactic War fork (war/droids.js)
+  ASSASSINATION_PROTOCOL: 'i_sa_all_ships_concentrate_fire',
+  BOARDING_PARTY: 'i_sa_capture_vehicles',
+  OVERRIDE: 'i_sa_corrupt_systems',
   SIEGE_SALVO: 'i_sa_barrage_area' // Galactic War fork (war/siegesalvo.js)
 };
 const abilityIcon = (kind, override) =>

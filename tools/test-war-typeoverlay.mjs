@@ -87,6 +87,17 @@ if (!installed) {
   const war = await bootWar({ mod });
   const g = war.galaxy;
   const t = name => db.type(name);
+  // decisions 453 and 454: no big ship a side can have is armoured above class 140, but the Eclipse and the Supremacy
+  for (const type of db.types.values()) {
+    if (
+      !/^(EU_Titan|GP_Titan|Titan|GP_Secutor|Secutor|Lucrehulk_Battleship|Subjugator|Praetor|Mandator|Executor|Assertor|Viscount|War_(Vengeance|Expanse|Consortium))/i.test(
+        type.name
+      )
+    )
+      continue;
+    const armour = +(/^Armor_Starship_(\d+)$/i.exec(type.str('Armor_Type') || '')?.[1] || 0);
+    if (type.num('Population_Value', 0) > 1) assert.ok(armour <= 140, `${type.name}: ${armour}`);
+  }
   const vals = (name, keys) => keys.map(k => t(name).num(k, NaN));
   const ALL = ['Tech_Level', 'Build_Cost_Credits', 'Build_Time_Seconds', 'Population_Value'];
   assert.deepEqual(vals('Assertor_Super_Star_Destroyer', ALL), [3, 200000, 300, 60]);

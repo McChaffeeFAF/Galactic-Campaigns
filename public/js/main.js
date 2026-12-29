@@ -1799,7 +1799,8 @@ class Game {
       return;
     }
     if (this.mirror) {
-      const retreat = () => this.command({ c: 'retreat' });
+      // Galactic War fork: in a hosted war a second press calls it off, and says so (war/leaveline.js, decision 446)
+      const retreat = () => this.command({ c: 'retreat', ...(this.warRetreating ? { stay: true } : {}) });
       if (this.retreatingHere || !this.setup.campaign.autoResolve?.allowed) retreat();
       else openRetreatDialog({ retreat, autoResolve: () => this.autoResolveNow() });
       return;

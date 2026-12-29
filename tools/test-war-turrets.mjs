@@ -4,8 +4,9 @@
 //
 //   SWR_TEST_MOD=<Remake> node tools/test-war-turrets.mjs
 import assert from 'node:assert/strict';
-import { DREADNOUGHTS, DREADNOUGHT_TYPES } from '../public/js/game/war/dreadnoughtdata.js';
+import { DREADNOUGHTS, DREADNOUGHT_TYPES, gunsOfPart } from '../public/js/game/war/dreadnoughtdata.js';
 import { CARRIER_TURRETS, CARRIER_TYPES, carrierBones } from '../public/js/game/war/carrierdata.js';
+import { CIS_FLEET, partsOf } from '../public/js/game/war/cisfleet.js';
 import { SHADOW, shadowGun } from '../public/js/game/war/heroshipdata.js';
 import { clearOf } from '../public/js/game/war/gunturrets.js';
 import { gunsOf, readModel } from './war-art/turret_clearance.mjs';
@@ -36,6 +37,19 @@ for (const [i, side] of [
       foes: FOES.map(at => at.map(v => v * 0.2))
     }
   ]);
+for (const [name, d] of Object.entries(CIS_FLEET)) {
+  const turning = partsOf(d).filter(p => p.gun?.turret);
+  ARMED.push([
+    name,
+    {
+      type: name,
+      model: d.model,
+      turrets: Object.fromEntries(turning.map(p => [p.kind, p.gun.turret])),
+      parts: d.parts,
+      foes: FOES.map(at => at.map(v => v * 0.2))
+    }
+  ]);
+}
 // (its hard points go by the names of another ship's: `bones` says where each gun's is)
 const fires = [1, 2, 3, 4, 5, 6, 7, 8].map(n => `HP_0${n}_FP_01`);
 ARMED.push([
@@ -57,10 +71,29 @@ for (const [name, d] of ARMED) {
   const model = readModel(new URL(`../public/war-art/${d.model}`, import.meta.url)),
     guns = new Map(gunsOf(model).map(g => [g.name, g]));
   let most = 0;
+  const taken = new Set();
   for (const kind of Object.keys(d.turrets))
     for (const hp of d.parts[kind]) {
-      const own = guns.get(hp + '@0'),
-        at = model.bones.find(b => b.name === (d.bones?.[hp] || hp)).matrix;
+      const mine = gunsOfPart(d, kind, hp),
+        own = guns.get(mine[0]);
+      for (const n of mine) {
+        assert.ok(guns.has(n) && !taken.has(n), `${n} is one part's gun alone`);
+        taken.add(n);
+        // its shots leave where the barrels drawn on it end
+        const { barrels } = guns.get(n),
+          [long, ...across] = d.turrets[kind].slice(1),
+          tips = barrels.subs.flatMap(({ geometry: { nVerts, vertices } }) =>
+            Array.from({ length: nVerts }, (_, i) => vertices.pos.slice(i * 3, i * 3 + 3))
+          );
+        if (DREADNOUGHTS[name])
+          for (const x of across)
+            assert.ok(
+              Math.min(...tips.map(p => Math.hypot(p[0] - x, p[1] + long, p[2]))) < long * 0.1,
+              `${n} has a barrel at ${x}, ${long} long`
+            );
+      }
+      if (/~/.test(hp)) continue; // (a gun without a bone of a hard point's is where it is)
+      const at = model.bones.find(b => b.name === (d.bones?.[hp] || hp)).matrix;
       assert.ok(own, `${hp} has a gun`);
       assert.ok(Math.hypot(at[3] - own.at.x, at[7] - own.at.y, at[11] - own.at.z) < own.reach * 1.8, `${hp} is where its gun is`);
     }

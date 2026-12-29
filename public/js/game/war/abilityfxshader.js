@@ -268,6 +268,33 @@ vec4 shellLook(vec3 p, vec3 at, float face, vec4 what, vec4 look, float time, fl
   return vec4(max(c, vec3(0.0, 0.0, 0.0)), clamp(seen * 0.22, 0.0, 0.6));
 }`;
 
+/**
+ * The place on a shell in the direction p (shellfit.js `reach`): `egg`: its greatest height, half its length and nothing; `wide`: half its
+ * beam at four stations from the bow; `tall`: how far up and down it goes there, two parts of the greatest height in one number.
+ */
+const fit = `
+float station(vec4 row, float y) {
+  float s = (y * 0.5 + 0.5) * 3.0;
+  return mix(mix(mix(row.x, row.y, clamp(s, 0.0, 1.0)), row.z, clamp(s - 1.0, 0.0, 1.0)), row.w, clamp(s - 2.0, 0.0, 1.0));
+}
+vec3 shellPlace(vec3 p, vec4 egg, vec4 wide, vec4 tall) {
+  float r = max(length(p.xz), 0.0001);
+  float y = clamp(p.y, -1.0, 1.0);
+  float e = pow(max(0.0, 1.0 - pow(abs(y), 6.0)), 1.0 / 6.0);
+  float up = station(floor(tall) / 1023.0, y);
+  float down = station(fract(tall) / 0.999, y);
+  float high = mix(down, up, step(0.0, p.z)) * egg.x;
+  return vec3(p.x / r * station(wide, y) * e, y * egg.y, p.z / r * high * e);
+}
+vec3 shellNormal(vec3 p, vec4 egg, vec4 wide, vec4 tall) {
+  vec3 a = normalize(cross(p, vec3(0.31, 0.2, 0.93)));
+  vec3 b = cross(p, a);
+  vec3 u = shellPlace(normalize(p + a * 0.09), egg, wide, tall) - shellPlace(normalize(p - a * 0.09), egg, wide, tall);
+  vec3 v = shellPlace(normalize(p + b * 0.09), egg, wide, tall) - shellPlace(normalize(p - b * 0.09), egg, wide, tall);
+  vec3 n = cross(u, v);
+  return n * sign(dot(n, p)) / max(length(n), 0.0001);
+}`;
+
 export const RIBBON_MARK = '// war ability ribbons',
   SHELL_MARK = '// war ability shells';
 
@@ -283,13 +310,15 @@ ${ribbon}
 void main() { gl_FragColor = ribbonLook(vUv, vLook, time, fwidth(length(vUv))); }`;
 
 export const shellVertex = `
-attribute vec4 spot; attribute vec4 egg; attribute vec4 turn; attribute vec4 what; attribute vec4 shade; ${SHELL_MARK}
+attribute vec4 spot; attribute vec4 egg; attribute vec4 turn; attribute vec4 what; attribute vec4 shade; attribute vec4 wide; attribute vec4 tall; ${SHELL_MARK}
 varying vec3 vP; varying vec3 vAt; varying float vFace; varying vec4 vWhat; varying vec4 vShade;
+${fit}
 vec3 about(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 void main() {
-  vec4 view = viewMatrix * vec4(spot.xyz + about(turn, position * egg.xyz), 1.0);
-  vec3 away = (viewMatrix * vec4(about(turn, normalize(position / egg.xyz)), 0.0)).xyz;
-  vP = position; vAt = position * egg.xyz / egg.w; vWhat = what; vShade = shade;
+  vec3 p = normalize(position), at = shellPlace(p, egg, wide, tall);
+  vec4 view = viewMatrix * vec4(spot.xyz + about(turn, at), 1.0);
+  vec3 away = (viewMatrix * vec4(about(turn, shellNormal(p, egg, wide, tall)), 0.0)).xyz;
+  vP = position; vAt = at / egg.w; vWhat = what; vShade = shade;
   vFace = dot(normalize(away), -normalize(view.xyz));
   gl_Position = projectionMatrix * view;
 }`;
@@ -314,3 +343,4 @@ export function wgsl(text) {
 }
 export const ribbonWgsl = () => wgsl(shared + ribbon);
 export const shellWgsl = () => wgsl(shared + shell);
+export const fitWgsl = () => wgsl(fit);

@@ -16,6 +16,9 @@ import { warFx } from './fxlevel.js';
 import { HUE, STATES, lookOf } from './abilityfamily.js';
 import { FORGET, leadOf, reached } from './abilitystate.js';
 import * as S from './abilityfxshader.js';
+import { boardedParts } from './droids.js';
+import { THEATRE } from './heroshipdata.js';
+import { boxFit, fitKnown, fitOf } from './shellfit.js';
 
 /** Bounds: whatever happens, no more than this is drawn. */
 export const MOST = {
@@ -104,14 +107,33 @@ export function shapeOf(u, had = null) {
     y: ((box.max.x + box.min.x) / 2) * k,
     z: ((box.max.z + box.min.z) / 2) * k,
     craft: !!(u.isFighter || u.squad),
-    // a shield is an egg round the ship, never as thin as a hull may be
-    egg: [Math.max(wide * 1.12, size * 0.36), long * 1.1, Math.max(high * 1.15, size * 0.26)],
     cell: between(size * 0.13, 3, 170),
     lamp: between(size * 0.085, 3, 110)
   };
+  s.model = u.model.model || null; // (a ship holds a model as it is posed, and that what was loaded)
+  s.k = k;
+  s.shell = null; // made when it is first drawn (Shells.add)
   s.engines = enginesOf(u, s);
   s.guns = gunsOf(u, s);
   return s;
+}
+
+/** The shell round it, as the shader takes it: { x, y, z: its middle, high: its greatest height, long, wide, tall, round: about it }. */
+function shellOf(s) {
+  const fit = !s.craft && s.model && fitOf(s.model),
+    f = fit || boxFit(s.y, -s.x, s.z, s.long, s.wide, s.high),
+    m = fit ? s.k : 1,
+    high = Math.max(...f.up, ...f.down);
+  return {
+    x: -f.y * m,
+    y: f.x * m,
+    z: f.z * m,
+    high: high * m,
+    long: f.long * m,
+    wide: f.wide.map(v => v * m),
+    tall: f.up.map((v, i) => Math.round((v / high) * 1023) + Math.min(1, f.down[i] / high) * 0.999),
+    round: Math.PI * (Math.max(...f.wide) + high * 0.6) * m
+  };
 }
 
 function enginesOf(u, s) {
@@ -175,11 +197,12 @@ class Shells {
   constructor(scene, most) {
     this.most = most;
     this.n = 0;
+    this.busy = 0;
     const g = (this.geometry = new THREE.InstancedBufferGeometry()),
       [at, index] = ball(40, 24);
     g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
     g.setIndex(index);
-    this.sent = ['spot', 'egg', 'turn', 'what', 'shade'].map(name => {
+    this.sent = ['spot', 'egg', 'turn', 'what', 'shade', 'wide', 'tall'].map(name => {
       const a = new THREE.InstancedBufferAttribute(new Float32Array(most * 4), 4);
       a.setUsage(THREE.DynamicDrawUsage);
       g.setAttribute(name, a);
@@ -214,16 +237,25 @@ class Shells {
     if (LESSER.has(kind) && this.lesser++ >= MOST.lesser) return;
     // (nor do craft take the place of ships)
     if (s.craft && this.craft++ >= MOST.craft) return;
+    if (!s.shell) {
+      // one hull measured at a time, that a fleet that raises its shields at once is no jolt
+      const now = performance.now(),
+        slow = !s.craft && s.model && !fitKnown(s.model);
+      if (slow && now < this.busy) return;
+      s.shell = shellOf(s);
+      if (slow) this.busy = now + 120;
+    }
     const k = this.n++ * 4,
-      [spot, egg, turn, what, shade] = this.arrays;
-    pose.put(_f, s.x, s.y, s.z);
+      [spot, egg, turn, what, shade, wide, tall] = this.arrays,
+      f = s.shell;
+    pose.put(_f, f.x, f.y, f.z);
     spot[k] = _f.x;
     spot[k + 1] = _f.y;
     spot[k + 2] = _f.z;
     spot[k + 3] = 1;
-    egg[k] = s.egg[0] * grow;
-    egg[k + 1] = s.egg[1] * grow;
-    egg[k + 2] = s.egg[2] * grow;
+    egg[k] = f.high * grow;
+    egg[k + 1] = f.long * grow;
+    egg[k + 2] = 0;
     egg[k + 3] = s.cell;
     turn[k] = pose.turn.x;
     turn[k + 1] = pose.turn.y;
@@ -231,12 +263,16 @@ class Shells {
     turn[k + 3] = pose.turn.w;
     what[k] = kind;
     what[k + 1] = power;
-    what[k + 2] = Math.max(6, Math.round((Math.PI * (s.egg[0] + s.egg[2])) / s.cell)); // cells round it, whole ones
+    what[k + 2] = Math.max(6, Math.round(f.round / s.cell)); // cells round it, whole ones
     what[k + 3] = 0;
     shade[k] = Math.min(age, 60);
     shade[k + 1] = hue;
     shade[k + 2] = own;
     shade[k + 3] = 0;
+    for (let i = 0; i < 4; i++) {
+      wide[k + i] = f.wide[i] * grow;
+      tall[k + i] = f.tall[i];
+    }
   }
 
   end(time) {
@@ -323,6 +359,13 @@ export class AbilityFx {
 
   get on() {
     return warFx('abilities');
+  }
+
+  /** A storm at a place (storm.js), told four times a second: the circle that closes before it, or the storm itself. */
+  storm(x, y, r, open, k) {
+    let p = this.places.find(q => q.look === 'storm' && q.x === x && q.y === y);
+    if (!p && this.places.length < MOST.places) this.places.push((p = { x, y, r, look: 'storm', hue: HUE.ion, age: 0, last: 0, key: '' }));
+    if (p) Object.assign(p, { open, k, last: p.age + 0.7 });
   }
 
   /** Whether the mod's particle for an ability gives way to ours. */
@@ -737,11 +780,87 @@ export class AbilityFx {
   hack(o, s, k) {
     this.shells.add(this.pose, s, S.GLITCH, k, o.age, o.hue, o.own);
   }
+  /**
+   * Ion hits: small arcs that jump about the hull, near its guns. No shell: nearly every ship is hit by ions at some time, and it
+   * looked like a shield round all of them (the owner, 2026-12-27).
+   */
   stun(o, s, k) {
-    this.shells.add(this.pose, s, S.STUN, k * 0.7, o.age, o.hue, o.own);
+    if (this.far > 14000) return;
+    const { pose, path, light } = this,
+      many = Math.min(5, 2 + Math.floor(s.size / 250)),
+      reach = between(s.size * 0.09, 6, 90);
+    for (let i = 0; i < many; i++) {
+      const beat = this.clock * 7 + chance(i, o.own) * 9,
+        tick = Math.floor(beat),
+        left = 1 - (beat - tick);
+      if (chance(i * 5 + 1, tick) < 0.3) continue; // (dark between two)
+      const g = s.guns[Math.floor(chance(i * 5 + 2, tick) * s.guns.length)],
+        a = chance(i * 5 + 3, tick) * 6.283,
+        z = g.z + s.lamp * 0.5;
+      for (let j = 0; j < 6; j++) {
+        const t = j / 5 - 0.5,
+          off = (chance(i * 31 + j, tick) - 0.5) * reach * 0.55;
+        pose.put(path[j], g.x + Math.cos(a) * reach * 2 * t - Math.sin(a) * off, g.y + Math.sin(a) * reach * 2 * t + Math.cos(a) * off, z);
+      }
+      light.ribbon(path, 6, this.thin(s.lamp * 0.13), S.BEAM, k * left * 1.7, o.hue + 0.5);
+    }
   }
   buzz(o, s, k) {
     this.shells.add(this.pose, s, S.STUN, k * 0.8, o.age, o.hue, o.own, 0.95);
+  }
+  /**
+   * A field over a part of the battle: a ring on the plane, and six thin arches that turn slowly over it, with nothing between them, so that
+   * the ships inside stay clear to see and nobody takes it for a ship's own shield. It turns from teal to gold to red as it weakens, its
+   * arches fall away one by one, and it flares when it is hit.
+   */
+  theatre(o, s, k) {
+    const { path, light } = this,
+      left = clamp01(o.value / 100),
+      R = THEATRE.radius,
+      hue = left > 0.5 ? o.hue : left > 0.25 ? HUE.gold : HUE.red;
+    if (o.had > o.value) o.hit = this.clock;
+    o.had = o.value;
+    const flare = Math.exp(-(this.clock - (o.hit ?? -9)) * 3),
+      power = k * (0.45 + 0.7 * flare),
+      many = Math.max(2, Math.ceil(left * 6));
+    _b.set(this.pose.at.x, this.pose.at.y, 0);
+    light.square(_b, R, S.PING, k * (0.55 + 0.5 * flare), 1, hue, FLAT_X, FLAT_Y);
+    if (flare > 0.05) light.square(_b, R, S.WAVE, k * flare * 0.7, 1 - flare, hue + 0.4, FLAT_X, FLAT_Y);
+    if (o.age < 1.2) light.square(_b, R * (o.age / 1.2), S.WAVE, k * 1.4 * (1 - o.age / 1.2), o.age / 1.2, hue + 0.2, FLAT_X, FLAT_Y);
+    const up = clamp01(o.age / 1.2); // the arches rise from the ring
+    for (let i = 0; i < many; i++) {
+      const a = (i / many) * Math.PI + this.clock * 0.07;
+      for (let half = 0; half < 2; half++) {
+        for (let j = 0; j < 8; j++) {
+          const b = (j / 7) * (Math.PI / 2) * up,
+            c = Math.cos(b) * R * (half ? -1 : 1);
+          path[j].set(_b.x + Math.cos(a) * c, _b.y + Math.sin(a) * c, Math.sin(b) * R * 0.42);
+        }
+        light.ribbon(path, 8, this.thin(9), S.BEAM, power, hue + 0.3);
+      }
+    }
+  }
+  /** Droids aboard: fire and sparks at each hard point they hold, and a ring that runs out from it. */
+  breach(o, s, k, dt) {
+    const { light } = this,
+      r = between(s.size * 0.12, 9, 130);
+    o.seed -= dt;
+    const spark = o.seed <= 0 && o.seen === this.frame && this.far < 12000;
+    if (spark) o.seed = 0.05;
+    const parts = boardedParts(o.u, o.value);
+    if (!parts.length) parts.push({ local: s }); // (a page that doesn't know the part: the ship's middle)
+    for (const { local: l } of parts) {
+      const t = (this.clock * 0.9 + o.own) % 1;
+      this.lamp(l.x, l.y, l.z, r * 1.3, HUE.red, k * (0.8 + 0.5 * Math.sin(this.clock * 19)), 0.8);
+      this.pose.put(_a, l.x, l.y, l.z);
+      light.square(_a, Math.max(r * (1 + 2.5 * t), this.far * 0.02 * t), S.WAVE, k * (1 - t) * 1.8, t, o.hue + 0.3);
+      if (!spark) continue;
+      const p = this.puff(rnd(0.3, 0.8), r * rnd(0.15, 0.35), o.hue, 2);
+      this.pose.put(p.at, l.x, l.y, l.z);
+      p.way.copy(this.pose.up).multiplyScalar(r * rnd(0.6, 2));
+      p.way.x += rnd(-1, 1) * r;
+      p.way.y += rnd(-1, 1) * r;
+    }
   }
   drained(o, s, k) {
     this.shells.add(this.pose, s, S.DRAIN, k, o.age, o.hue, o.own);
@@ -960,6 +1079,11 @@ export class AbilityFx {
         this.light.square(_a, p.r, S.PING, (run < 1 ? 1.15 : 0.5) * left, run, p.hue, FLAT_X, FLAT_Y);
         continue;
       }
+      // a storm is marked for everyone, in the fog too
+      if (p.look === 'storm') {
+        this.drawStorm(p);
+        continue;
+      }
       // (a place in the fog stays there)
       if (world.viewFogged?.(p.x, p.y)) continue;
       const t = p.age / p.last;
@@ -968,6 +1092,37 @@ export class AbilityFx {
       this.light.square(_a, p.r, S.PING, 0.8 * (1 - t), 1, p.hue, FLAT_X, FLAT_Y);
     }
     this.places.length = kept;
+  }
+
+  drawStorm(p) {
+    const { light, path } = this;
+    _b.set(p.x, p.y, 0);
+    light.square(_b, p.r, S.PING, p.open ? 0.9 : 0.6 + 0.9 * p.k, 1, p.hue, FLAT_X, FLAT_Y); // its edge, all the time
+    if (!p.open) {
+      light.square(_b, p.r * (1 - 0.9 * p.k), S.PING, 1.1, 1, HUE.violet, FLAT_X, FLAT_Y); // and one that closes on the middle
+      return;
+    }
+    const run = (this.clock * 0.45) % 1;
+    light.square(_b, p.r, S.WAVE, 1.1 * (1 - run), run, HUE.violet + 0.4, FLAT_X, FLAT_Y);
+    // lightning from cloud to cloud, a new set ten times a second
+    const tick = Math.floor(this.clock * 10);
+    for (let i = 0; i < 16; i++) {
+      const a = chance(i, tick) * 6.2832,
+        b = a + 0.7 + chance(i + 31, tick) * 1.6,
+        from = p.r * Math.sqrt(chance(i + 57, tick)) * 0.95,
+        to = p.r * Math.sqrt(chance(i + 83, tick)) * 0.95,
+        high = (chance(i + 11, tick) - 0.4) * p.r * 0.35;
+      for (let j = 0; j < 8; j++) {
+        const t = j / 7,
+          rough = Math.sin(Math.PI * t) * p.r * 0.12;
+        path[j].set(
+          p.x + Math.cos(a) * from * (1 - t) + Math.cos(b) * to * t + (chance(i * 9 + j, tick) - 0.5) * rough,
+          p.y + Math.sin(a) * from * (1 - t) + Math.sin(b) * to * t + (chance(i * 7 + j, tick + 3) - 0.5) * rough,
+          high + (chance(i * 5 + j, tick + 7) - 0.5) * rough
+        );
+      }
+      light.ribbon(path, 8, this.thin(4 + p.r * 0.004), S.BEAM, 0.4 + chance(i, tick + 1), p.hue + 0.6);
+    }
   }
 
   /** How far a ship's look has come up, for its beam. */
@@ -1177,4 +1332,5 @@ const CONE = { from: 1, to: 1 },
   cone = v => CONE.from + (CONE.to - CONE.from) * v;
 const LANCE = { wide: 1 },
   lance = () => LANCE.wide;
-const SPECK = { x: 0, y: 0, z: 0, egg: [1e-5, 1e-5, 1e-5], cell: 1 };
+const TINY = [1e-5, 1e-5, 1e-5, 1e-5],
+  SPECK = { shell: { x: 0, y: 0, z: 0, high: 1e-5, long: 1e-5, wide: TINY, tall: TINY, round: 1 }, cell: 1 };

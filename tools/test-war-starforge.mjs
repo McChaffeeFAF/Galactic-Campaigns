@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { FORGE, createStarForge, hasForge } from '../public/js/game/war/ai/starforge.js';
 
 const type = (name, cost) => ({ name, num: (k, d) => (k === 'Build_Cost_Credits' ? cost : d) });
-const TYPES = Object.fromEntries([type('R_Starforge', 750000), ...FORGE.yards.map(n => type(n, 5000))].map(t => [t.name, t]));
+const TYPES = Object.fromEntries([type('R_Starforge', 750000), ...FORGE.yards.REBELALLIANCE.map(n => type(n, 5000))].map(t => [t.name, t]));
 const lehon = { name: FORGE.planet, index: 0, owner: 'Pirates', orbitalStructures: [], production: { space: [] } };
 const rebels = { faction: 'RebelAlliance' },
   player = { tech: 4, credits: 100000 },
@@ -15,6 +15,7 @@ const ai = {
   g: { planets: [lehon] },
   time: 0,
   goalEvents: [],
+  chains: {},
   game: { warStarForge: p => said.push(p.name) },
   prepareSite: () => blocked,
   superweaponReserve: side => (side.faction === 'Empire' ? 42 : 0)
@@ -61,9 +62,9 @@ reserve();
 assert.deepEqual(said, [FORGE.planet]);
 assert.deepEqual(
   lehon.production.space.map(j => j.type.name),
-  [FORGE.yards[0]]
+  [FORGE.yards.REBELALLIANCE[0]]
 );
-lehon.orbitalStructures.push(...FORGE.yards.map(n => ({ type: TYPES[n] })));
+lehon.orbitalStructures.push(...FORGE.yards.REBELALLIANCE.map(n => ({ type: TYPES[n] })));
 const job = (name, total, more) => ({ type: type(name, 1), total, ai: true, ...more });
 lehon.production.space = [job('A', 32), job('B', 32), job('C', 2)];
 reserve();

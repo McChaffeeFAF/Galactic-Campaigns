@@ -12,12 +12,13 @@
 //    capitals line capitals or carriers. Roles come from the game's own data: a hull's weights in
 //    the autoresolve counter table against small craft and against ships, body and hangar
 //    together, and for capitals the share of their power in their hangar.
-// 4. Among the affordable, buildable hulls of that role, it takes the one scoring best: strength
-//    per population times how well it counters the enemies near the fleet's home (the counter
-//    table against the enemy ships and stations within MIX_HOPS, or the whole galaxy's when
-//    none are near). No hull may be more than HULL_CAP of its class in the fleet; a hull over it
-//    is skipped while any other can be built. Sector fleets and garrisons sometimes take a lesser
-//    hull instead. The ship is built at the side's capable planet nearest the fleet and flies out.
+// 4. The affordable, buildable hulls of that role are scored: strength per population times how
+//    well each counters the enemies near the fleet's home (the counter table against the enemy
+//    ships and stations within MIX_HOPS, or the whole galaxy's when none are near). One is drawn
+//    by chance, weighted by score, by the fleet's own taste and by how few of it the fleet has
+//    (drawHulls, decision 467). No hull may be more than HULL_CAP of its class in the fleet; a hull
+//    over it is skipped while any other can be built. The ship is built at the side's capable
+//    planet nearest the fleet and flies out.
 // Pirates and the Independent Forces keep garrisons only (decision 89).
 import { FORGE, forgeTakes, hasForge } from './starforge.js';
 import { db } from '../../../gamedata.js';
@@ -29,7 +30,8 @@ import { planetCreditValue } from '../../planetstats.js';
 import { playerIncome } from '../../galacticeconomy.js';
 import { aiTypeBlocked, aiProductionBlock, queueAIProduction, techAdvance } from '../../galacticproduction.js';
 import { isHeroType } from '../factions.js';
-import { REBEL_BASES } from '../rebelcapitals.js';
+import { CAPITALS } from '../rebelcapitals.js';
+import { MAINS, isMain } from '../mains.js';
 import { mayBypass, stepsFrom } from '../bypass.js';
 import { hostilePlace } from '../../airoute.js';
 import { createOrbitals } from './orbitals.js';
@@ -56,7 +58,7 @@ const blend = (a, b, w) => Object.fromEntries(CLASSES.map(c => [c, a[c] * (1 - w
  * Main-fleet splits per side. Majors field one of each preset, pulled toward their lean; minor
  * factions stay near Balanced, one leaning lighter and one heavier (decision 85).
  */
-const LEAN = { EMPIRE: 'lineOfBattle', REBELALLIANCE: 'fighterScreen', CRIMINALUNDERWORLD: 'balanced' };
+const LEAN = { EMPIRE: 'lineOfBattle', REBELALLIANCE: 'fighterScreen', CRIMINALUNDERWORLD: 'balanced', CIS: 'balanced' };
 const LEAN_WEIGHT = 0.3;
 const MINOR_DRIFT = 0.3;
 export function mainSplits(faction, major) {
@@ -71,15 +73,25 @@ export function mainSplits(faction, major) {
 export const FLEET_COUNTS = { major: { main: 4, sector: 4 }, minor: { main: 3, sector: 3 } };
 /** Decision 237: the Mandalorians' crusade has a fourth main fleet. Decision 244: the poor Sith fill two, not three that stand half empty. */
 const MORE_FLEETS = { MANDALORIANS: { main: 4 }, SITH: { main: 2 } };
-/** Decision 242: a side cut in two bases its main fleets at these worlds in turn, while it holds them, not all at its capital. */
-export const MAIN_SEATS = { REBELALLIANCE: REBEL_BASES };
+/** Decisions 242 and 471: a side cut in two bases its main fleets at these worlds in turn, while it holds them, not all at its capital. */
+export const MAIN_SEATS = CAPITALS;
 
 /** Garrison size: 20 population, +15 per tech level, +up to 30 by planet value, at most 100. */
 export const garrisonCap = (tech, value) => Math.min(100, Math.round(20 + 15 * tech + 30 * Math.max(0, Math.min(1, value))));
 
-/** Chance a sector fleet or garrison takes an older hull, and how far down the list it may go. */
-export const OLD_HULL_CHANCE = 0.3;
-const OLD_HULL_DEPTH = 4;
+/**
+ * Decision 467: how a ship is drawn. PROVISIONAL.
+ * keen: the power its score is raised to; the higher, the oftener the best. Sector fleets and garrisons, which take older hulls too, are less keen
+ * floor: a hull scoring under this share of the best is never drawn while a better one can be built
+ * taste: a fleet's own liking for a hull, from the first number to the second, the same all war
+ * plenty: how much less likely a hull is once the fleet has all it may of it (HULL_CAP)
+ */
+export const DRAW = {
+  keen: { main: 4, leader: 4, other: 1 },
+  floor: { main: 0.5, leader: 0.5, other: 0.1 },
+  taste: [0.3, 1.7],
+  plenty: 0.75
+};
 /** A main fleet more than usual (coop.js) that is no longer wanted stays while it is this full: enough to attack. */
 const EXTRA_KEPT = 0.7;
 /** At most this many items waiting in one planet's queue before the AI builds elsewhere. */
@@ -114,8 +126,9 @@ export function shipClass(t) {
   const c = t.categories();
   return ['CAPITAL', 'DREADNOUGHT', 'CRUISER', 'BATTLECRUISER'].some(x => c.has(x)) ? 'capital' : 'line';
 }
-const WELL_SIDES = new Set(['EMPIRE', 'REBELALLIANCE', 'CRIMINALUNDERWORLD']);
-const power = t => strategicPower(t) || t.num('Build_Cost_Credits', 0);
+const WELL_SIDES = new Set(MAINS);
+// (War_AI_Build_Power: what a ship of ours counts for when hulls are chosen, where her rating in a battle would never get her built: decision 473)
+const power = t => t.num?.('War_AI_Build_Power', 0) || strategicPower(t) || t.num('Build_Cost_Credits', 0);
 
 /**
  * Decision 125: each class's roles and their target shares of the class's population.
@@ -167,7 +180,7 @@ export function hullProfile(t, contrast) {
   if (!byTable) profiles.set(t, (byTable = new WeakMap()));
   const table = contrast || EMPTY;
   if (byTable.has(table)) return byTable.get(table);
-  const body = strategicPower(t) || power(t);
+  const body = power(t);
   const parts = [{ type: t, power: body }, ...hangar(t).map(s => ({ type: s.type, power: strategicPower(s.type) * s.count }))];
   const total = parts.reduce((n, p) => n + p.power, 0) || 1;
   const vs = new Map();
@@ -238,10 +251,10 @@ export function counterScore(t, contrast, mix) {
  * within a role, by score. A hull already in the fleet that would go over HULL_CAP of the class
  * (counted against the larger of its population now and its target) is put after every hull
  * that doesn't, so it's taken only when nothing else can be. The first copy of a hull never is.
- * Returns { list, first }: the order, and how many lead it (the preferred role's hulls in the cap).
+ * Returns { list, first, scores }: the order, how many lead it (the preferred role's hulls in the cap), and each hull's score.
  */
 export function rankHulls(options, { cls, contrast = null, mix = null, have, classTarget = 0, targets = ROLE_TARGETS[cls] }) {
-  if (!options.length) return { list: [], first: 0 };
+  if (!options.length) return { list: [], first: 0, scores: new Map() };
   const byRole = new Map();
   for (const s of options) {
     const r = hullRole(s.type, cls, contrast);
@@ -258,7 +271,8 @@ export function rankHulls(options, { cls, contrast = null, mix = null, have, cla
     const held = have.hulls?.get(s.type.name) || 0;
     return held > 0 && held + s.pop > HULL_CAP * Math.max(pop + s.pop, classTarget);
   };
-  const tiers = [[], [], []];
+  const tiers = [[], [], []],
+    scores = new Map();
   roles.forEach((r, i) => {
     const list = byRole.get(r);
     const perPop = s => (s.power || 0) / Math.max(1, s.pop);
@@ -266,12 +280,12 @@ export function rankHulls(options, { cls, contrast = null, mix = null, have, cla
     const strong = list.filter(s => perPop(s) >= STRENGTH_FLOOR * best);
     const counters = new Map(strong.map(s => [s, counterScore(s.type, contrast, mix)]));
     const top = Math.max(...counters.values()) || 1;
-    const score = s => (perPop(s) / best) * (counters.get(s) / top) ** COUNTER_WEIGHT;
+    for (const s of strong) scores.set(s, (perPop(s) / best) * (counters.get(s) / top) ** COUNTER_WEIGHT);
     // ties keep catalogue order (strongest first): Array.prototype.sort is stable
-    const ranked = strong.slice().sort((a, b) => score(b) - score(a));
+    const ranked = strong.slice().sort((a, b) => scores.get(b) - scores.get(a));
     for (const s of ranked) tiers[over(s) ? 2 : i === 0 ? 0 : 1].push(s);
   });
-  return { list: tiers.flat(), first: tiers[0].length || tiers[1].length || tiers[2].length };
+  return { list: tiers.flat(), first: tiers[0].length || tiers[1].length || tiers[2].length, scores };
 }
 
 const stationsByFaction = new Map();
@@ -398,14 +412,42 @@ function coming(q, fleetId, type) {
   q.byFleet.set(fleetId, f);
 }
 
+/** A fleet's liking for a hull, 0 to 1: always the same for the same fleet (its `taste`) and hull. */
+export function liking(taste, name) {
+  let h = 0x811c9dc5 ^ taste;
+  for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 0x01000193);
+  return nextRandom({ seed: h >>> 0 });
+}
+
 /**
- * Which of the first `first` ranked hulls a fleet takes: the best, except that a sector fleet or
- * garrison now and then takes a lesser one (OLD_HULL_CHANCE, within OLD_HULL_DEPTH). Draws from
- * the AI's saved seed, so every peer picks the same.
+ * Decision 467: the order a fleet tries the ranked hulls in, so that fleets differ and none is the best hull over and over. The
+ * leading hulls (rankHulls' `first`) are drawn by chance, weighted by score, the fleet's taste and how much room its cap leaves the hull;
+ * one far below the best comes after them, and so do the others as ranked. Draws from the AI's saved seed, so every peer picks the same.
  */
-export function lesserPick(kind, first, state) {
-  if (kind === 'main' || kind === 'leader' || !(nextRandom(state) < OLD_HULL_CHANCE)) return 0;
-  return Math.floor(nextRandom(state) * Math.min(OLD_HULL_DEPTH, first));
+export function drawHulls({ list, first, scores }, { kind, taste = 0, hulls, most = 0, state }) {
+  const how = k => k[kind] ?? k.other,
+    lead = list.slice(0, first),
+    best = Math.max(...lead.map(s => scores.get(s))),
+    able = lead.filter(s => scores.get(s) >= how(DRAW.floor) * best),
+    out = [];
+  const weight = s => {
+    const [low, high] = DRAW.taste,
+      full = most > 0 ? Math.min(1, (hulls?.get(s.type.name) || 0) / (HULL_CAP * most)) : 0;
+    return (
+      Math.max(1e-6, scores.get(s) / (best || 1)) ** how(DRAW.keen) *
+      (s.type.num?.('War_AI_Liking', 1) ?? 1) * // (a ship of ours can ask to be liked better: decision 466)
+      (low + (high - low) * liking(taste, s.type.name)) *
+      (1 - DRAW.plenty * full)
+    );
+  };
+  const left = able.map(s => ({ s, w: weight(s) }));
+  while (left.length > 1) {
+    let x = nextRandom(state) * left.reduce((n, l) => n + l.w, 0);
+    const i = left.findIndex(l => (x -= l.w) < 0);
+    out.push(left.splice(i < 0 ? left.length - 1 : i, 1)[0].s);
+  }
+  for (const l of left) out.push(l.s);
+  return [...out, ...lead.filter(s => !able.includes(s)), ...list.slice(first)];
 }
 
 export function createSpending(ai, { pace = 'evening' } = {}) {
@@ -417,7 +459,7 @@ export function createSpending(ai, { pace = 'evening' } = {}) {
   // an asteroid field earns nothing (decision 116)
   const value = p => (p.destroyed ? 0 : planetCreditValue(p) || 0) / maxValue;
   const garrisonOnly = side => ['PIRATES', 'INDEPENDENTS'].includes(key(side.faction));
-  const major = side => ['EMPIRE', 'REBELALLIANCE', 'CRIMINALUNDERWORLD'].includes(key(side.faction));
+  const major = side => isMain(side.faction);
 
   /** The side's queued AI production: unpaid cost and pop per war fleet. */
   function queued(side) {
@@ -631,13 +673,10 @@ export function createSpending(ai, { pace = 'evening' } = {}) {
       )
       .sort((a, b) => hasForge(b, side.faction) - hasForge(a, side.faction) || away(a.index) - away(b.index));
     // a hull too dear for now that one of these yards could build: a mega ship is no reason to be short of money (decision 274)
-    const buildable = list =>
-      list.filter(
-        s =>
-          !isMega(s.type) && yards.some(p => forgeTakes(g, p, side.faction, s.type) && !aiProductionBlock(g, p.index, side.faction, s.type))
-      );
+    const yardFor = s => yards.find(p => forgeTakes(g, p, side.faction, s.type) && !aiProductionBlock(g, p.index, side.faction, s.type));
+    const buildable = list => list.filter(s => !isMega(s.type) && yardFor(s));
     const order1 = s => {
-      const at2 = yards.find(p => forgeTakes(g, p, side.faction, s.type) && !aiProductionBlock(g, p.index, side.faction, s.type));
+      const at2 = yardFor(s);
       const job = at2 && queueAIProduction(g, at2.index, side.faction, s.type);
       if (!job) return false;
       job.warFleet = fleet.id;
@@ -674,7 +713,7 @@ export function createSpending(ai, { pace = 'evening' } = {}) {
     for (const c of order) {
       if (waits && cls[c] >= (fleet.split[c] + OVER_SHARE) * cap) continue;
       q.mega ??= megas(side, at);
-      const { options, dear } = hullOptions(catalogue(side.faction), {
+      const { options: wanted, dear } = hullOptions(catalogue(side.faction), {
         cls: c,
         room,
         budget,
@@ -685,24 +724,28 @@ export function createSpending(ai, { pace = 'evening' } = {}) {
       });
       const soon = buildable(dear);
       if (soon.length) pricey = true;
-      if (!options.length) {
+      // only what a yard can take now: the draw goes by how near a hull comes to the best of these (decision 467)
+      const options = wanted.filter(yardFor);
+      if (!wanted.length) {
         if (cls[c] < fleet.split[c] * cap) {
           const wait = WORTH_WAITING * (q.income ??= playerIncome(g, side.faction));
           if (soon.some(s => s.type.num('Build_Cost_Credits', 0) - unsaved <= wait)) waits = true;
         }
         continue;
       }
-      // decision 125: the role furthest below target, the hull that best counters the enemies near
-      const { list, first } = rankHulls(options, {
+      if (!options.length) continue;
+      // decision 125: the role furthest below target, the hulls by how well they counter the enemies near; decision 467: one of them by chance
+      const ranked = rankHulls(options, {
         cls: c,
         contrast: ai.plans?.autoContrast,
         mix: enemyMix(side, fleet.home),
         have: { classPop: cls[c], roles: have.roles[c], hulls: have.hulls },
         classTarget: fleet.split[c] * cap
       });
-      if (!list.length) continue;
-      const pick = lesserPick(fleet.kind, first, ai.random);
-      for (const s of [list[pick], ...list.filter((_, i) => i !== pick)]) {
+      if (!ranked.list.length) continue;
+      fleet.taste ??= Math.floor(nextRandom(ai.random) * 4294967296);
+      const most = Math.max(cls[c], fleet.split[c] * cap);
+      for (const s of drawHulls(ranked, { kind: fleet.kind, taste: fleet.taste, hulls: have.hulls, most, state: ai.random })) {
         if (order1(s)) return true;
       }
     }

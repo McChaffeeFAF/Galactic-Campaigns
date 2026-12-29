@@ -541,7 +541,9 @@ export function snapshotGalaxy(g, { projection = false } = {}) {
         structureSlots: p.structureSlots,
         groundLevel: p.groundLevel,
         corruptionOwner: p.corruptionOwner,
-        incomeHalted: p.incomeHalted
+        incomeHalted: p.incomeHalted,
+        warClaim: p.warClaim ? { ...p.warClaim } : null, // Galactic War fork (war/capture.js): null, since a page keeps what isn't named
+        warFought: p.warFought
       },
       politicalOwner: p.politicalOwner,
       politicalTargetOwner: p.politicalTargetOwner,

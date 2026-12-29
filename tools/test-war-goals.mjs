@@ -75,7 +75,7 @@ const think = (a, run, dt = 10) => {
 
 {
   // the shared era: two of the three main factions through their checklists
-  const who = ['Empire', 'RebelAlliance', 'CriminalUnderworld', 'CIS'];
+  const who = ['Empire', 'RebelAlliance', 'CriminalUnderworld', 'CSA'];
   const g = galaxy();
   g.players = [...who, 'Pirates'].map(faction => ({ faction, tech: 1 }));
   who.forEach((f, i) => (g.planets[i].owner = f));
@@ -114,14 +114,14 @@ const think = (a, run, dt = 10) => {
   assert.deepEqual(judge('RebelAlliance', 0), [true, false], 'done stays done for the era');
   a.battleFought(['Empire', 'RebelAlliance'], 1);
   a.battleFought(['Empire', 'RebelAlliance'], 0);
-  a.battleFought(['CIS', 'RebelAlliance'], 1);
+  a.battleFought(['CSA', 'RebelAlliance'], 1);
   assert.deepEqual(judge('RebelAlliance', 0), [true, false], 'one win against the Empire');
   a.battleFought(['RebelAlliance', 'Empire'], 0);
   assert.deepEqual(judge('RebelAlliance', 0), [true, true]);
   assert.ok('REBELALLIANCE' in a.era.ready);
   assert.equal(a.era.level, 1, 'one main faction is not enough');
-  judge('CIS', 3);
-  assert.equal(states.CIS.checks, undefined, 'the minor factions have no say');
+  judge('CSA', 3);
+  assert.equal(states.CSA.checks, undefined, 'the minor factions have no say');
   // two lines of three are enough where the era says so
   const loose = { ...goalNow, steerOnly: true, enough: 1, also: [...goalNow.also, { id: 'x', label: 'X', need: 1, have: () => 1 }] };
   judge('Empire', 0, loose);
@@ -131,23 +131,23 @@ const think = (a, run, dt = 10) => {
   assert.equal(g.warEra, 2);
   assert.deepEqual([a.era.ready, a.era.tally], [{}, {}], 'the new era counts afresh');
   // a battle of three sides: one battle won, but every main faction beaten in it counts against the goals that name it
-  a.battleFought(['CIS', 'RebelAlliance'], 1);
-  a.battleAlso([['CIS'], ['RebelAlliance'], ['Empire']], 'RebelAlliance', ['CIS', 'RebelAlliance']);
-  assert.deepEqual(a.era.tally.REBELALLIANCE.won, { CIS: 1 });
+  a.battleFought(['CSA', 'RebelAlliance'], 1);
+  a.battleAlso([['CSA'], ['RebelAlliance'], ['Empire']], 'RebelAlliance', ['CSA', 'RebelAlliance']);
+  assert.deepEqual(a.era.tally.REBELALLIANCE.won, { CSA: 1 });
   assert.deepEqual(a.era.tally.REBELALLIANCE.also, { EMPIRE: 1 });
-  a.battleAlso([['CIS'], ['RebelAlliance']], 'RebelAlliance', ['CIS', 'RebelAlliance']);
+  a.battleAlso([['CSA'], ['RebelAlliance']], 'RebelAlliance', ['CSA', 'RebelAlliance']);
   assert.deepEqual(a.era.tally.REBELALLIANCE.also, { EMPIRE: 1 }, 'two sides: nothing more to count');
   // a fought one a third team won: that team is heard as the winner, not the defender (multiside.js foughtBetween)
   {
     const r = {
-        sides: ['CIS', 'RebelAlliance', 'Empire'],
+        sides: ['CSA', 'RebelAlliance', 'Empire'],
         warWinner: 'Empire',
-        warTeams: [['CIS'], ['RebelAlliance'], ['Empire']].map(factions => ({ factions }))
+        warTeams: [['CSA'], ['RebelAlliance'], ['Empire']].map(factions => ({ factions }))
       },
       [between, won] = foughtBetween(r, 1);
     assert.deepEqual([between, won], [['Empire', 'RebelAlliance'], 0]);
     assert.deepEqual(foughtBetween({ ...r, warWinner: 'RebelAlliance' }, 1), [r.sides, 1]);
-    assert.deepEqual(foughtBetween({ sides: ['CIS', 'Empire'] }, 0), [['CIS', 'Empire'], 0]);
+    assert.deepEqual(foughtBetween({ sides: ['CSA', 'Empire'] }, 0), [['CSA', 'Empire'], 0]);
     a.era.tally = {};
     a.battleFought(between, won);
     a.battleAlso(
@@ -155,7 +155,7 @@ const think = (a, run, dt = 10) => {
       r.warWinner,
       between
     );
-    assert.deepEqual([a.era.tally.EMPIRE.won, a.era.tally.EMPIRE.also], [{ REBELALLIANCE: 1 }, { CIS: 1 }]);
+    assert.deepEqual([a.era.tally.EMPIRE.won, a.era.tally.EMPIRE.also], [{ REBELALLIANCE: 1 }, { CSA: 1 }]);
     assert.equal(a.era.tally.REBELALLIANCE, undefined, 'the beaten defender won nothing');
   }
   a.era.tally = {};
@@ -238,38 +238,38 @@ const think = (a, run, dt = 10) => {
 
 {
   // a minor faction: home, then the free worlds near it, a list fixed when it begins and kept by a save
-  const cis = { faction: 'CIS' };
+  const csa = { faction: 'CSA' };
   const g = galaxy(),
     a = ai(g);
   a.player = () => ({ home: 2 });
   for (const p of g.planets) p.owner = 'Empire';
-  g.planets[2].owner = 'CIS';
+  g.planets[2].owner = 'CSA';
   g.planets[1].owner = 'Independents';
   g.planets[3].owner = 'Pirates';
-  createGoals(a)({ side: cis });
-  assert.equal(a.goalStage(cis).id, 'expand', 'home held: on to the worlds nearby');
-  assert.deepEqual(a.chains.CIS.fixed.expand, [1, 3], 'the Independent and Pirate worlds within two hops');
-  assert.equal(a.goalBonus(cis, 1), GOAL_BONUS, 'an expansion target');
+  createGoals(a)({ side: csa });
+  assert.equal(a.goalStage(csa).id, 'expand', 'home held: on to the worlds nearby');
+  assert.deepEqual(a.chains.CSA.fixed.expand, [1, 3], 'the Independent and Pirate worlds within two hops');
+  assert.equal(a.goalBonus(csa, 1), GOAL_BONUS, 'an expansion target');
   a.era.level = 2;
-  g.planets[1].owner = 'CIS';
+  g.planets[1].owner = 'CSA';
   const b = ai(g);
   b.player = a.player;
   b.chains = structuredClone(a.chains);
   b.era = structuredClone(a.era);
-  createGoals(b)({ side: cis });
+  createGoals(b)({ side: csa });
   assert.equal(b.era.level, 2, 'a restore keeps the era');
-  assert.equal(b.chains.CIS.story, 1, 'half the fixed list meets the goal');
-  assert.equal(a.lean(cis), a.lean({ faction: 'cis' }), 'leanings by faction key');
+  assert.equal(b.chains.CSA.story, 1, 'half the fixed list meets the goal');
+  assert.equal(a.lean(csa), a.lean({ faction: 'csa' }), 'leanings by faction key');
 }
 
 {
   // leanings: a fixed bonus on the planets a minor favours, and the tempers
   const g = galaxy();
-  g.planets[6].name = 'Geonosis_GC';
+  g.planets[6].name = 'MalachorV_GC';
   const a = ai(g);
   createGoals(a);
-  assert.equal(a.goalBonus({ faction: 'CIS' }, 6), LEAN_BONUS, 'a CIS facility world, with no goal field yet');
-  assert.equal(a.goalBonus({ faction: 'SITH' }, 6), 0, 'not a Sith site');
+  assert.equal(a.goalBonus({ faction: 'SITH' }, 6), LEAN_BONUS, 'an ancient site of the Sith, with no goal field yet');
+  assert.equal(a.goalBonus({ faction: 'CIS' }, 6), 0, 'a main faction has none (decision 470)');
   assert.equal(a.goalBonus({ faction: 'CSA' }, 6), LEAN_BONUS, 'the CSA favours a rich world (3,000 a cycle)');
   assert.equal(a.goalBonus({ faction: 'CSA' }, 4), 0, 'but not a poor one');
   g.planets[5].statCreditValue = 2000;

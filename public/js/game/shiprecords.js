@@ -12,6 +12,7 @@
 //
 // The rules follow Admiral's Directive by hostileninja.
 import { battleGid } from './battleunits.js';
+import { partsNow } from './war/dreadnoughtdata.js'; // Galactic War fork
 
 const UNHARMED = 0.999;
 const WEAKEST_SURVIVOR = 0.05;
@@ -50,6 +51,7 @@ function keep(record, kept) {
 // ---- in a battle ----
 
 export function damageAsBefore(world, unit, { hull = 1, points }) {
+  if (points && points.length !== unit.hardpoints.length) points = partsNow(unit.type, points); // Galactic War fork: from before a ship had more parts
   if (points?.length === unit.hardpoints.length) {
     const { fx, audio } = world;
     // the damage is old: no explosions, and nobody calls it out

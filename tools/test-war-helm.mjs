@@ -158,7 +158,7 @@ console.log('PASS: war helm: mega ships get where they are sent, around a statio
 {
   // a push moves a mega ship slowly, and two runs are the same
   const run = async () => {
-    const S = await scene(T(OURS[0]), { post: [0, 1500] });
+    const S = await scene(T(OURS[0]), { post: [0, 900] });
     let most = 0,
       x = S.u.x,
       y = S.u.y;
@@ -174,6 +174,18 @@ console.log('PASS: war helm: mega ships get where they are sent, around a statio
   const [most, hash] = await run();
   assert(most > 1 && most < PUSH.mega + 1, `a station pushes it off slowly (${most.toFixed(0)} a second)`);
   assert.deepEqual(await run(), [most, hash], 'two runs are the same');
+}
+{
+  // ships come right up to her real hull: the empty corners beside a wedge's bow are free (decision 453)
+  const beside = async (ahead, aside) => {
+    const S = await scene(T(OURS[0]), { foe: [ahead, aside], other: T('Star_Destroyer_II') });
+    for (let i = 0; i < 360; i++) S.w.update(TICK);
+    return Math.hypot(S.t.x - S.u.x - ahead, S.t.y - S.u.y - aside);
+  };
+  const corner = await beside(2700, 1100),
+    hull = await beside(2000, 500);
+  assert(corner < 5, `nothing pushes a ship out of the corner by her bow (${corner.toFixed(0)})`);
+  assert(hull > 100, `her hull does push one off (${hull.toFixed(0)})`);
 }
 {
   // the computer's mega ship stays on the ship it fights, not on whichever is nearest this second
@@ -227,13 +239,46 @@ console.log('PASS: war helm: mega ships get where they are sent, around a statio
   assert.equal(way.share, 0, 'neither lies in the other');
 }
 {
+  // a ship told to attack a mega ship flies there on one course: she is no reason to plan it again (it began at rest every second)
+  const S = await scene(T('Star_Destroyer_II'), { at: [-9000, 0], foe: [0, 0], other: T(OURS[0]) }),
+    { u, t } = S;
+  Object.assign(t, { heading: Math.PI / 2, maxSpeed: 0, holdFire: true });
+  u.setOrder({ kind: 'attack', target: t });
+  const courses = new Set();
+  fly(S, 60, () => (u.route && !u.warDrift && courses.add(u.route), false));
+  assert(courses.size > 0 && courses.size < 8, `on few courses (${courses.size} in 60 s)`);
+  fly(S, 15);
+  assert(Math.hypot(u.x, u.y) < u.engageRange + t.hitRadius, `it is in firing distance (${Math.hypot(u.x, u.y).toFixed(0)})`);
+}
+{
+  // guns that can't be turned on the part their ship goes for fire at one they can: beside a mega ship most kept silent
+  const S = await scene(T('Star_Destroyer_II'), { at: [0, -2600], foe: [0, 0], other: T(OURS[0]) }),
+    { u, t } = S;
+  Object.assign(t, { heading: 0, maxSpeed: 0, holdFire: true });
+  Object.assign(u, { heading: Math.PI / 2, maxSpeed: 0 });
+  u.setOrder({ kind: 'attack', target: t });
+  let far = null;
+  for (const h of t.hardpoints) if (h.destroyable && (!far || h.worldPos({}).x > far.worldPos({}).x)) far = h;
+  u.orderHp = far;
+  const fired = new Set(),
+    shot = S.w.fireHardpoint;
+  S.w.fireHardpoint = function (ship, gun, cone) {
+    const done = shot.call(this, ship, gun, cone);
+    if (done && ship === u) fired.add(gun);
+    return done;
+  };
+  fly(S, 25);
+  const guns = u.hardpoints.filter(h => h.isWeapon && S.w.canBear(u, h, t));
+  assert(guns.length > 5 && fired.size >= guns.length * 0.8, `${fired.size} of ${guns.length} guns that bear fire`);
+}
+{
   // a big ship that is to guard a mega ship gets to her, and one that finds no way around her flies through, as without the war
   const S = await scene(T('MC80A_Star_Cruiser_RA'), { at: [9000, 0], foe: [0, 0], other: T('Executor_Free') }),
     { u, t } = S,
     paths = S.w.paths;
   Object.assign(t, { heading: Math.PI / 2, maxSpeed: 0 });
   orderGuard([u], t, t.x, t.y);
-  fly(S, 110);
+  fly(S, 160); // (she lies behind it: it turns about on the spot first, as for any order)
   assert(Math.hypot(u.x, u.y) < 6000, `it comes to her: ${u.x} ${u.y}`);
   assert.equal(paths.ext(t).ownLayer & t.layer, t.layer, 'and the route worker is told which layer is hers');
   const findWay = paths.findWay;

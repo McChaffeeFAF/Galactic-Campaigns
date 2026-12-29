@@ -69,6 +69,7 @@ export function commanderBattleData(c, units, fighter = null) {
  * placed (the hangar squadron is spawned there once); the battle thread passes false after restoring the snapshot.
  */
 export function applyWarCommander(w, cb, book, placing = false) {
+  w.warStudy = cb?.warStudy || null; // what Mar Tuuk knows of the enemy (study.js)
   w.warReaped = cb?.warReaped || null; // what a Dark Reaper took on the map (reaper.js)
   if (cb?.warControls) {
     w.warOfficers = [];

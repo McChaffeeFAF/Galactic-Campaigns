@@ -13,8 +13,8 @@ import { laneHeads, laneOrders } from '../public/js/game/war/lanes.js';
     o1 = { n: 'o1', lane: 'y' };
   assert.deepEqual(laneHeads([]), []);
   assert.deepEqual(laneHeads([a1, a2]), [a1], 'upstream: only list[0]');
-  assert.deepEqual(laneHeads([a1, p1, a2, p2, o1]), [a1, p1, o1]);
-  assert.deepEqual(laneHeads([p1, p2, a1, a2]), [p1, a1], 'a player order first does not hold the AI back');
+  assert.deepEqual(laneHeads([a1, p1, a2, p2, o1]), [a1, p1, p2, o1], 'all of the players and the first of the AI');
+  assert.deepEqual(laneHeads([p1, p2, a1, a2]), [p1, p2, a1], 'a player order first does not hold the AI back');
   assert.deepEqual(laneOrders({ production: { space: [a1, p1, a2, p2, o1] } }, 'x'), [p1, p2]);
   assert.deepEqual(laneOrders(null, 'x'), []);
 }
@@ -108,14 +108,17 @@ if (!installed) {
   assert.ok(a3, 'the AI still queues behind a full player lane');
   step(1);
   assert.ok(a3.left < a3.total && mine[0].left < mine[0].total, 'both heads progress');
-  assert.equal(mine[1].left, mine[1].total, 'the second player order waits behind the first');
+  assert.ok(
+    mine.every(q => q.left < q.total),
+    "all the player's orders are built side by side"
+  );
 
   // completion: the ship joins the commander
   const nids = C.state.nids.length;
   rich();
   step(mine[0].left + 0.01);
-  assert.ok(!p.production.space.includes(mine[0]), 'the head is done');
-  assert.equal(C.state.nids.length, nids + 1, 'the finished ship is the commander');
+  assert.ok(!p.production.space.some(q => mine.includes(q)), 'all of them are done');
+  assert.equal(C.state.nids.length, nids + MAX, 'the finished ships are the commander');
 
   // decision 129: leaving a planet cancels the unfinished orders there and refunds them in full
   {
@@ -211,10 +214,10 @@ if (!installed) {
   g.players.find(x => x.faction === faction).credits = 1e9;
   stepProduction(g, 1, hooks);
   const after = laneHeads(p2.production.space).map(q => q.left);
-  assert.equal(after.length, 2, 'two lanes after the restore');
+  assert.equal(after.length, MAX, 'the AI order and every order of the player after the restore');
   assert.ok(
     after.every((l, i) => l < heads[i]),
-    'both heads progress after the restore'
+    'all of them progress after the restore'
   );
 
   // the planet is lost: the player lane goes with it, and its orders are refunded in full (decision 129)

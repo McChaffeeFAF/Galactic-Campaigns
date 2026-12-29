@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import { WAR_STARTS, applyWarStarts, setWarCapitals } from '../public/js/game/war/starts.js';
 import { prepareWarGalaxy } from '../public/js/game/war/warsetup.js';
 
-// the CIS keeps exactly its capital and the seven worlds it takes
+// the CIS keeps exactly the worlds of its two bases (decision 471)
 assert.deepEqual(
   [...WAR_STARTS.CIS.keep].sort(),
-  ['AetenII_GC', 'Bastion_GC', 'Borosk_GC', 'Dantooine_GC', 'Dubrillion_GC', 'Mygeeto_GC', 'Muunilinst_GC', 'Ord_Trasi_GC'].sort()
+  ['Borosk_GC', 'Mygeeto_GC', 'Muunilinst_GC', 'Ord_Trasi_GC', 'Mustafar_GC', 'Sluis_Van_GC', 'Dagobah_GC', 'Utapau_GC'].sort()
 );
-assert.equal(WAR_STARTS.CIS.capital, 'Muunilinst_GC');
+assert.deepEqual(WAR_STARTS.CIS.capital, ['Muunilinst_GC', 'Mustafar_GC']);
 assert.deepEqual(WAR_STARTS.CriminalUnderworld.take, ['Geonosis_GC', 'Arkanis_GC']);
 assert.equal(WAR_STARTS.CriminalUnderworld.drop, undefined, 'the Underworld gives nothing up');
 
@@ -24,7 +24,8 @@ const rows = [
   ['Ryloth_GC', 'CriminalUnderworld'],
   ['Eriadu_GC', 'CIS'],
   ['Hoth_GC', 'RebelAlliance'],
-  ['CIS_Dummy_GC', 'CIS']
+  ['CIS_Dummy_GC', 'CIS'],
+  ['Sluis_Van_GC', 'Pirates']
 ];
 const make = () => {
   const planets = rows.map(([name, owner], index) => ({
@@ -47,7 +48,8 @@ const make = () => {
     [3, 4],
     [4, 5],
     [0, 6],
-    [4, 7]
+    [4, 7],
+    [0, 9]
   ];
   const links = planets.map(() => []);
   for (const [a, b] of edges) links[a].push({ to: b }), links[b].push({ to: a });
@@ -80,22 +82,28 @@ assert.deepEqual(at('Geonosis_GC').garrison, [], "the CIS's ground forces leave"
 assert.ok(!out.CIS.dropped.includes('Geonosis_GC'));
 assert.equal(g.fleets.find(f => f.owner === 'CIS' && f.units.length === 2).planet, 1, "the CIS's ships at Geonosis go to Muunilinst");
 // the CIS gives up everything outside its keep list
-assert.deepEqual(out.CIS.dropped.sort(), ['Eriadu_GC', 'Mustafar_GC'], 'not its placeholder, which war/placeholders.js retires');
-assert.equal(at('Mustafar_GC').owner, 'Independents');
+assert.deepEqual(
+  out.CIS.dropped.sort(),
+  ['Bastion_GC', 'Eriadu_GC'],
+  'and Bastion, whoever held it; not its placeholder, which war/placeholders.js retires'
+);
+assert.equal(at('Mustafar_GC').owner, 'CIS', 'its second capital');
 assert.equal(at('Eriadu_GC').owner, 'Independents');
 assert.deepEqual(at('Eriadu_GC').garrison, [{ owner: 'Independents' }]);
 assert.deepEqual(at('Eriadu_GC').production.space, [], 'its CIS orders are dropped');
-assert.equal(g.fleets.find(f => f.owner === 'CIS' && f.units.length === 3).planet, 1, 'the ships at Eriadu go to the nearest CIS world');
+assert.equal(g.fleets.find(f => f.owner === 'CIS' && f.units.length === 3).planet, 0, 'the ships at Eriadu go to the nearest CIS world');
 assert.equal(out.CIS.moved, 3);
-// the CIS takes Bastion from the Pirates, and Dantooine once the Rebels give it up
-assert.deepEqual(out.CIS.taken, ['Bastion_GC (Pirates)', 'Dantooine_GC (Independents)']);
-assert.equal(at('Bastion_GC').stationOwner, 'CIS', "the Pirates' station converts");
+// the Pirates' Bastion goes to the Independents, and Dantooine stays theirs once the Rebels give it up
+assert.deepEqual(out.CIS.taken, ['Sluis_Van_GC (Pirates)']);
+assert.equal(at('Sluis_Van_GC').owner, 'CIS');
+assert.equal(at('Bastion_GC').owner, 'Independents');
+assert.equal(at('Bastion_GC').stationOwner, 'Independents', "the Pirates' station converts");
 assert.equal(
   g.fleets.find(f => f.owner === 'Pirates'),
   undefined,
   'Pirate ships with nowhere to go are gone'
 );
-assert.equal(at('Dantooine_GC').owner, 'CIS');
+assert.equal(at('Dantooine_GC').owner, 'Independents');
 assert.deepEqual(out.RebelAlliance.dropped, ['Dantooine_GC']);
 assert.equal(g.fleets.find(f => f.owner === 'RebelAlliance').planet, 7, 'the Rebel ships at Dantooine go to Hoth');
 // the capital
@@ -113,8 +121,64 @@ assert.equal(g.players[1].home, 5, "the Underworld's capital is unchanged");
 {
   const h = make();
   h.planets[1].owner = 'Empire';
+  h.players[0].home = 1;
+  assert.deepEqual(setWarCapitals(h), ['CIS']);
+  assert.equal(h.players[0].home, 0, 'Muunilinst lost: Mustafar');
+  h.planets[0].owner = 'Empire';
+  // neither: its richest world, until one is retaken
+  h.players[0].home = 5;
+  h.planets.forEach((p, i) => (p.type = { num: () => (i === 6 ? 900 : 100) }));
+  h.planets[6].owner = 'CIS';
   assert.deepEqual(setWarCapitals(h), []);
+  assert.equal(h.players[0].home, 6);
+  h.planets[0].owner = 'CIS';
+  assert.deepEqual(setWarCapitals(h), ['CIS']);
   assert.equal(h.players[0].home, 0);
+  for (const p of h.planets) if (p.owner === 'CIS') p.owner = 'Empire';
+  setWarCapitals(h);
+  assert.equal(h.players[0].home, 0, 'with no world at all it stays');
+}
+
+// both bases: what each has at least, and the ships about even
+{
+  const { raiseCisBases, splitCis } = await import('../public/js/game/war/cisstart.js');
+  const type = (name, more = {}) => ({ name, num: (k, d) => more[k] ?? d, bool: k => !!more[k] });
+  const h = make();
+  applyWarStarts(h);
+  const [mustafar, muunilinst] = h.planets;
+  for (const p of h.planets) p.orbitalStructures = [];
+  muunilinst.station = type('two');
+  muunilinst.spaceLevel = 2;
+  muunilinst.orbitalStructures = ['GC_Shipyard_CIS', 'GC_Cannon_Command_CIS'].map(n => ({ type: type(n) }));
+  const placed = raiseCisBases(h, {
+    stations: () => [1, 2, 3].map(n => type('Station' + n, { Base_Level: n })),
+    find: type,
+    place: () => {}
+  });
+  assert.deepEqual(placed, {
+    Mustafar_GC: ['Station2', 'GC_Shipyard_CIS', 'GC_Naval_Outpost_CIS'],
+    Sluis_Van_GC: ['Station1', 'GC_Shipyard_CIS']
+  });
+  const ship = (name, pop, hero = false) => ({
+    owner: 'CIS',
+    planet: 1,
+    leg: null,
+    units: [{ type: type(name, { Population_Value: pop, Is_Named_Hero: hero }) }]
+  });
+  h.fleets = [ship('Grievous', 20, true), ship('Other', 10, true), ship('A', 12), ship('B', 12), ship('C', 8), ship('D', 0)];
+  assert.deepEqual(splitCis(h), [32, 30]);
+  const south = [mustafar.index, at('Sluis_Van_GC').index],
+    count = f => h.fleets.filter(f).length;
+  assert.equal(
+    count(f => f.units[0].type.bool('Is_Named_Hero') && south.includes(f.planet)),
+    1,
+    'a hero each'
+  );
+  assert.ok(
+    south.every(p => count(f => f.planet === p)),
+    'at both its worlds'
+  );
+  assert.equal(h.fleets[5].planet, 1, 'what is no ship stays');
 }
 
 // through the war's setup: a new war applies the starts; a restored war changes no owner, but the
@@ -155,4 +219,4 @@ assert.equal(g.players[1].home, 5, "the Underworld's capital is unchanged");
   assert.equal(displayIncome(gx, { index: 0, type, warHoldings: 500 }), 375, 'holdings in the fogged estimate');
   assert.equal(displayIncome({ planets: [] }, { index: 0, type }), 0, 'no holdings outside the war');
 }
-console.log('PASS: war starts: Geonosis to the Underworld, the CIS block and keep list, drops to the Independents, capital set');
+console.log('PASS: war starts: Geonosis to the Underworld, both CIS bases, drops to the Independents, capital set');

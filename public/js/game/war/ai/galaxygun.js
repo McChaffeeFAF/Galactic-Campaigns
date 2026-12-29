@@ -22,7 +22,7 @@ const typeOf = u => u.carries || u.type;
 const popOf = u => typeOf(u).num('Population_Value', 0);
 
 /** PROVISIONAL, all of it. Whose it shoots at. */
-export const GUN_FOES = ['REBELALLIANCE', 'CRIMINALUNDERWORLD'];
+export const GUN_FOES = ['REBELALLIANCE', 'CRIMINALUNDERWORLD', 'CIS'];
 /** The chance a shot is aimed at a world, when it may be; the rest are even between stations and fleets. */
 export const GUN_WORLD = 0.25;
 /** Galactic seconds from one world destroyed to the next that may be aimed at. */

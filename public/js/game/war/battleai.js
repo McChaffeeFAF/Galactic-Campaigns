@@ -42,6 +42,7 @@ import { db } from '../../gamedata.js';
 import { sizeClass, spaceVictoryRelevant } from '../sim.js';
 import { simRandom } from '../simrandom.js';
 import { hasRetreatPrevention, retreatDisabled } from '../retreat.js';
+import { feudAim } from './herobattle.js';
 import { retreatPace } from './officertactics.js';
 import { megaAim } from './helm.js';
 import { behind, isInterdictor, prizeFor, prizes } from './interdiction.js';
@@ -528,6 +529,7 @@ export class WarBattleAI {
   }
 
   order(u, o, near = 400) {
+    if (o.kind === 'attack') o = { ...o, target: feudAim(this.w, u, o.target) }; // (herobattle.js)
     const c = u.order;
     if (c && c.kind === o.kind && c.target === o.target) {
       if (o.x === undefined || (c.x - o.x) ** 2 + (c.y - o.y) ** 2 < near * near) return;

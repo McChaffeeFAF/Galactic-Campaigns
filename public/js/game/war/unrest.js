@@ -5,9 +5,10 @@
 // main factions that are well behind it, in equal parts: smugglers, defectors and rebels live on it. With nobody well behind,
 // nothing is lost. Only regular planet income counts, as for the Rebels' Popular Discontent (rebels.js), which is paid as before.
 import { adjustCredits } from '../galacticeconomy.js';
+import { MAINS } from './mains.js';
 
 /** PROVISIONAL. */
-export const UNREST = { sides: ['EMPIRE', 'REBELALLIANCE', 'CRIMINALUNDERWORLD'], from: 20, share: 0.9, behind: 0.75 };
+export const UNREST = { sides: MAINS, from: 20, share: 0.9, behind: 0.75 };
 const key = x => String(x || '').toUpperCase();
 
 /** The share of its income a faction loses now, and the players it goes to. */

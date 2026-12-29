@@ -4,7 +4,7 @@
 // ships of its own. Everything it fights with is somebody's:
 //   - some minutes after it wakes the world at its home goes dark, and then others, one lane at a time. It takes the most weakly held
 //     world beside its own, and the ordinary ships and the station there turn, and defend that world for it. The ships of
-//     heroes and players, mega ships and superweapons get away (devour.js beyondReach). What keeps it from a world is in
+//     heroes and players, mega ships and superweapons get away (devour.js beyondReach), and so do all of a side it cannot feel. What keeps it from a world is in
 //     shroud.js. A capital, or a side's last world, never goes dark: shroudstorm.js has its ships attack those;
 //     While its home is veiled (shroudtaint.js) computer sides' ships that come there turn too;
 //   - at its home the wrecks of long lost ships gather, more of them the longer it is left alone.
@@ -22,7 +22,7 @@ import { laneSealed } from './centerpoint.js';
 import { beyondReach } from './devour.js';
 import { WAR_INDEPENDENTS } from './factions.js';
 import { independentShips } from './independents.js';
-import { isForceHero, reachFor, shroudStrength, shroudWard, takeWorld, wakeShroud } from './shroud.js';
+import { isForceHero, reachFor, shroudBlind, shroudStrength, shroudWard, takeWorld, wakeShroud } from './shroud.js';
 import { seats, stormStep, stormed, whose } from './shroudstorm.js';
 import { drawVeil, openVeil, shroudVeiled, taintStep } from './shroudtaint.js';
 
@@ -57,7 +57,10 @@ export const getsAway = (ai, u) => beyondReach(null, { type: typeOf(u) }) || com
 
 /** The ordinary ships at a world, by population: what would turn. */
 export const wouldTurn = (ai, p) =>
-  parked(ai.g, p).reduce((n, f) => n + f.units.reduce((m, u) => m + (u.dead || getsAway(ai, u) ? 0 : popOf(u)), 0), 0);
+  parked(ai.g, p).reduce(
+    (n, f) => n + (shroudBlind(f.owner) ? [] : f.units).reduce((m, u) => m + (u.dead || getsAway(ai, u) ? 0 : popOf(u)), 0),
+    0
+  );
 
 /** The next world: beside one of its own, free to take, and the most weakly held. Null when there is none. */
 export function nextWorld(ai) {
@@ -69,7 +72,7 @@ export function nextWorld(ai) {
     for (const { to } of g.links[from] || []) {
       const p = g.planets[to];
       if (!p || isLost(p) || p.destroyed || p.warPlaceholder || p.restricted || p.background) continue;
-      if (key(p.owner) === 'VONG') continue; // it cannot feel them: they are outside the Force
+      if (shroudBlind(p.owner)) continue;
       if (to === s.home || capitals.has(to) || laneSealed(g, from, to) || shroudWard(ai, to)) continue;
       const holds = wouldTurn(ai, to) + 40 * (p.station ? p.spaceLevel || 0 : 0);
       if (!best || holds < best.holds || (holds === best.holds && to < best.to)) best = { to, holds };
@@ -78,14 +81,14 @@ export function nextWorld(ai) {
 }
 
 /** Everything of `from`'s at a world, or of everyone's, becomes `to`'s. Ships that get away are left as they are. */
-function turn(ai, p, to, from = null) {
+export function turn(ai, p, to, from = null) {
   const g = ai.g,
     planet = g.planets[p],
     theirs = o => !from || key(o) === key(from),
     turned = [];
   for (const f of parked(g, p)) {
     if (!theirs(f.owner) || key(f.owner) === key(to)) continue;
-    const go = f.units.filter(u => !u.dead && (from || !getsAway(ai, u)));
+    const go = f.units.filter(u => !u.dead && (from || !(shroudBlind(f.owner) || getsAway(ai, u))));
     f.units = f.units.filter(u => !go.includes(u));
     for (const u of go) {
       if (u.owner) u.owner = to;
@@ -101,7 +104,7 @@ function turn(ai, p, to, from = null) {
   return turned.length;
 }
 
-function changeHands(ai, p, to) {
+export function changeHands(ai, p, to) {
   const planet = ai.g.planets[p],
     former = planet.owner;
   changeController(planet, to, ai.g);

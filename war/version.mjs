@@ -21,7 +21,7 @@ function* files(dir) {
   }
 }
 /** What the players' version is called: the launcher shows it. The mark below tells two builds apart. */
-export const RELEASE = 'Alpha 1';
+export const RELEASE = 'Alpha 2';
 
 const mark = lines => createHash('sha256').update(lines.sort().join('\n')).digest('hex').slice(0, 8);
 const nameIn = (dir, f) => path.relative(dir, f).replace(/\\/g, '/').toLowerCase();

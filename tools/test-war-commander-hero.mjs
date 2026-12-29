@@ -71,7 +71,12 @@ const T = n => {
   assert(!JSON.stringify(FLAGSHIPS).includes('Rebel_One'), 'the one Rebel One is no flagship to pick (decision 300)');
   // decision 298: a side offers only ships of its own, and the Empire none of the Separatists', Mandalorians' or Hapans'
   // (the mod's name for the side, or the war's: the captured yards' ships get theirs as a war starts)
-  const sides = { EMPIRE: ['EMPIRE'], REBELALLIANCE: ['REBELALLIANCE', 'REBEL'], CRIMINALUNDERWORLD: ['CRIMINALUNDERWORLD', 'UNDERWORLD'] };
+  const sides = {
+    EMPIRE: ['EMPIRE'],
+    REBELALLIANCE: ['REBELALLIANCE', 'REBEL'],
+    CRIMINALUNDERWORLD: ['CRIMINALUNDERWORLD', 'UNDERWORLD'],
+    CIS: ['CIS']
+  };
   for (const [side, list] of Object.entries(FLAGSHIPS))
     for (const t of list
       .flatMap(([, n]) => n)
@@ -786,7 +791,10 @@ let skillFight;
   const slow = C.skillFx().orders;
   s.skills = { leadership: [0, 1] };
   assert.equal(slow, 0);
-  assert.equal(orderSeconds(C, 115), 100, 'Recruiter: ready 15% faster');
+  const hull = db.type('Star_Destroyer'),
+    mega = db.type('Assertor_Super_Star_Destroyer'); // (Remake's; the plain game has none to build)
+  if (hull) assert.equal(orderSeconds(C, 172.5, hull), 100, 'Recruiter: ready 15% faster, in two thirds of the time');
+  if (mega) assert.equal(orderSeconds(C, 115, mega), 100, 'a mega ship takes its whole time');
   s.skills = {};
   g.fleets = [mine, rebels];
   console.log('ok   Leadership in a battle: the aura on friends and AI ships, never the flagship, Rally and the target');
