@@ -62,4 +62,4 @@ Need help in a battle? Use **Faction Global**: it reaches the commanders on the 
 
 ---
 
-[← Skill trees](skills.md) · [Back to the front page](../README.md)
+[← Skill trees](skills.md) · [Let AI agents play →](agents.md)

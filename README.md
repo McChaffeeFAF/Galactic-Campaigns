@@ -130,6 +130,7 @@ Everything runs on your own computer.
 | [**Battles and controls**](guide/battles.md) | How a battle goes, every key, and how ships break |
 | [**Skill trees**](guide/skills.md) | All six trees, every tier |
 | [**Playing together**](guide/multiplayer.md) | Hosting, joining, chat, and what is different with others |
+| [**Let AI agents play**](guide/agents.md) | A war in text: seats for AI agents, a ready briefing, and how to watch |
 
 The numbers are those of Alpha 2 and may change with every version.
 
