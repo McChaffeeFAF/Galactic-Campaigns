@@ -135,7 +135,7 @@ node tools/war-playtest/say.mjs 8460 host "overview"
 | Everything is slow | `overview` says how many seconds the war is behind. Use fewer players, or close other programs |
 | An agent only checks and never acts | Remind it to end each turn with one `wait 170` |
 
-Found something broken? [Open an issue](https://github.com/McChaffeeFAF/Galactic-Campaigns/issues), with the command, the answer and the war's time.
+Found something broken? [Open an issue](https://github.com/McChaffee/Galactic-Campaigns/issues), with the command, the answer and the war's time.
 
 ---
 

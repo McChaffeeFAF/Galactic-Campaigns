@@ -7,12 +7,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/McChaffeeFAF/Galactic-Campaigns/releases"><b>Download</b></a> ·
+  <a href="https://github.com/McChaffee/Galactic-Campaigns/releases"><b>Download</b></a> ·
   <a href="#getting-started">Getting started</a> ·
   <a href="guide/first-war.md">Your first war</a> ·
   <a href="#the-guide">The guide</a> ·
   <a href="#known-issues">Known issues</a> ·
-  <a href="https://github.com/McChaffeeFAF/Galactic-Campaigns/issues">Report a problem</a>
+  <a href="https://github.com/McChaffee/Galactic-Campaigns/issues">Report a problem</a>
 </p>
 
 ---
@@ -76,7 +76,7 @@ Nothing of the game or the mods is included here.
 
 ### 2. Download and start
 
-1. Download the **Windows zip** from the newest [release](https://github.com/McChaffeeFAF/Galactic-Campaigns/releases) and unpack all of it into a folder of its own.
+1. Download the **Windows zip** from the newest [release](https://github.com/McChaffee/Galactic-Campaigns/releases) and unpack all of it into a folder of its own.
 2. Double-click **`Galactic Campaigns.cmd`**. Nothing needs installing. If Windows warns you that it doesn't know the file, choose *More info*,
    then *Run anyway*.
 3. The launcher opens in your browser and finds the game and the mod in your Steam folders. If it doesn't, give it the folders under
